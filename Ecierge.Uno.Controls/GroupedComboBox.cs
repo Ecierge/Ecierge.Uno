@@ -29,7 +29,7 @@ using Windows.UI.Core;
 [TemplatePart(Name = ContentPresenter, Type = typeof(ContentPresenter))]
 [TemplateVisualState(GroupName = PlaceholderStates, Name = PlaceholderVisible)]
 [TemplateVisualState(GroupName = PlaceholderStates, Name = PlaceholderCollapsed)]
-public partial class GroupedComboBox : GridView
+public partial class GroupedComboBox : ListViewBase
 {
     #region TemplatePartNames
 
@@ -790,4 +790,14 @@ public partial class GroupedComboBox : GridView
     private static double MiddleOf(Rect bounds) => bounds.Top + (bounds.Height / 2);
 
     #endregion Keyboard
+
+    protected override bool IsItemItsOwnContainerOverride(object item)
+    {
+        return item is GroupedComboBoxGridViewItem;
+    }
+
+    protected override DependencyObject GetContainerForItemOverride()
+    {
+        return new GroupedComboBoxGridViewItem();
+    }
 }
