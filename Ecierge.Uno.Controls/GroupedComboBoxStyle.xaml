@@ -9,7 +9,6 @@
                     xmlns:comp="using:Ecierge.Uno.Controls"
                     xmlns:controls="using:Microsoft.UI.Xaml.Controls"
                     xmlns:converters="using:CommunityToolkit.WinUI.Converters"
-                    xmlns:local="using:Ecierge.Uno.Controls"
                     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
                     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
                     xmlns:win="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -56,6 +55,12 @@
     <Setter Property="ScrollViewer.VerticalScrollMode" Value="Enabled" />
     <Setter Property="ScrollViewer.ZoomMode" Value="Disabled" />
     <Setter Property="TabNavigation" Value="Once" />
+
+    <Setter Property="GroupStyleSelector">
+      <Setter.Value>
+        <comp:GroupedComboBoxGroupStyleSelector />
+      </Setter.Value>
+    </Setter>
 
     <Setter Property="Template">
       <Setter.Value>
