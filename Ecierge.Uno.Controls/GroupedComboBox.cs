@@ -793,11 +793,11 @@ public partial class GroupedComboBox : ListViewBase
 
     protected override bool IsItemItsOwnContainerOverride(object item)
     {
-        return item is GroupedComboBoxGridViewItem;
+        return item is GroupedComboBoxItem;
     }
 
     protected override DependencyObject GetContainerForItemOverride()
     {
-        return new GroupedComboBoxGridViewItem();
+        return new GroupedComboBoxItem();
     }
 }
