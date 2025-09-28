@@ -294,6 +294,9 @@ public partial class GroupedComboBox : ListViewBase
     /// <inheritdoc/>
     protected override void OnApplyTemplate()
     {
+        if (!GroupStyle.Any())
+            GroupStyle.Add((GroupStyle)Application.Current.Resources["GroupedComboBoxGroupStyle"]);
+
         DetachTemplateParts();
 
         base.OnApplyTemplate();
@@ -403,6 +406,7 @@ public partial class GroupedComboBox : ListViewBase
         }
     }
 
+    // TODO: Use DisplaymemberPath
     private object? FindItem(string text) => Items.FirstOrDefault(item => IsSameText(GetItemText(item), text));
 
     private static bool IsSameText(string one, string other) => string.Equals(one, other, StringComparison.InvariantCultureIgnoreCase);
