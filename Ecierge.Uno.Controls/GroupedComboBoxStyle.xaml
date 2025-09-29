@@ -24,7 +24,7 @@
     <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
     <win:Setter Property="IsSwipeEnabled" Value="True" />
     <Setter Property="IsTabStop" Value="True" />
-    <Setter Property="ItemContainerStyle" Value="{StaticResource DefaultGroupedComboBoxItemStyle}" />
+    <Setter Property="ItemContainerStyle" Value="{StaticResource GroupedComboBoxItemStyle}" />
 
     <win:Setter Property="ItemContainerTransitions">
       <win:Setter.Value>
