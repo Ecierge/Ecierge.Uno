@@ -2,6 +2,7 @@ namespace Ecierge.Uno.Controls;
 
 using System;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -94,6 +95,15 @@ public partial class GroupedComboBox : ListViewBase
     /// Whether the box used the key that is down.
     /// </summary>
     private bool isKeyUsed;
+
+    private Dictionary<string, object> itemsLookup = new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<object> prevItemsSet = new(new ReferenceEqualityComparer());
+
+    private sealed class ReferenceEqualityComparer : IEqualityComparer<object>
+    {
+        public new bool Equals(object? x, object? y) => ReferenceEquals(x, y);
+        public int GetHashCode(object obj) => RuntimeHelpers.GetHashCode(obj);
+    }
 
 #if HAS_UNO
     /// <summary>
@@ -468,10 +478,11 @@ public partial class GroupedComboBox : ListViewBase
     /// </summary>
     private static object? ContentOf(object? item) => item is GroupedComboBoxItem row ? row.Content : item;
 
-    private static string GetItemText(object? item) => ContentOf(item) switch
+    private string GetItemText(object? item) => ContentOf(item) switch
     {
+        null => string.Empty,
         TextBlock block => block.Text,
-        var content => content?.ToString() ?? string.Empty,
+        var content => GetDisplayMemberValue(content) ?? string.Empty,
     };
 
     private void OnTextChanged(object sender, TextChangedEventArgs e)
@@ -498,12 +509,94 @@ public partial class GroupedComboBox : ListViewBase
         }
     }
 
-    // TODO: Use DisplaymemberPath
-    private object? FindItem(string text) => Items.Where((item, index) => IsSameText(GetItemText(item), text) && CanSelectItem(index)).FirstOrDefault();
+    // The lookup holds one item for a text, which may be one that cannot be selected: then the items are searched one by one
+    private object? FindItem(string text) => itemsLookup.GetValueOrDefault(text) switch
+    {
+        null => null,
+        var found when CanSelect(found) => found,
+        _ => Items.Where((item, index) => IsSameText(GetItemText(item), text) && CanSelectItem(index)).FirstOrDefault(),
+    };
+
+    private bool CanSelect(object item) => IsSelectable((object?)ContainerFromItem(item) ?? item);
 
     private static bool IsSameText(string one, string other) => string.Equals(one, other, StringComparison.InvariantCultureIgnoreCase);
 
     #endregion Display
+
+    #region Lookup
+
+    public string? GetDisplayMemberValue(object item)
+    {
+        if (item == null)
+            return null;
+        if (!string.IsNullOrEmpty(DisplayMemberPath))
+        {
+            var value = BindingEvaluator.Evaluate(item, DisplayMemberPath);
+            if (value != null)
+                return value.ToString();
+        }
+        return item.ToString();
+    }
+
+    private void AddItemToLookup(object item)
+    {
+        var key = GetDisplayMemberValue(item);
+        if (key != null)
+            itemsLookup[key] = item;
+    }
+
+    private void RemoveItemFromLookup(object item)
+    {
+        var key = GetDisplayMemberValue(item);
+        if (key != null)
+            itemsLookup.Remove(key);
+    }
+
+    private void RebuildLookup()
+    {
+        itemsLookup.Clear();
+        prevItemsSet.Clear();
+
+        var items = Items.Cast<object>().Where(x => x != null).ToList();
+        foreach (var it in items) AddItemToLookup(it);
+        foreach (var it in items) prevItemsSet.Add(it);
+    }
+
+    protected override void OnItemsChanged(object e)
+    {
+        base.OnItemsChanged(e);
+
+        OnItemsChanged();
+    }
+
+    private void OnItemsChanged()
+    {
+        var currentItems = Items.Cast<object>().Where(x => x != null).ToList();
+        var newSet = new HashSet<object>(currentItems, new ReferenceEqualityComparer());
+
+        if (prevItemsSet.Count == 0)
+        {
+            RebuildLookup();
+            return;
+        }
+
+        var added = newSet.Where(it => !prevItemsSet.Contains(it)).ToList();
+        var removed = prevItemsSet.Where(it => !newSet.Contains(it)).ToList();
+
+        int changes = added.Count + removed.Count;
+        if (changes == 0) return;
+
+        if (changes <= Math.Max(1, prevItemsSet.Count / 2))
+        {
+            foreach (var r in removed) RemoveItemFromLookup(r);
+            foreach (var a in added) AddItemToLookup(a);
+            prevItemsSet = newSet;
+        }
+        else
+            RebuildLookup();
+    }
+
+    #endregion Lookup
 
     #region Focus
 
@@ -879,13 +972,14 @@ public partial class GroupedComboBox : ListViewBase
     /// <summary>
     /// Whether the item is enabled and visible. An item that has no container yet counts as such.
     /// </summary>
-    private bool CanSelectItem(int index) =>
-        ((object?)ContainerFromIndex(index) ?? Items[index]) switch
-        {
-            Control { IsEnabled: false } => false,
-            UIElement { Visibility: Visibility.Collapsed } => false,
-            _ => true,
-        };
+    private bool CanSelectItem(int index) => IsSelectable((object?)ContainerFromIndex(index) ?? Items[index]);
+
+    private static bool IsSelectable(object element) => element switch
+    {
+        Control { IsEnabled: false } => false,
+        UIElement { Visibility: Visibility.Collapsed } => false,
+        _ => true,
+    };
 
     private static bool IsKeyDown(VirtualKey key) =>
         InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
