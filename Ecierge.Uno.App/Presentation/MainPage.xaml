@@ -104,11 +104,11 @@
         <CheckBox x:Name="EditCheckBox" AutomationProperties.AutomationId="IsGroupedComboBoxEditableCheckBox" Content="Allow editing GroupedComboBox" IsChecked="True"/>
 
         <ctrl:GroupedComboBox AutomationProperties.AutomationId="GroupedComboBox"
-                              Width="200" ItemsSource="{Binding GropedItemsSource.View}"
+                              Width="200" ItemsSource="{Binding GropedItemsSource2.View}"
                               PlaceholderText="Select Floor"
                               IsEditable="{Binding IsChecked, ElementName=EditCheckBox}"
                               Header="GroupedComboBox" Description=""
-                              PlaceholderForeground="Red" />
+                              PlaceholderForeground="Red" DisplayMemberPath="Name"/>
 
         <StackPanel Spacing="8">
           <TextBlock Style="{ThemeResource SubtitleTextBlockStyle}" Text="AlwaysShowPasswordRevealButtonBehavior" />
