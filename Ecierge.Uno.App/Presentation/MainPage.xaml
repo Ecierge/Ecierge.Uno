@@ -108,7 +108,17 @@
                               PlaceholderText="Select Floor"
                               IsEditable="{Binding IsChecked, ElementName=EditCheckBox}"
                               Header="GroupedComboBox" Description=""
-                              PlaceholderForeground="Red" DisplayMemberPath="Name"/>
+                              PlaceholderForeground="Red" DisplayMemberPath="Name">
+          <ctrl:GroupedComboBox.GroupStyle>
+            <GroupStyle>
+              <GroupStyle.HeaderTemplate>
+                <DataTemplate>
+                  <TextBlock Padding="8" Style="{ThemeResource SubtitleTextBlockStyle}" Text="{Binding Key}" />
+                </DataTemplate>
+              </GroupStyle.HeaderTemplate>
+            </GroupStyle>
+          </ctrl:GroupedComboBox.GroupStyle>
+        </ctrl:GroupedComboBox>
 
         <StackPanel Spacing="8">
           <TextBlock Style="{ThemeResource SubtitleTextBlockStyle}" Text="AlwaysShowPasswordRevealButtonBehavior" />
