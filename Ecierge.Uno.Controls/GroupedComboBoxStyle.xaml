@@ -112,7 +112,7 @@
                                   Visibility="{Binding Header, RelativeSource={RelativeSource TemplatedParent},
                                                        Converter={StaticResource NullToVisibilityConverter}}" />
 
-                <Grid x:Name="MainGrid" Grid.Row="1">
+                <Grid x:Name="MainGrid" Grid.Row="1" UseLayoutRounding="True">
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="38" />
@@ -157,15 +157,30 @@
                           MinWidth="20"
                           MinHeight="20"
                           Margin="4"
+                          FocusVisualPrimaryBrush="Transparent"
+                          FocusVisualSecondaryBrush="Transparent"
                           HorizontalAlignment="Right"
                           VerticalAlignment="Center"
-                          BorderBrush="Transparent"
-                          BorderThickness="0"
                           AllowFocusOnInteraction="False"
                           CornerRadius="0"
                           IsEnabled="True"
                           IsTabStop="False"
                           Padding="0">
+                    <Button.Style>
+                      <Style TargetType="Button">
+                        <Setter Property="Background" Value="Transparent"/>
+                        <Setter Property="BorderBrush" Value="Transparent"/>
+                        <Setter Property="BorderThickness" Value="0"/>
+
+                        <Setter Property="Template">
+                          <Setter.Value>
+                            <ControlTemplate TargetType="Button">
+                              <ContentPresenter/>
+                            </ControlTemplate>
+                          </Setter.Value>
+                        </Setter>
+                      </Style>
+                    </Button.Style>
 
                     <StackPanel>
                       <FontIcon FontSize="14"
@@ -199,6 +214,7 @@
                 <!-- The popup opens where it lies: in a row of its own, below the field -->
                 <Popup x:Name="Popup"
                        Grid.Row="2"
+                       ShouldConstrainToRootBounds="True"
                        IsLightDismissEnabled="True"
                        LightDismissOverlayMode="{TemplateBinding LightDismissOverlayMode}">
                   <Border x:Name="PopupBorder"
