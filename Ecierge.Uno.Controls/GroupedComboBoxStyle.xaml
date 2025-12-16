@@ -70,6 +70,10 @@
               <VisualStateGroup x:Name="FocusStates">
                 <VisualState x:Name="Focused">
                   <VisualState.Setters>
+                    <Setter Target="FocusedLine.Visibility"
+                            Value="{Binding IsEditable, RelativeSource={RelativeSource TemplatedParent},
+                                            Converter={StaticResource InverseBoolToVisibilityConverter}}" />
+                    <Setter Target="ContentPresenter.CornerRadius" Value="4,4,0,0" />
                     <Setter Target="RootBorder.BorderThickness" Value="0,0,0,3" />
                     <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource TextControlBorderBrushFocused}" />
                     <Setter Target="EditableText.Margin" Value="0,0,0,-3" />
@@ -79,6 +83,7 @@
                 <VisualState x:Name="Unfocused">
                   <VisualState.Setters>
                     <Setter Target="RootBorder.BorderThickness" Value="0" />
+                    <Setter Target="FocusedLine.Visibility" Value="Collapsed" />
                   </VisualState.Setters>
                 </VisualState>
               </VisualStateGroup>
@@ -92,8 +97,7 @@
               </VisualStateGroup>
             </VisualStateManager.VisualStateGroups>
             <Border x:Name="RootBorder"
-                    BorderBrush="{ThemeResource TextControlBorderBrushFocused}"
-                    CornerRadius="4">
+                    BorderBrush="{ThemeResource TextControlBorderBrushFocused}">
               <Grid>
                 <Grid.RowDefinitions>
                   <RowDefinition Height="Auto" />
@@ -182,13 +186,19 @@
                       </Style>
                     </Button.Style>
 
-                    <StackPanel>
+                    <StackPanel VerticalAlignment="Center">
                       <FontIcon x:Name="DropDownIcon"
                                 FontSize="14"
                                 Foreground="{ThemeResource ComboBoxArrowForegroundThemeBrush}"
                                 Glyph="&#xE70D;" />
                     </StackPanel>
                   </Button>
+                  <Rectangle x:Name="FocusedLine"
+                             Margin="2"
+                             VerticalAlignment="Center"
+                             Style="{StaticResource ComboBoxItemPill}"
+                             HorizontalAlignment="Left"
+                             Visibility="Collapsed"/>
 
                   <Border x:Name="DropDownOverlay"
                           Grid.Column="1"
