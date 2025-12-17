@@ -75,7 +75,7 @@
                                             Converter={StaticResource InverseBoolToVisibilityConverter}}" />
                     <Setter Target="ContentPresenter.CornerRadius" Value="4,4,0,0" />
                     <Setter Target="RootBorder.BorderThickness" Value="0,0,0,3" />
-                    <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource TextControlBorderBrushFocused}" />
+                    <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource ControlElevationBorderBrush}" />
                     <Setter Target="EditableText.Margin" Value="0,0,0,-3" />
                     <Setter Target="ContentPresenter.Margin" Value="0,0,0,-3" />
                   </VisualState.Setters>
@@ -116,7 +116,8 @@
                                   Visibility="{Binding Header, RelativeSource={RelativeSource TemplatedParent},
                                                        Converter={StaticResource NullToVisibilityConverter}}" />
 
-                <Grid x:Name="MainGrid" Grid.Row="1" UseLayoutRounding="True">
+                <Grid x:Name="MainGrid" Grid.Row="1" UseLayoutRounding="True"
+                      Background="{ThemeResource ControlFillColorDefaultBrush}">
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="38" />
@@ -126,6 +127,7 @@
                            Grid.Column="0"
                            Grid.ColumnSpan="2"
                            Width="{TemplateBinding Width}"
+                           Background="Transparent"
                            HorizontalAlignment="{TemplateBinding HorizontalAlignment}"
                            VerticalAlignment="Stretch"
                            CornerRadius="4"
@@ -210,6 +212,7 @@
                   <ContentPresenter x:Name="PlaceholderContentPresenter"
                                     Grid.Row="1"
                                     Grid.Column="0"
+                                    Background="Transparent"
                                     Margin="{TemplateBinding Padding}"
                                     HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                     VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
@@ -236,11 +239,12 @@
                           VerticalAlignment="Top"
                           Background="{ThemeResource ComboBoxDropDownBackground}"
                           BackgroundSizing="InnerBorderEdge"
-                          BorderBrush="{StaticResource TextControlElevationBorderBrush}"
+                          BorderBrush="{ThemeResource ControlElevationBorderBrush}"
                           BorderThickness="1"
                           CornerRadius="0,0,4,4"
                           Padding="{ThemeResource ComboBoxDropdownBorderPadding}">
                     <ScrollViewer x:Name="ScrollViewer"
+                                  Background="{ThemeResource ControlFillColorDefaultBrush}"
                                   AutomationProperties.AccessibilityView="Raw"
                                   BringIntoViewOnFocusChange="{TemplateBinding ScrollViewer.BringIntoViewOnFocusChange}"
                                   HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
