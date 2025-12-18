@@ -101,7 +101,7 @@
               </VisualStateGroup>
             </VisualStateManager.VisualStateGroups>
             <Border x:Name="RootBorder"
-                    BorderBrush="{ThemeResource TextControlBorderBrushFocused}">
+                    BorderBrush="{ThemeResource ControlElevationBorderBrush}">
               <Grid>
                 <Grid.RowDefinitions>
                   <RowDefinition Height="Auto" />
@@ -121,6 +121,7 @@
                                                        Converter={StaticResource NullToVisibilityConverter}}" />
 
                 <Grid x:Name="MainGrid" Grid.Row="1" UseLayoutRounding="True"
+                      CornerRadius="4"
                       Background="{ThemeResource ControlFillColorDefaultBrush}">
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -150,7 +151,7 @@
                                     VerticalContentAlignment="Center"
                                     Background="Transparent"
                                     BorderBrush="{StaticResource TextControlElevationBorderBrush}"
-                                    BorderThickness="0.5"
+                                    BorderThickness="1"
                                     CornerRadius="4"
                                     win:FlowDirection="{TemplateBinding FlowDirection}"
                                     FontFamily="{TemplateBinding FontFamily}"
@@ -195,13 +196,14 @@
 
                     <StackPanel VerticalAlignment="Center">
                       <FontIcon x:Name="DropDownIcon"
-                                FontSize="14"
-                                Foreground="{ThemeResource ComboBoxArrowForegroundThemeBrush}"
+                                FontSize="10"
+                                FontWeight="Bold"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                 Glyph="&#xE70D;" />
                     </StackPanel>
                   </Button>
                   <Rectangle x:Name="FocusedLine"
-                             Margin="2"
+                             Margin="1"
                              VerticalAlignment="Center"
                              Style="{StaticResource ComboBoxItemPill}"
                              HorizontalAlignment="Left"
