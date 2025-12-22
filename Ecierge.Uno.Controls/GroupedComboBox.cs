@@ -659,7 +659,7 @@ public partial class GroupedComboBox : ListViewBase
     /// The box looks focused while its drop-down is open too, although the focus is in the drop-down then.
     /// </summary>
     private void UpdateFocusState() =>
-        VisualStateManager.GoToState(this, IsDropDownOpen || IsFocusWithin(this) ? "Focused" : "Unfocused", true);
+        VisualStateManager.GoToState(this, IsDropDownOpen || IsFocusWithin(this) ? IsEditable ? "FocusedEditable" : "FocusedNotEditable" : "Unfocused", true);
 
     /// <summary>
     /// An editable box is no tab stop itself, because its text box is one.
