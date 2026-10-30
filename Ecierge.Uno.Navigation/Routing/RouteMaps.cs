@@ -109,13 +109,15 @@ namespace Ecierge.Uno.Navigation
                 // The data is the value of the segment, or the data of a whole route that has a value for the segment
                 if (data is not null && (data is not INavigationData given || given.ContainsKey(dataSegment.Name)))
                 {
-                    // A value that is given alone goes to where the data of a whole route has it
+                    // A value that is given alone goes to where the data of a whole route has it. The route that its
+                    // entity is part of is the one of the navigator that builds it
                     if (data is not INavigationData)
                     {
                         navigationData = navigationData.SetItem(
                             dataSegment.Name,
                             dataSegment.DataMap is { } mapType
-                                ? ((INavigationDataMap)serviceProvider.GetRequiredService(mapType)).CreateEntity(data)
+                                ? ((INavigationDataMap)serviceProvider.GetRequiredService(mapType))
+                                    .CreateEntity(data, data: serviceProvider.GetInstance<INavigationData>())
                                 : data
                         );
                     }
