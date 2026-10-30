@@ -997,7 +997,12 @@ public static class NavigatorExtensions
     /// <param name="initiator">The object that starts the navigation.</param>
     /// <param name="steps">The number of the entries to go back.</param>
     /// <returns>The response of the navigation; a failure if there is no entry to go back to.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="navigator"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="steps"/> is less than 1.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A dialog of the entry has no view, or no navigator is registered for its view.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A segment of the entry is of a kind that is not known.</exception>
     public static ValueTask<NavigationResponse> GoBackAsync([NotNull] this Navigator navigator, object initiator, int steps = 1)
      => navigator.GoAsync(initiator, -AtLeastOne(steps));
 
@@ -1008,7 +1013,12 @@ public static class NavigatorExtensions
     /// <param name="initiator">The object that starts the navigation.</param>
     /// <param name="steps">The number of the entries to go forward.</param>
     /// <returns>The response of the navigation; a failure if there is no entry to go forward to.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="navigator"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="steps"/> is less than 1.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A dialog of the entry has no view, or no navigator is registered for its view.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A segment of the entry is of a kind that is not known.</exception>
     public static ValueTask<NavigationResponse> GoForwardAsync([NotNull] this Navigator navigator, object initiator, int steps = 1)
      => navigator.GoAsync(initiator, AtLeastOne(steps));
 
