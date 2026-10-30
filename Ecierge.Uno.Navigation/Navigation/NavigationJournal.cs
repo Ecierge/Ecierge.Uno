@@ -5,7 +5,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
-using System.Runtime.ExceptionServices;
 
 /// <summary>
 /// One entry of the history: a route from the root to the page that was shown.
@@ -155,9 +154,7 @@ public sealed class NavigationJournal
     public string SessionId { get; } = Guid.NewGuid().ToString("N");
 
     /// <summary>
-    /// Raised after the journal changed. The changes are raised one after the other, in the order in which they were
-    /// made: a change that a listener makes meanwhile is raised once the listeners have been told of the change that
-    /// they are told of now.
+    /// Raised after the journal changed.
     /// </summary>
     public event EventHandler<JournalChangedEventArgs>? Changed;
 

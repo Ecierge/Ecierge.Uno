@@ -1051,15 +1051,33 @@ public static class NavigatorExtensions
         var before = root.ActualRoute;
         return await root.RunAsNavigationAsync(HistoryMode.Skip, mode, async navigation =>
         {
+            // Either the position moves or a later move gives this one up, whichever comes first
+            var isSettled = 0;
+            void GiveUp()
+            {
+                if (Interlocked.Exchange(ref isSettled, 1) == 0) onSuperseded?.Invoke();
+            }
+
             // Moves the position to the entry, unless a later move has given this one up
             bool TryMovePosition()
             {
                 // Checked and moved in one step, so that a later move cannot start between them
                 JournalChangedEventArgs? moved = null;
                 var isFound = false;
-                if (!navigation.TryCommit(() => isFound = root.Journal.TryMoveQuietlyTo(entry.Id, out moved))) return false;
+                var isCommitted = navigation.TryCommit(() =>
+                {
+                    isSettled = 1;
+                    isFound = root.Journal.TryMoveQuietlyTo(entry.Id, out moved);
+                });
+                if (!isCommitted)
+                {
+                    // The later move has started, and the token may not have said so yet
+                    GiveUp();
+                    return false;
+                }
 
-                navigation.AnnounceMove(moved);
+                if (announce is null) navigation.AnnounceMove(moved);
+                else announce(moved);
                 // While the page of the entry was shown, the user can have closed its dialog, and the history can have
                 // dropped the entry; the page is recorded as a new one then
                 if (isFound) DialogHistory.LeaveClosedDialog(root, entry);
@@ -1068,13 +1086,17 @@ public static class NavigatorExtensions
             }
 
             // Whether the move failed after the first pages of the entry were shown. The position moves to the entry then,
-            // as in a browser, because the page from before the move is not on the screen any more
+            // as in a browser, because the page from before the move is not on the screen any more. The history of a
+            // browser shows that page again instead
             bool IsOpenedPartly()
             {
+                if (announce is not null) return false;
+
                 navigation.SetShownPart(before, root.ActualRoute);
                 return navigation.ShownPart is not null;
             }
 
+            using var registration = navigation.Superseded.Register(GiveUp);
             NavigationResponse response;
             try
             {

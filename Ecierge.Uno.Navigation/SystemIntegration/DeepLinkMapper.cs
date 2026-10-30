@@ -74,7 +74,9 @@ public static class DeepLinkMapper
         // serves a link of the custom scheme
         if (isWeb && segments is [var only] && string.Equals(only, "index.html", StringComparison.OrdinalIgnoreCase)) return null;
 
-        var tokens = segments.Select(ToRouteToken).ToList();
+        // Only an address of the browser drops a segment of dots, so only there a value of dots is written behind a mark
+        Func<string, string> unescape = isWeb ? UnescapeSegment : Uri.UnescapeDataString;
+        var tokens = segments.Select(segment => ToRouteToken(segment, unescape)).ToList();
         // Blanks name no page, however many segments they are written in, and the route that waits for the first page of a
         // window must have a text
         if (tokens.TrueForAll(string.IsNullOrWhiteSpace)) return null;
