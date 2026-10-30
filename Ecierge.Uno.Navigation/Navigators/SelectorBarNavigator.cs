@@ -64,6 +64,18 @@ internal class SelectorBarNavigator : SelectorNavigator<SelectorBar>
     internal override bool KeepsContent(NavigationRequest request)
      => base.KeepsContent(request) && Target.SelectedItem == navigatedItem;
 
+    /// <summary>
+    /// Finds the segment of the item: the one that its segment name names, or else the one that its text names.
+    /// </summary>
+    /// <param name="item">The item.</param>
+    /// <returns>The segment, or <see langword="null"/> if the region has none for the item.</returns>
+    private NameSegment? FindSegment(SelectorBarItem item)
+    {
+        var segmentName = RouteProperties.GetSegmentName(item);
+        return Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == segmentName)
+            ?? Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == item.Text);
+    }
+
     protected override NavigationResult SelectItem(NavigationRequest request)
     {
         if (KeepsContent(request)) return new NavigationResult(request, isSkipped: true);
