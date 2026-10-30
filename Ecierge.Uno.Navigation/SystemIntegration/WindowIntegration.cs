@@ -36,6 +36,7 @@ internal static class WindowIntegration
         var window = services.GetInstance<Window>();
         var removals = Reconnect(window);
         if (window?.Content is FrameworkElement content) removals.Add(content.TrackJournal(root.Journal).Dispose);
+        AttachDeepLinks(root, options, logger);
         AttachBackButton(root, options, logger, removals);
     }
 
@@ -68,6 +69,32 @@ internal static class WindowIntegration
     {
         foreach (var remove in removals) remove();
         removals.Clear();
+    }
+
+    private static void AttachDeepLinks(Navigator root, NavigationOptions options, ILogger logger)
+    {
+        if (root.ServiceProvider.GetService<IDeepLinkSource>() is not { } source) return;
+
+        if (source.LaunchUri is { } launch && DeepLinkMapper.ToRoutePath(launch, options) is { } path)
+        {
+            root.ServiceProvider.GetRequiredService<IPendingNavigation>().Set(path);
+        }
+
+#pragma warning disable CA1031 // Do not catch general exception types
+        source.Received += async (_, link) =>
+        {
+            try
+            {
+                var response = await root.NavigateToLinkAsync(source, link).ConfigureAwait(true);
+                if (!response.Success)
+                    logger.LogWarning("The link {Link} could not be opened", link);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Failed to open the link {Link}", link);
+            }
+        };
+#pragma warning restore CA1031 // Do not catch general exception types
     }
 
     private static void AttachBackButton(Navigator root, NavigationOptions options, ILogger logger, List<Action> removals)
