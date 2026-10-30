@@ -62,6 +62,7 @@ public readonly record struct NavigationResult
     /// <param name="request">The request that was navigated.</param>
     /// <param name="result">The object that the navigation produced.</param>
     /// <param name="isSkipped">Whether the route was already current.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="request"/> is <see langword="null"/>.</exception>
     public NavigationResult(NavigationRequest request, object? result = null, bool isSkipped = false)
     {
         Request = request ?? throw new ArgumentNullException(nameof(request));
@@ -74,6 +75,7 @@ public readonly record struct NavigationResult
     /// Creates the result of a failed navigation.
     /// </summary>
     /// <param name="errors">The reasons of the failure.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="errors"/> is <see langword="null"/>.</exception>
     public NavigationResult(params IReadOnlyList<string> errors) => this.errors = errors ?? throw new ArgumentNullException(nameof(errors));
 
     /// <summary>
@@ -126,6 +128,7 @@ public readonly record struct NavigationResult<T>
     /// </summary>
     /// <param name="request">The request that was navigated.</param>
     /// <param name="result">The object that the navigation produced.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="request"/> is <see langword="null"/>.</exception>
     public NavigationResult(NavigationRequest request, T? result = default)
     {
         Request = request ?? throw new ArgumentNullException(nameof(request));
@@ -137,6 +140,7 @@ public readonly record struct NavigationResult<T>
     /// Creates the result of a failed navigation.
     /// </summary>
     /// <param name="errors">The reasons of the failure.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="errors"/> is <see langword="null"/>.</exception>
     public NavigationResult(params IReadOnlyList<string> errors) => this.errors = errors ?? throw new ArgumentNullException(nameof(errors));
 
     /// <summary>
