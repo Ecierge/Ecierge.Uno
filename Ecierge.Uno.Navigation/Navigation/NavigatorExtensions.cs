@@ -529,7 +529,6 @@ public static class NavigatorExtensions
             ? [.. page.WithoutDialog().Segments.OfType<DataSegmentInstance>().Where(own => own.DataSegment.IsAbove(dialogStep.DialogSegment))]
             : [];
 
-        var segmentsAbove = navigator.Parent?.Route.Segments ?? ImmutableArray<RouteSegmentInstance>.Empty;
         var navigatableSegments = route.GetNavigatableSegments();
         var currentNavigator = navigator;
         NavigationResult result = default;
