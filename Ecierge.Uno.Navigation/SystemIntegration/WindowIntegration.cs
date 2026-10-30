@@ -36,6 +36,7 @@ internal static class WindowIntegration
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("Ecierge.Uno.Navigation.SystemIntegration");
         var removals = Reconnect(services.GetInstance<Window>());
         AttachDeepLinks(root, options, logger, removals);
+        AttachBrowserHistory(root, options, logger);
         AttachBackButton(root, options, logger, removals);
     }
 
@@ -87,6 +88,17 @@ internal static class WindowIntegration
 
         source.Received += OnReceived;
         removals.Add(() => source.Received -= OnReceived);
+    }
+
+    private static void AttachBrowserHistory(Navigator root, NavigationOptions options, ILogger logger)
+    {
+        if (!options.AddressBarUpdateEnabled) return;
+        if (root.ServiceProvider.GetService<IBrowserHistory>() is not { } history) return;
+
+        // The journal of the window holds the handler of the synchronization, so the synchronization lives as long as the window
+#pragma warning disable CA2000 // Dispose objects before losing scope
+        _ = new BrowserHistorySync(root.Journal, history, options, new RootHistoryNavigation(root), logger);
+#pragma warning restore CA2000 // Dispose objects before losing scope
     }
 
     private static void AttachBackButton(Navigator root, NavigationOptions options, ILogger logger, List<Action> removals)
