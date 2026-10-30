@@ -44,6 +44,7 @@ internal static class WindowIntegration
         var connection = Reconnect(window);
         if (window?.Content is FrameworkElement content) connection.Removals.Add(content.TrackJournal(root.Journal).Dispose);
         AttachDeepLinks(root, options, logger, connection);
+        AttachBrowserHistory(root, options, logger);
         AttachBackButton(root, options, logger, connection.Removals);
     }
 
@@ -115,6 +116,17 @@ internal static class WindowIntegration
         }
 
         connection.Removals.Add(receiver.Connect(root, connection.Number));
+    }
+
+    private static void AttachBrowserHistory(Navigator root, NavigationOptions options, ILogger logger)
+    {
+        if (!options.AddressBarUpdateEnabled) return;
+        if (root.ServiceProvider.GetService<IBrowserHistory>() is not { } history) return;
+
+        // The journal of the window holds the handler of the synchronization, so the synchronization lives as long as the window
+#pragma warning disable CA2000 // Dispose objects before losing scope
+        _ = new BrowserHistorySync(root.Journal, history, options, new RootHistoryNavigation(root), logger);
+#pragma warning restore CA2000 // Dispose objects before losing scope
     }
 
     private static void AttachBackButton(Navigator root, NavigationOptions options, ILogger logger, List<Action> removals)
