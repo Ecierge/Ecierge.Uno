@@ -216,7 +216,7 @@ internal static class RouteExtensions
             var map = (INavigationDataMap)serviceProvider.GetRequiredService(mapType);
             var name = step.DataSegment.Name;
             var entity = step.Data is { } task && GetTaskResultType(task) == map.EntityType && !HoldsHandleOf(data, name, step.Primitive)
-                ? map.CreateEntity(task, step.Primitive)
+                ? map.CreateEntity(task, step.Primitive, data)
                 : map.GetOrCreateEntity(data, name, step.Primitive);
             data = data.SetItem(name, entity);
         }
