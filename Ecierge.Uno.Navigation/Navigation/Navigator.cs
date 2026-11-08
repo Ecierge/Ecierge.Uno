@@ -345,13 +345,14 @@ public abstract class Navigator
         var attempt = attempts.Begin(
             () =>
             {
-                // An older navigation can show its page while this one is under way, and then the region inside that page
-                // is the child, not the one from before both. The page that is shown can also attach its region only after
-                // this one has started, and then that region stays
+                // An older navigation can show its page while this one is under way, and then the region inside that
+                // page is the child, not the one from before both. The page that is shown can also attach its region only
+                // after this one has started, and then that region stays
                 if (attempts.Shown == shownBefore && oldChildNavigator is not null) RestoreChildNavigator(oldChildNavigator);
                 RequestedRoute = oldRequestedRoute;
                 restoreScopedInstances();
             },
+            restoreScopedInstances,
             request.Order
         );
 
@@ -598,7 +599,7 @@ public abstract class Navigator
         var navigator = dialogScope.Region.Navigator;
         navigator.orderOfDialog = request.Order;
         request.Handle = true;
-        return await navigator.NavigateAsync(request);
+        return navigator.NavigateAsync(request);
     }
 
     /// <summary>

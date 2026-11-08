@@ -5,6 +5,7 @@ using Ecierge.Uno.Navigation.Tests.Doubles;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Time.Testing;
 
 /// <summary>
 /// Dialogs and the history. By default an open dialog is an entry of the history, so going back closes it; with
