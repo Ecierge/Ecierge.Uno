@@ -54,9 +54,6 @@ internal interface IRouteUpdater
 internal sealed class RouteNavigation
 {
     private readonly RouteNotifier notifier;
-    private readonly Navigator root;
-    private readonly RouteNotifier.RootState state;
-    private readonly RouteNotifier.Overlap overlap;
 
     /// <summary>
     /// Creates a navigation that has started.
@@ -73,16 +70,27 @@ internal sealed class RouteNavigation
         RouteNotifier.RootState state,
         RouteNotifier.Overlap overlap,
         HistoryMode historyMode,
-        bool decides
+        long started,
+        string description
     )
     {
         this.notifier = notifier;
-        this.root = root;
-        this.state = state;
-        this.overlap = overlap;
+        Root = root;
+        State = state;
+        Overlap = overlap;
         HistoryMode = historyMode;
-        Decides = decides;
+        Started = started;
+        Description = description;
     }
+
+    internal Navigator Root { get; }
+
+    internal RouteNotifier.RootState State { get; }
+
+    /// <summary>
+    /// Gets the navigations that this one overlaps.
+    /// </summary>
+    internal RouteNotifier.Overlap Overlap { get; }
 
     /// <summary>
     /// Gets what the navigation does to the history when it decides.
@@ -90,15 +98,36 @@ internal sealed class RouteNavigation
     internal HistoryMode HistoryMode { get; }
 
     /// <summary>
-    /// Gets whether the navigation decides for the ones that overlap it: it started first.
+    /// Gets the time the navigation started at, as the time provider of the notifier counts it.
     /// </summary>
-    internal bool Decides { get; }
+    internal long Started { get; }
+
+    /// <summary>
+    /// Gets the segment of the region that the navigation was started in, for the log.
+    /// </summary>
+    internal string Description { get; }
+
+    /// <summary>
+    /// Gets or sets whether the navigation decides for the ones that overlap it: it started first.
+    /// </summary>
+    internal bool Decides { get; set; }
+
+    /// <summary>
+    /// Gets or sets whether the navigation has ended; guarded by the lock of the state.
+    /// </summary>
+    internal bool IsCompleted { get; set; }
+
+    /// <summary>
+    /// Gets or sets whether the notifier stopped waiting for the navigation because it was open for too long; guarded
+    /// by the lock of the state.
+    /// </summary>
+    internal bool IsAbandoned { get; set; }
 
     /// <summary>
     /// Gets the token that is cancelled when the navigation is superseded: the user went back or forward in the history
     /// before it ended. A superseded navigation creates no more pages, and records and announces nothing.
     /// </summary>
-    public CancellationToken Superseded => overlap.Superseded.Token;
+    public CancellationToken Superseded => Overlap.Superseded.Token;
 
     /// <summary>
     /// Gets a value that tells whether the navigation was superseded.
@@ -108,7 +137,7 @@ internal sealed class RouteNavigation
     /// <summary>
     /// Makes the end of the navigations record the route that is shown, also when they would record nothing.
     /// </summary>
-    public void RecordShownRoute() => notifier.RecordShownRoute(state, overlap);
+    public void RecordShownRoute() => notifier.RecordShownRoute(State, Overlap);
 
     /// <summary>
     /// Makes a change that only a navigation that was not superseded may make. No move can supersede the navigation
@@ -116,7 +145,7 @@ internal sealed class RouteNavigation
     /// </summary>
     /// <param name="change">The change.</param>
     /// <returns><see langword="false"/> if the navigation was superseded and the change was not made.</returns>
-    public bool TryCommit(Action change) => notifier.TryCommit(state, overlap, change);
+    public bool TryCommit(Action change) => notifier.TryCommit(State, Overlap, change);
 
     /// <summary>
     /// Reads what is shown now. The end of a navigation reads it before the listeners of the end run, because one of
@@ -125,7 +154,7 @@ internal sealed class RouteNavigation
     /// <returns>The route that is shown, the route of the page in it and the navigator of its innermost region.</returns>
     public ShownRoute ReadShown()
     {
-        var leaf = root.LeafNavigator;
+        var leaf = Root.LeafNavigator;
         return new ShownRoute(leaf.Route, ReadPage(leaf), leaf);
     }
 
@@ -160,7 +189,7 @@ internal sealed class RouteNavigation
     /// <param name="announceEnd">Tells the listeners of the end, or <see langword="null"/> if nobody is told.</param>
     /// <returns>A task that completes when the change was announced.</returns>
     public ValueTask CompleteAsync(NavigationResponse response, ShownRoute shown, Func<ValueTask>? announceEnd = null)
-     => notifier.CompleteAsync(this, root, state, overlap, response, shown, announceEnd);
+     => notifier.CompleteAsync(this, response, shown, announceEnd);
 }
 
 /// <summary>
@@ -186,12 +215,12 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
     internal sealed class Overlap
     {
         /// <summary>
-        /// The number of the navigations that have not ended.
+        /// The navigations that have started and not ended, oldest first; guarded by the lock of the state.
         /// </summary>
-        public int Depth;
+        public readonly List<RouteNavigation> Open = new();
 
         /// <summary>
-        /// What the navigations do to the history: the mode of the one that started first.
+        /// What the navigation that opened the group of overlapping navigations does to the history.
         /// </summary>
         public HistoryMode HistoryMode;
 
@@ -247,6 +276,7 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
 
     private readonly ILogger logger;
     private readonly IOptions<NavigationOptions> options;
+    private readonly TimeProvider timeProvider;
     private readonly ConditionalWeakTable<Navigator, RootState> states = new();
 
     /// <inheritdoc />
@@ -257,10 +287,11 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
     /// </summary>
     /// <param name="logger">Gets the failures of the listeners and the trace of the routes.</param>
     /// <param name="options">The options of the navigation, which say whether dialogs are kept in the history.</param>
-    public RouteNotifier(ILogger<RouteNotifier> logger, IOptions<NavigationOptions> options)
+    public RouteNotifier(ILogger<RouteNotifier> logger, IOptions<NavigationOptions> options, TimeProvider? timeProvider = null)
     {
         this.logger = logger;
         this.options = options;
+        this.timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     /// <inheritdoc />
@@ -268,12 +299,15 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
     {
         var root = navigator.RootNavigator;
         var state = states.GetValue(root, _ => new RootState());
-        Overlap overlap;
+        var started = timeProvider.GetTimestamp();
         Overlap? superseded = null;
-        bool decides;
+        RouteNavigation navigation;
         lock (state)
         {
-            // Also when none is under way: one that has ended may still wait to be recorded
+            AbandonStale(state.Current, started);
+
+            // Also when none is under way: one that has ended may still wait to be recorded, and one that is no longer
+            // waited for must not show a page after the user moved
             if (supersedes)
             {
                 superseded = state.Current;
@@ -282,15 +316,17 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
 
             // Navigations can overlap: a page may start another one while it is created, and a command may start one
             // from any thread. The outermost one decides what happens to the history.
-            overlap = state.Current;
-            decides = overlap.Depth++ == 0;
-            if (decides)
+            var overlap = state.Current;
+            navigation = new RouteNavigation(this, root, state, overlap, historyMode, started, navigator.Region.Segment.Name);
+            if (overlap.Open.Count == 0)
             {
+                navigation.Decides = true;
                 overlap.HistoryMode = historyMode;
                 overlap.HasDecisionFailed = false;
                 overlap.MustRecordShownRoute = false;
-                overlap.Success = null;
             }
+
+            overlap.Open.Add(navigation);
         }
 
         // Outside of the lock, because whoever follows the token runs now. A failure of one of them must not stop this
@@ -304,7 +340,33 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
             logger.LogError(ex, "Failed to give up the navigations under way");
         }
 
-        return new RouteNavigation(this, root, state, overlap, historyMode, decides);
+        return navigation;
+    }
+
+    /// <summary>
+    /// Stops waiting for the navigations that have been open for longer than the options allow. A navigation that
+    /// never ends, whatever the reason, would otherwise hold back the history and the announcements of every route
+    /// after it for ever.
+    /// </summary>
+    private void AbandonStale(Overlap overlap, long now)
+    {
+        var timeout = options.Value.StaleNavigationTimeout;
+        if (timeout == Timeout.InfiniteTimeSpan || overlap.Open.Count == 0) return;
+
+        for (var index = overlap.Open.Count - 1; index >= 0; index--)
+        {
+            var navigation = overlap.Open[index];
+            var open = timeProvider.GetElapsedTime(navigation.Started, now);
+            if (open <= timeout) continue;
+
+            navigation.IsAbandoned = true;
+            overlap.Open.RemoveAt(index);
+            logger.LogWarning(
+                "The navigation started in the region '{Region}' has been open for {Open}, so the history and the announcements of the routes after it no longer wait for it",
+                navigation.Description,
+                open
+            );
+        }
     }
 
     /// <summary>
@@ -343,25 +405,21 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
     /// the change on the thread of the user interface.
     /// </summary>
     /// <param name="navigation">The navigation that has ended.</param>
-    /// <param name="root">The root navigator of the window.</param>
-    /// <param name="state">The navigations of the window.</param>
-    /// <param name="overlap">The navigations that overlap.</param>
     /// <param name="response">The outcome of the navigation.</param>
     /// <param name="shown">What the navigation showed when it ended.</param>
     /// <param name="announceEnd">Tells the listeners of the end, or <see langword="null"/> if nobody is told.</param>
     internal async ValueTask CompleteAsync(
         RouteNavigation navigation,
-        Navigator root,
-        RootState state,
-        Overlap overlap,
         NavigationResponse response,
         ShownRoute shown,
         Func<ValueTask>? announceEnd
     )
     {
+        var root = navigation.Root;
+        var state = navigation.State;
         // Queued before the listeners of the end run: what one of them shows ends after this navigation, and one of them
         // that goes back records what waits first
-        var isQueued = TryQueuePublication(navigation, state, overlap, response, shown);
+        var isQueued = TryQueuePublication(navigation, response, shown);
         try
         {
             if (announceEnd is not null) await announceEnd();
@@ -388,28 +446,33 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
     /// announced.
     /// </summary>
     /// <returns><see langword="true"/> if something was queued.</returns>
-    private bool TryQueuePublication(
-        RouteNavigation navigation,
-        RootState state,
-        Overlap overlap,
-        NavigationResponse response,
-        ShownRoute shown
-    )
+    private bool TryQueuePublication(RouteNavigation navigation, NavigationResponse response, ShownRoute shown)
     {
+        var state = navigation.State;
+        var overlap = navigation.Overlap;
         // What is shown was read when the steps ended: the publication can wait for the thread of the user interface
         // while another navigation changes the page
         lock (state)
         {
-            if (navigation.Decides && !response.Success) overlap.HasDecisionFailed = true;
+            // An end that is reported twice is one end
+            if (navigation.IsCompleted) return false;
+            navigation.IsCompleted = true;
+
+            if (!navigation.IsAbandoned)
+            {
+                overlap.Open.Remove(navigation);
+                if (navigation.Decides && !response.Success) overlap.HasDecisionFailed = true;
+            }
+
             // Kept for the case that the one that ends last fails: what is shown then is the page of this one, so its
             // response, route and effect on the history are published instead
             if (response.Success) overlap.Success = (response, navigation.HistoryMode, shown);
             // Navigations that were superseded record and announce nothing
-            if (--overlap.Depth > 0 || overlap != state.Current) return false;
+            if (overlap.Open.Count > 0 || overlap != state.Current) return false;
 
-            // A navigation that failed decides nothing for the others, such as a reset that fails while another
-            // navigation is under way: the one that ends last decides for itself then
-            var historyMode = overlap.HasDecisionFailed ? navigation.HistoryMode : overlap.HistoryMode;
+            // Nobody waited for an abandoned navigation, so it has the last word for itself. A navigation that failed
+            // decides nothing for the others either, such as a reset whose handler of the failure goes elsewhere
+            var historyMode = navigation.IsAbandoned || overlap.HasDecisionFailed ? navigation.HistoryMode : overlap.HistoryMode;
             // A page that was shown meanwhile is not lost when the one that ends last failed
             if (!response.Success && overlap.Success is { } success)
             {
@@ -418,6 +481,8 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
                 if (overlap.HasDecisionFailed) historyMode = success.HistoryMode;
             }
 
+            // What is recorded now is not recorded again by a navigation that was left out and ends later
+            overlap.Success = null;
             if (historyMode == HistoryMode.Skip && overlap.MustRecordShownRoute) historyMode = HistoryMode.Push;
             state.Pending.Enqueue(new Publication(overlap, response, historyMode, shown));
             return true;
