@@ -127,6 +127,30 @@
           <CheckBox x:Name="AllowRevealCheckBox" Content="Allow revealing" IsChecked="True" />
         </StackPanel>
 
+        <!-- Both fields unlock the same data, but only the field whose button asked for it shows its value -->
+        <StackPanel Spacing="8">
+          <TextBlock Style="{ThemeResource SubtitleTextBlockStyle}" Text="SensitivePasswordBox" />
+          <ctrl:SensitivePasswordBox Access="{Binding DataAccess}"
+                                     CanView="{Binding CanViewSensitiveData}"
+                                     Header="Account password"
+                                     IsRevealAll="{Binding IsRevealAllSensitiveData}"
+                                     Password="{Binding AccountPassword, Mode=TwoWay}"
+                                     PlaceholderText="Password"
+                                     UnlockCommand="{Binding UnlockSensitiveData}" />
+          <ctrl:SensitivePasswordBox Access="{Binding DataAccess}"
+                                     CanView="{Binding CanViewSensitiveData}"
+                                     Description="The data unlocks in a second, as after Windows Hello"
+                                     Header="PIN"
+                                     IsRevealAll="{Binding IsRevealAllSensitiveData}"
+                                     Password="{Binding AccountPin, Mode=TwoWay}"
+                                     PlaceholderText="PIN"
+                                     UnlockCommand="{Binding UnlockSensitiveData}" />
+          <ToggleSwitch Header="Show all" IsOn="{Binding IsRevealAllSensitiveData, Mode=TwoWay}" />
+          <CheckBox Content="Can view" IsChecked="{Binding CanViewSensitiveData, Mode=TwoWay}" />
+          <CheckBox Content="Verification succeeds" IsChecked="{Binding IsVerificationSuccessful, Mode=TwoWay}" />
+          <Button Command="{Binding LockSensitiveData}" Content="Lock" />
+        </StackPanel>
+
         <Button AutomationProperties.AutomationId="SecondPageButton" Command="{Binding GoToSecond}" Content="Go to Second Page" />
         <Button Content="Go to Second Page with target">
           <i:Interaction.Behaviors>
