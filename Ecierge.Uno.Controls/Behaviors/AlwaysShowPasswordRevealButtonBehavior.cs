@@ -1,0 +1,115 @@
+namespace Ecierge.Uno.Behaviors;
+
+using CommunityToolkit.WinUI;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.Xaml.Interactivity;
+
+/// <summary>
+/// Keeps the <see cref="PasswordBox"/> reveal button visible whenever
+/// <see cref="PasswordBox.PasswordRevealMode"/> is not <see cref="PasswordRevealMode.Hidden"/>,
+/// and toggles between <see cref="PasswordRevealMode.Peek"/> and <see cref="PasswordRevealMode.Visible"/> on click.
+/// </summary>
+public class AlwaysShowPasswordRevealButtonBehavior : Behavior<PasswordBox>
+{
+    private const string RevealButtonElementName = "RevealButton";
+    private long revealModeCallbackToken;
+    private bool isRevealModeCallbackRegistered;
+    private ButtonBase? revealButton;
+
+    /// <summary>
+    /// Subscribes to <see cref="FrameworkElement.Loaded"/> and to changes of
+    /// <see cref="PasswordBox.PasswordRevealMode"/> so the reveal button stays in sync.
+    /// </summary>
+    protected override void OnAttached()
+    {
+        base.OnAttached();
+
+        AssociatedObject.Loaded += OnLoaded;
+
+        revealModeCallbackToken = AssociatedObject.RegisterPropertyChangedCallback(
+            PasswordBox.PasswordRevealModeProperty, OnPasswordRevealModeChanged);
+        isRevealModeCallbackRegistered = true;
+
+        if (AssociatedObject.IsLoaded)
+        {
+            UpdateRevealButtonVisibility();
+        }
+    }
+
+    /// <summary>
+    /// Unsubscribes from all events registered in <see cref="OnAttached"/> to avoid leaks.
+    /// </summary>
+    protected override void OnDetaching()
+    {
+        var passwordBox = AssociatedObject;
+        if (passwordBox is not null)
+        {
+            passwordBox.Loaded -= OnLoaded;
+
+            if (isRevealModeCallbackRegistered)
+            {
+                passwordBox.UnregisterPropertyChangedCallback(
+                    PasswordBox.PasswordRevealModeProperty, revealModeCallbackToken);
+                isRevealModeCallbackRegistered = false;
+            }
+        }
+
+        if (revealButton != null)
+        {
+            revealButton.Click -= OnRevealButtonClick;
+            revealButton = null;
+        }
+
+        base.OnDetaching();
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e) => UpdateRevealButtonVisibility();
+
+    private void OnPasswordRevealModeChanged(DependencyObject sender, DependencyProperty dp) => UpdateRevealButtonVisibility();
+
+    private void UpdateRevealButtonVisibility()
+    {
+        var passwordBox = AssociatedObject;
+        if (passwordBox is null)
+        {
+            revealButton = null;
+            return;
+        }
+
+        if (passwordBox.FindDescendant(RevealButtonElementName) is not ButtonBase button)
+        {
+            revealButton = null;
+            return;
+        }
+
+        revealButton = button;
+
+        revealButton.Visibility = passwordBox.PasswordRevealMode == PasswordRevealMode.Hidden
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+
+        revealButton.Click -= OnRevealButtonClick;
+        revealButton.Click += OnRevealButtonClick;
+    }
+
+    private void OnRevealButtonClick(object sender, RoutedEventArgs e)
+    {
+        var passwordBox = AssociatedObject;
+
+        if (passwordBox is null)
+        {
+            return;
+        }
+
+        if (passwordBox.PasswordRevealMode == PasswordRevealMode.Hidden)
+        {
+            return;
+        }
+
+        passwordBox.PasswordRevealMode = passwordBox.PasswordRevealMode == PasswordRevealMode.Visible
+            ? PasswordRevealMode.Peek
+            : PasswordRevealMode.Visible;
+    }
+}
