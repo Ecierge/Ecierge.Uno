@@ -56,7 +56,7 @@ public class AlwaysShowPasswordRevealButtonBehavior : Behavior<PasswordBox>
             }
         }
 
-        if (revealButton != null)
+        if (revealButton is not null)
         {
             revealButton.Click -= OnRevealButtonClick;
             revealButton = null;
