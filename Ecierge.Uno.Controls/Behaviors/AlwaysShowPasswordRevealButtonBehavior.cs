@@ -56,11 +56,7 @@ public class AlwaysShowPasswordRevealButtonBehavior : Behavior<PasswordBox>
             }
         }
 
-        if (revealButton is not null)
-        {
-            revealButton.Click -= OnRevealButtonClick;
-            revealButton = null;
-        }
+        DetachRevealButton();
 
         base.OnDetaching();
     }
@@ -72,26 +68,34 @@ public class AlwaysShowPasswordRevealButtonBehavior : Behavior<PasswordBox>
     private void UpdateRevealButtonVisibility()
     {
         var passwordBox = AssociatedObject;
-        if (passwordBox is null)
+        if (passwordBox is null || passwordBox.FindDescendant(RevealButtonElementName) is not ButtonBase button)
         {
-            revealButton = null;
+            DetachRevealButton();
             return;
         }
 
-        if (passwordBox.FindDescendant(RevealButtonElementName) is not ButtonBase button)
+        if (!ReferenceEquals(revealButton, button))
         {
-            revealButton = null;
-            return;
+            DetachRevealButton();
+            revealButton = button;
+            revealButton.Click += OnRevealButtonClick;
         }
 
-        revealButton = button;
-
-        revealButton.Visibility = passwordBox.PasswordRevealMode == PasswordRevealMode.Hidden
+        button.Visibility = passwordBox.PasswordRevealMode == PasswordRevealMode.Hidden
             ? Visibility.Collapsed
             : Visibility.Visible;
+    }
 
-        revealButton.Click -= OnRevealButtonClick;
-        revealButton.Click += OnRevealButtonClick;
+    /// <summary>
+    /// Unsubscribes from the reveal button found last, so that the button of a replaced template no longer calls this behavior.
+    /// </summary>
+    private void DetachRevealButton()
+    {
+        if (revealButton is not null)
+        {
+            revealButton.Click -= OnRevealButtonClick;
+            revealButton = null;
+        }
     }
 
     private void OnRevealButtonClick(object sender, RoutedEventArgs e)
