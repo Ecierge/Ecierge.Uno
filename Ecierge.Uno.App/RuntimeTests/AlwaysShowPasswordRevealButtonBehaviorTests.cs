@@ -214,6 +214,14 @@ public sealed class AlwaysShowPasswordRevealButtonBehaviorTests
     }
 
     [TestMethod]
+    public Task Moving_the_pointer_off_the_reveal_button_of_a_reloaded_box_must_keep_a_clicked_password_revealed() =>
+        ClickAndMovePointerAwayAfterReloadAsync(inBehaviorCollection: true);
+
+    [TestMethod]
+    public Task Moving_the_pointer_off_the_reveal_button_of_a_reloaded_box_must_keep_a_clicked_password_revealed_when_the_behavior_stays_attached() =>
+        ClickAndMovePointerAwayAfterReloadAsync(inBehaviorCollection: false);
+
+    [TestMethod]
     public async Task Restoring_a_revealed_password_must_not_overwrite_a_Hidden_mode_that_the_app_sets()
     {
         var pointer = RequirePointerInput();
@@ -265,10 +273,19 @@ public sealed class AlwaysShowPasswordRevealButtonBehaviorTests
         }
     }
 
-    private static async Task<(PasswordBox Box, ButtonBase RevealButton)> LoadAsync(PasswordRevealMode mode, string password = Password)
+    /// <summary>
+    /// Loads a box with the behavior.
+    /// </summary>
+    /// <param name="inBehaviorCollection">
+    /// Whether the behavior sits in the behavior collection of the box, as in XAML, which detaches it when the box unloads and attaches it again when the box loads;
+    /// otherwise the behavior is attached directly and stays attached while the box is unloaded.
+    /// </param>
+    private static async Task<(PasswordBox Box, ButtonBase RevealButton)> LoadAsync(PasswordRevealMode mode, string password = Password, bool inBehaviorCollection = true)
     {
         var box = new PasswordBox { Width = 300, Password = password, PasswordRevealMode = mode };
-        Interaction.GetBehaviors(box).Add(new AlwaysShowPasswordRevealButtonBehavior());
+        var behavior = new AlwaysShowPasswordRevealButtonBehavior();
+        if (inBehaviorCollection) Interaction.GetBehaviors(box).Add(behavior);
+        else behavior.Attach(box);
 
         // The padding leaves room around the box for the pointer to leave it.
         await UIHelper.Load(new Border { Padding = new Thickness(80), Child = box });
@@ -311,6 +328,50 @@ public sealed class AlwaysShowPasswordRevealButtonBehaviorTests
         if (ReferenceEquals(newButton, oldButton)) Assert.Inconclusive("The template was not applied again on this head.");
 
         return newButton;
+    }
+
+    /// <summary>
+    /// Takes the box out of the visual tree and puts it back, which unloads it and loads it again, and returns its reveal button.
+    /// </summary>
+    private static async Task<ButtonBase> ReloadAsync(PasswordBox box)
+    {
+        var host = (Border)box.Parent;
+
+        host.Child = null;
+        await UIHelper.WaitForIdle();
+        host.Child = box;
+        await UIHelper.WaitForIdle();
+
+        Assert.IsTrue(box.IsLoaded, "The box was not loaded again.");
+        return UIHelper.GetChild<ButtonBase>("RevealButton", box);
+    }
+
+    /// <summary>
+    /// Loads a box in Peek mode, loads it again, clicks its reveal button and moves the pointer off it, and checks that the clicked password stays revealed.
+    /// </summary>
+    /// <remarks>
+    /// Uno registers the handlers that obscure the password again each time the box loads, so the behavior has to be behind them again after the box loaded again.
+    /// </remarks>
+    private static async Task ClickAndMovePointerAwayAfterReloadAsync(bool inBehaviorCollection)
+    {
+        var pointer = RequirePointerInput();
+        var (box, _) = await LoadAsync(PasswordRevealMode.Peek, inBehaviorCollection: inBehaviorCollection);
+        var button = await ReloadAsync(box);
+        try
+        {
+            pointer.Tap(button);
+            await UIHelper.WaitForIdle();
+
+            MovePointerAway(pointer);
+            await UIHelper.WaitForIdle();
+
+            Assert.AreEqual(PasswordRevealMode.Visible, box.PasswordRevealMode);
+            Assert.AreEqual(Password, DisplayedText(box), "The pointer leaving the reveal button of a box that was loaded again obscured a password that the mode keeps visible.");
+        }
+        finally
+        {
+            pointer.CleanupPointers();
+        }
     }
 
     /// <summary>

@@ -95,7 +95,13 @@ public class AlwaysShowPasswordRevealButtonBehavior : Behavior<PasswordBox>
         base.OnDetaching();
     }
 
-    private void OnLoaded(object sender, RoutedEventArgs e) => UpdateRevealButtonVisibility();
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        // Uno registers its own handlers on the reveal button each time the box loads, and the handlers of the behavior must run after them:
+        // a box that was unloaded and loaded again would keep the handlers that the behavior registered before, which now run before the ones of Uno
+        DetachRevealButton();
+        UpdateRevealButtonVisibility();
+    }
 
     private void OnPasswordRevealModeChanged(DependencyObject sender, DependencyProperty dp)
     {
