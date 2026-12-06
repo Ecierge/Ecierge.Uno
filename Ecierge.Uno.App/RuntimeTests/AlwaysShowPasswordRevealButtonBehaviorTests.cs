@@ -426,11 +426,14 @@ public sealed class AlwaysShowPasswordRevealButtonBehaviorTests
     /// <summary>
     /// The text that the Skia head draws in the box: the password, or one mask character per character of it.
     /// </summary>
+    /// <remarks>
+    /// Every test that reads it injects a pointer first and is skipped by a head that cannot, so a box that draws no text here belongs to a Skia head that stopped drawing the password with a text block, and that fails the test.
+    /// </remarks>
     private static string DisplayedText(PasswordBox box)
     {
         var content = UIHelper.GetChild<FrameworkElement>("ContentElement", box);
         var texts = UIHelper.GetChildren<TextBlock>(content).Select(block => block.Text).Where(text => !string.IsNullOrEmpty(text)).ToList();
-        if (texts.Count == 0) Assert.Inconclusive("The head does not draw the password with a text block.");
+        Assert.IsNotEmpty(texts, "The box does not draw its password with a text block.");
 
         return texts.Single();
     }
