@@ -9,4 +9,10 @@ public sealed partial class MainPage : Page
     {
         this.InitializeComponent();
     }
+
+    /// <summary>
+    /// Allows the password to be revealed with the reveal button, or hides the button, for the password box of the sample.
+    /// </summary>
+    public static PasswordRevealMode ToRevealMode(bool? allowReveal) =>
+        allowReveal == true ? PasswordRevealMode.Peek : PasswordRevealMode.Hidden;
 }
