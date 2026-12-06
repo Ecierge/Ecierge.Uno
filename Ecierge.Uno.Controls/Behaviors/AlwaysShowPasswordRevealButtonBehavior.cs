@@ -4,6 +4,9 @@ using CommunityToolkit.WinUI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+#if HAS_UNO
+using Microsoft.UI.Xaml.Input;
+#endif
 using Microsoft.Xaml.Interactivity;
 
 /// <summary>
@@ -11,12 +14,30 @@ using Microsoft.Xaml.Interactivity;
 /// <see cref="PasswordBox.PasswordRevealMode"/> is not <see cref="PasswordRevealMode.Hidden"/>,
 /// and toggles between <see cref="PasswordRevealMode.Peek"/> and <see cref="PasswordRevealMode.Visible"/> on click.
 /// </summary>
+/// <remarks>
+/// The <see cref="PasswordBox"/> of Uno obscures the password whenever the pointer is released, leaves the reveal button or loses it, in every mode, and a click raises <see cref="ButtonBase.Click"/> before the pointer is released, so the click that made the password visible would obscure it again.
+/// On Uno the behavior reveals the password again after each of those events while the mode is <see cref="PasswordRevealMode.Visible"/>, which changes the mode to <see cref="PasswordRevealMode.Peek"/> and back for a moment; native WinUI keeps the password revealed without it.
+/// </remarks>
 public class AlwaysShowPasswordRevealButtonBehavior : Behavior<PasswordBox>
 {
     private const string RevealButtonElementName = "RevealButton";
     private long revealModeCallbackToken;
     private bool isRevealModeCallbackRegistered;
     private ButtonBase? revealButton;
+
+#if HAS_UNO
+    // The events after which Uno obscures the password
+    private static readonly RoutedEvent[] PointerEndedEvents =
+    [
+        UIElement.PointerReleasedEvent,
+        UIElement.PointerExitedEvent,
+        UIElement.PointerCanceledEvent,
+        UIElement.PointerCaptureLostEvent,
+    ];
+
+    private PointerEventHandler? pointerEndedHandler;
+    private bool isRestoringReveal;
+#endif
 
     /// <summary>
     /// Subscribes to <see cref="FrameworkElement.Loaded"/> and to changes of
@@ -63,7 +84,18 @@ public class AlwaysShowPasswordRevealButtonBehavior : Behavior<PasswordBox>
 
     private void OnLoaded(object sender, RoutedEventArgs e) => UpdateRevealButtonVisibility();
 
-    private void OnPasswordRevealModeChanged(DependencyObject sender, DependencyProperty dp) => UpdateRevealButtonVisibility();
+    private void OnPasswordRevealModeChanged(DependencyObject sender, DependencyProperty dp)
+    {
+#if HAS_UNO
+        // The change to Peek and back that reveals the password again is not a change of the mode that the app made
+        if (isRestoringReveal)
+        {
+            return;
+        }
+#endif
+
+        UpdateRevealButtonVisibility();
+    }
 
     private void UpdateRevealButtonVisibility()
     {
@@ -79,6 +111,14 @@ public class AlwaysShowPasswordRevealButtonBehavior : Behavior<PasswordBox>
             DetachRevealButton();
             revealButton = button;
             revealButton.Click += OnRevealButtonClick;
+#if HAS_UNO
+            // Registered after the handlers of the box, so that they run after them, and for handled events too: the button handles these
+            pointerEndedHandler ??= OnRevealButtonPointerEnded;
+            foreach (var pointerEndedEvent in PointerEndedEvents)
+            {
+                revealButton.AddHandler(pointerEndedEvent, pointerEndedHandler, handledEventsToo: true);
+            }
+#endif
         }
 
         button.Visibility = passwordBox.PasswordRevealMode == PasswordRevealMode.Hidden
@@ -94,9 +134,43 @@ public class AlwaysShowPasswordRevealButtonBehavior : Behavior<PasswordBox>
         if (revealButton is not null)
         {
             revealButton.Click -= OnRevealButtonClick;
+#if HAS_UNO
+            foreach (var pointerEndedEvent in PointerEndedEvents)
+            {
+                revealButton.RemoveHandler(pointerEndedEvent, pointerEndedHandler!);
+            }
+#endif
             revealButton = null;
         }
     }
+
+#if HAS_UNO
+    /// <summary>
+    /// Reveals the password again after Uno obscured it while the mode is <see cref="PasswordRevealMode.Visible"/>.
+    /// </summary>
+    /// <remarks>
+    /// Uno applies the reveal state of the mode when the mode changes, so a change to <see cref="PasswordRevealMode.Peek"/> and back applies it again.
+    /// </remarks>
+    private void OnRevealButtonPointerEnded(object sender, PointerRoutedEventArgs e)
+    {
+        var passwordBox = AssociatedObject;
+        if (isRestoringReveal || passwordBox is null || passwordBox.PasswordRevealMode != PasswordRevealMode.Visible)
+        {
+            return;
+        }
+
+        isRestoringReveal = true;
+        try
+        {
+            passwordBox.PasswordRevealMode = PasswordRevealMode.Peek;
+            passwordBox.PasswordRevealMode = PasswordRevealMode.Visible;
+        }
+        finally
+        {
+            isRestoringReveal = false;
+        }
+    }
+#endif
 
     private void OnRevealButtonClick(object sender, RoutedEventArgs e)
     {
