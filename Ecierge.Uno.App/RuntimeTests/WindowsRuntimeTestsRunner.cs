@@ -60,13 +60,20 @@ internal static class WindowsRuntimeTestsRunner
         }
 
         if (!string.IsNullOrEmpty(outputPath)) await WriteAsync(CreateResults(outcomes, fixtures), outputPath);
-        Environment.Exit(outcomes.All(outcome => outcome.Passed) ? 0 : 1);
+        Environment.Exit(outcomes.Any(outcome => outcome.Failed) ? 1 : 0);
     }
 
     /// <summary>
-    /// The result of one test and the <c>test-case</c> element that reports it.
+    /// The result of one test and the <c>test-case</c> element that reports it; <paramref name="Result"/> is <c>Passed</c>, <c>Failed</c> or <c>Skipped</c>.
     /// </summary>
-    private sealed record Outcome(XElement Element, bool Passed, DateTimeOffset Started, DateTimeOffset Finished);
+    private sealed record Outcome(XElement Element, string Result, DateTimeOffset Started, DateTimeOffset Finished)
+    {
+        public bool Passed => Result == "Passed";
+
+        public bool Failed => Result == "Failed";
+
+        public bool Skipped => Result == "Skipped";
+    }
 
     private static async Task<Outcome> RunAsync(Type testClass, MethodInfo test)
     {
@@ -82,6 +89,13 @@ internal static class WindowsRuntimeTestsRunner
             failure = exception is TargetInvocationException { InnerException: { } inner } ? inner : exception;
         }
 
+        // A test that cannot run on this head says so with Assert.Inconclusive; the Uno runner reports that as skipped
+        var result = failure switch
+        {
+            null => "Passed",
+            AssertInconclusiveException => "Skipped",
+            _ => "Failed",
+        };
         var className = testClass.FullName ?? testClass.Name;
         var testCase = new XElement("test-case",
             new XAttribute("id", NextId()),
@@ -90,19 +104,23 @@ internal static class WindowsRuntimeTestsRunner
             new XAttribute("methodname", test.Name),
             new XAttribute("classname", className),
             new XAttribute("runstate", "Runnable"),
-            new XAttribute("result", failure is null ? "Passed" : "Failed"),
+            new XAttribute("result", result),
             new XAttribute("start-time", FormatTime(started)),
             new XAttribute("end-time", FormatTime(started + stopwatch.Elapsed)),
             new XAttribute("duration", FormatSeconds(stopwatch.Elapsed.TotalSeconds)),
             new XAttribute("asserts", 0));
-        if (failure is not null)
+        if (result == "Skipped")
+        {
+            testCase.Add(new XElement("reason", new XElement("message", new XCData(failure!.Message))));
+        }
+        else if (failure is not null)
         {
             // An assertion carries its own message; any other exception is named, as NUnit reports an error of the test
             var message = failure is AssertFailedException ? failure.Message : $"{failure.GetType().FullName}: {failure.Message}";
             testCase.Add(new XElement("failure", new XElement("message", new XCData(message)), new XElement("stack-trace", new XCData(failure.StackTrace ?? string.Empty))));
         }
 
-        return new Outcome(testCase, failure is null, started, started + stopwatch.Elapsed);
+        return new Outcome(testCase, result, started, started + stopwatch.Elapsed);
     }
 
     private static XDocument CreateResults(IReadOnlyList<Outcome> outcomes, IEnumerable<XElement> fixtures)
@@ -127,7 +145,8 @@ internal static class WindowsRuntimeTestsRunner
     private static IEnumerable<XAttribute> Summarize(IReadOnlyList<Outcome> outcomes)
     {
         var passed = outcomes.Count(outcome => outcome.Passed);
-        var failed = outcomes.Count - passed;
+        var failed = outcomes.Count(outcome => outcome.Failed);
+        var skipped = outcomes.Count(outcome => outcome.Skipped);
         var started = outcomes.Select(outcome => outcome.Started).DefaultIfEmpty(DateTimeOffset.UtcNow).Min();
         var finished = outcomes.Select(outcome => outcome.Finished).DefaultIfEmpty(started).Max();
         return
@@ -141,7 +160,7 @@ internal static class WindowsRuntimeTestsRunner
             new("passed", passed),
             new("failed", failed),
             new("inconclusive", 0),
-            new("skipped", 0),
+            new("skipped", skipped),
             new("asserts", 0),
         ];
     }
