@@ -23,6 +23,8 @@ public class AlwaysShowPasswordRevealButtonBehavior : Behavior<PasswordBox>
     private const string RevealButtonElementName = "RevealButton";
     private long revealModeCallbackToken;
     private bool isRevealModeCallbackRegistered;
+    private long templateCallbackToken;
+    private bool isTemplateCallbackRegistered;
     private ButtonBase? revealButton;
 
 #if HAS_UNO
@@ -41,7 +43,7 @@ public class AlwaysShowPasswordRevealButtonBehavior : Behavior<PasswordBox>
 
     /// <summary>
     /// Subscribes to <see cref="FrameworkElement.Loaded"/> and to changes of
-    /// <see cref="PasswordBox.PasswordRevealMode"/> so the reveal button stays in sync.
+    /// <see cref="PasswordBox.PasswordRevealMode"/> and of the template so the reveal button stays in sync.
     /// </summary>
     protected override void OnAttached()
     {
@@ -52,6 +54,10 @@ public class AlwaysShowPasswordRevealButtonBehavior : Behavior<PasswordBox>
         revealModeCallbackToken = AssociatedObject.RegisterPropertyChangedCallback(
             PasswordBox.PasswordRevealModeProperty, OnPasswordRevealModeChanged);
         isRevealModeCallbackRegistered = true;
+
+        templateCallbackToken = AssociatedObject.RegisterPropertyChangedCallback(
+            Control.TemplateProperty, OnTemplateChanged);
+        isTemplateCallbackRegistered = true;
 
         if (AssociatedObject.IsLoaded)
         {
@@ -75,6 +81,13 @@ public class AlwaysShowPasswordRevealButtonBehavior : Behavior<PasswordBox>
                     PasswordBox.PasswordRevealModeProperty, revealModeCallbackToken);
                 isRevealModeCallbackRegistered = false;
             }
+
+            if (isTemplateCallbackRegistered)
+            {
+                passwordBox.UnregisterPropertyChangedCallback(
+                    Control.TemplateProperty, templateCallbackToken);
+                isTemplateCallbackRegistered = false;
+            }
         }
 
         DetachRevealButton();
@@ -94,6 +107,19 @@ public class AlwaysShowPasswordRevealButtonBehavior : Behavior<PasswordBox>
         }
 #endif
 
+        UpdateRevealButtonVisibility();
+    }
+
+    private void OnTemplateChanged(DependencyObject sender, DependencyProperty dp)
+    {
+        var passwordBox = AssociatedObject;
+        if (passwordBox is null || !passwordBox.IsLoaded)
+        {
+            return;
+        }
+
+        // A box that stays loaded does not raise Loaded again for its new template, and the template is applied later: apply it now to find the new reveal button
+        passwordBox.ApplyTemplate();
         UpdateRevealButtonVisibility();
     }
 
