@@ -189,12 +189,20 @@ public class AlwaysShowPasswordRevealButtonBehavior : Behavior<PasswordBox>
         try
         {
             passwordBox.PasswordRevealMode = PasswordRevealMode.Peek;
-            passwordBox.PasswordRevealMode = PasswordRevealMode.Visible;
+
+            // The app may have chosen another mode in reaction to Peek: that choice stands
+            if (passwordBox.PasswordRevealMode == PasswordRevealMode.Peek)
+            {
+                passwordBox.PasswordRevealMode = PasswordRevealMode.Visible;
+            }
         }
         finally
         {
             isRestoringReveal = false;
         }
+
+        // The changes of the mode that the app made meanwhile were not seen while restoring
+        UpdateRevealButtonVisibility();
     }
 #endif
 

@@ -214,6 +214,36 @@ public sealed class AlwaysShowPasswordRevealButtonBehaviorTests
     }
 
     [TestMethod]
+    public async Task Restoring_a_revealed_password_must_not_overwrite_a_Hidden_mode_that_the_app_sets()
+    {
+        var pointer = RequirePointerInput();
+        var (box, button) = await LoadAsync(PasswordRevealMode.Visible);
+        var eye = Center(button);
+
+        // The app answers every switch to Peek with Hidden, as a policy that allows no peeking would
+        box.RegisterPropertyChangedCallback(PasswordBox.PasswordRevealModeProperty, (_, _) =>
+        {
+            if (box.PasswordRevealMode == PasswordRevealMode.Peek) box.PasswordRevealMode = PasswordRevealMode.Hidden;
+        });
+        try
+        {
+            pointer.InjectMouseInput(pointer.Mouse.MoveTo(eye.X, eye.Y));
+            pointer.InjectMouseInput(pointer.Mouse.Press());
+            MovePointerAway(pointer);
+            pointer.InjectMouseInput(pointer.Mouse.Release());
+            await UIHelper.WaitForIdle();
+
+            Assert.AreEqual(PasswordRevealMode.Hidden, box.PasswordRevealMode, "The restoration overwrote the mode that the app chose in reaction to Peek.");
+            Assert.AreEqual(Visibility.Collapsed, button.Visibility, "The reveal button of a box in Hidden mode is shown.");
+            Assert.AreNotEqual(Password, DisplayedText(box), "A box in Hidden mode shows its password.");
+        }
+        finally
+        {
+            pointer.CleanupPointers();
+        }
+    }
+
+    [TestMethod]
     public async Task Pressing_where_the_reveal_button_was_must_not_reveal_the_password_of_a_box_that_became_hidden()
     {
         var pointer = RequirePointerInput();
