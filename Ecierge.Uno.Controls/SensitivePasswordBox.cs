@@ -10,7 +10,7 @@ namespace Ecierge.Uno.Controls;
 /// A password field for sensitive data that shows its value only after the data was unlocked, for example by Windows Hello, Face ID or a fingerprint.
 /// </summary>
 /// <remarks>
-/// <para>The built-in reveal button of <see cref="PasswordBox"/> shows the value as soon as it is pressed, before any verification can run. So the inner password box of this control (the <c>PasswordBox</c> template part) has a copy of the default template whose reveal button is a plain <see cref="Button"/>, and the control sets <see cref="PasswordBox.PasswordRevealMode"/> of the inner password box itself:</para>
+/// <para>The built-in reveal button of <see cref="PasswordBox"/> shows the value as soon as it is pressed, before any verification can run. So the inner password box of this control (the <c>PasswordBox</c> template part) has a copy of the default template whose reveal button is a plain <see cref="SensitivePasswordBoxRevealButton"/>, and the control sets <see cref="PasswordBox.PasswordRevealMode"/> of the inner password box itself:</para>
 /// <list type="bullet">
 /// <item><description>While <see cref="Access"/> is <see cref="SensitiveDataAccess.Locked"/>, the button runs <see cref="UnlockCommand"/>, and the field shows its value once <see cref="Access"/> becomes <see cref="SensitiveDataAccess.Unlocked"/>. Another field that unlocks the same data does not show the value of this one.</description></item>
 /// <item><description>While <see cref="Access"/> is <see cref="SensitiveDataAccess.Unlocking"/>, the button is disabled.</description></item>
