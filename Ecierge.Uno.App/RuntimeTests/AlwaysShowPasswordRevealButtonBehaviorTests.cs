@@ -433,8 +433,7 @@ public sealed class AlwaysShowPasswordRevealButtonBehaviorTests
     {
         var content = UIHelper.GetChild<FrameworkElement>("ContentElement", box);
         var texts = UIHelper.GetChildren<TextBlock>(content).Select(block => block.Text).Where(text => !string.IsNullOrEmpty(text)).ToList();
-        Assert.IsNotEmpty(texts, "The box does not draw its password with a text block.");
 
-        return texts.Single();
+        return Assert.ContainsSingle(texts, "The box does not draw its password with exactly one text block.");
     }
 }
