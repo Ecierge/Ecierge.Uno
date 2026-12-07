@@ -117,7 +117,7 @@ namespace Ecierge.Uno.Navigation
                             dataSegment.Name,
                             dataSegment.DataMap is { } mapType
                                 ? ((INavigationDataMap)serviceProvider.GetRequiredService(mapType))
-                                    .CreateEntity(data, data: serviceProvider.GetInstance<INavigationData>())
+                                    .CreateEntity(data, data: RouteDataAround(serviceProvider)?.AsSeenBy(dataSegment).Remove(dataSegment.Name))
                                 : data
                         );
                     }
@@ -148,6 +148,30 @@ namespace Ecierge.Uno.Navigation
                 navigationData = withDefaults;
             }
             return new Routing.Route(list.ToImmutableArray(), navigationData);
+        }
+
+        /// <summary>
+        /// The route that an entity is part of is the one of the navigator that builds it and of the navigators around
+        /// it, so a view without a view model gives the values too. The data that the view model of the page was
+        /// created with adds what no route holds yet; the nearest value of a name wins.
+        /// </summary>
+        private static INavigationData? RouteDataAround(IServiceProvider serviceProvider)
+        {
+            var sources = new List<INavigationData?>();
+            for (var navigator = serviceProvider.GetInstance<Navigator>(); navigator is not null; navigator = navigator.Parent)
+            {
+                sources.Add(navigator.Route.Data);
+            }
+
+            sources.Add(serviceProvider.GetInstance<INavigationData>());
+
+            INavigationData around = NavigationData.Empty;
+            foreach (var (name, value) in sources.OfType<INavigationData>().SelectMany(data => data))
+            {
+                if (!around.ContainsKey(name)) around = around.Add(name, value);
+            }
+
+            return around.Count > 0 ? around : null;
         }
 
         /// <summary>
@@ -224,7 +248,7 @@ namespace Ecierge.Uno.Navigation
             }
 
             var map = (INavigationDataMap)serviceProvider.GetRequiredService(mapType);
-            var entity = map.GetEntity(data, dataSegment.Name);
+            var entity = map.GetEntity(data.AsSeenBy(dataSegment), dataSegment.Name);
             steps.Add(new DataSegmentInstance(dataSegment, entity.Primitive, null));
             return data.SetItem(dataSegment.Name, entity);
         }

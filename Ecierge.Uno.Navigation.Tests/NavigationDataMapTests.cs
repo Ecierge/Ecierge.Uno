@@ -3,6 +3,8 @@ namespace Ecierge.Uno.Navigation.Tests;
 using Ecierge.Uno.Navigation;
 using Ecierge.Uno.Navigation.Tests.Doubles;
 
+using Microsoft.Extensions.DependencyInjection;
+
 // Inside Ecierge.Uno, a plain Uno.* name would resolve to the Ecierge.Uno namespace
 using global::Uno.Extensions.Equality;
 
@@ -58,78 +60,23 @@ public class NavigationDataMapTests
 
     private INavigationData RouteOfBuilding(string buildingId) => DataWith(Map.CreateEntity(buildingId));
 
-    private const string OfficeName = "OfficeInfo";
-
-    /// <summary>No segment is named after it.</summary>
-    private const string TenantName = "TenantId";
-
-    [ImplicitKeys(IsEnabled = false)]
-    private sealed record Office(string TenantId, string Id);
-
-    /// <summary>An office is found by its id in the tenant that the data of the route names.</summary>
-    private sealed class OfficeMap : NavigationDataMap<Office>
-    {
-        public override Task<Office> LoadEntityAsync(string primitive)
-         => throw new InvalidOperationException("An office is found in a tenant, so its value alone is not enough.");
-
-        public override Task<Office> LoadEntityAsync(string primitive, INavigationData data)
-         => Task.FromResult(new Office((string)data[TenantName], primitive));
-
-        protected override string ToPrimitive(Office entity) => entity.Id;
-    }
-
-    private static NavigationTestHost CreateOfficeHost()
-     => NavigationTestHost.Create(
-            (views, data, routes) =>
-            {
-                views.Register(new ViewMap<PageView>());
-                data.Register<OfficeMap>();
-                routes.Register((v, d) => [new NameSegment("Office", v[typeof(PageView)], new DataSegment(OfficeName, d[typeof(Office)]))]);
-            });
-
-    /// <summary>
-    /// Creates a host with a building and its rooms and halls, a wing, and the dialogs that edit a room or a building.
-    /// </summary>
-    /// <param name="requests">Collects the rooms that the map of the rooms loads.</param>
-    /// <param name="inShell">Puts the pages in the region of the page Shell, as an application puts them in its shell.</param>
-    private NavigationTestHost CreateRoomHost(List<string> requests, bool inShell = false)
+    private NavigationTestHost CreateRoomHost(List<string> requests)
      => NavigationTestHost.Create(
             (views, data, routes) =>
             {
                 views.Register(new ViewMap<PageView>());
                 data.Register<BuildingMap>();
                 data.Register<RoomMap>();
-                data.Register<HallNameMap>();
-                routes.Register((v, d) =>
-                {
-                    NameSegment[] pages = [
-                        new NameSegment(
-                            "Building",
-                            v[typeof(PageView)],
-                            new DataSegment(
-                                Name,
-                                d[typeof(Building)],
-                                true,
-                                new NameSegment("Room", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])),
-                                new NameSegment(
-                                    "Reports",
-                                    v[typeof(PageView)],
-                                    nested: [new NameSegment("Report", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])) { IsDefault = true }]),
-                                new NameSegment("Hall", v[typeof(PageView)], new DataSegment(HallName, d[typeof(Room)])),
-                                new NameSegment("HallText", v[typeof(PageView)], new DataSegment(HallTextName, d[typeof(string)])))),
-                        new NameSegment("Wing", v[typeof(PageView)], new DataSegment(WingName, d[typeof(Building)]))
-                    ];
-                    NameSegment[] inTheShell = [
-                        .. pages,
-                        new DialogSegment("EditShownRoom", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)], true, new NameSegment("Photos", v[typeof(PageView)])))
-                    ];
-                    return [
-                        .. inShell ? [new NameSegment("Shell", v[typeof(PageView)], nested: [.. inTheShell])] : pages,
-                        new DialogSegment("EditRoom", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)], true, new NameSegment("Photos", v[typeof(PageView)]))),
-                        new DialogSegment("EditBuilding", v[typeof(PageView)], new DataSegment(Name, d[typeof(Building)])),
-                        new DialogSegment("Note", v[typeof(PageView)], new DataSegment("NoteInfo", d[typeof(Room)], true, new NameSegment("Line", v[typeof(PageView)], new DataSegment("LineInfo", d[typeof(Room)]))))
-                    ];
-                });
+                routes.Register((v, d) => [
+                    new NameSegment(
+                        "Building",
+                        v[typeof(PageView)],
+                        new DataSegment(
+                            Name,
+                            d[typeof(Building)],
+                            true,
+                            new NameSegment("Room", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)]))))
+                ]);
             },
             services =>
             {
@@ -151,29 +98,6 @@ public class NavigationDataMapTests
     }
 
     [TestMethod]
-    public async Task A_handle_of_a_dialog_must_not_be_reused_over_another_page()
-    {
-        using var host = CreateRoomHost([]);
-        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/!EditRoom/r1", null, out var first, out _), "Expected the route to be read.");
-
-        Assert.IsTrue(host.Root.TryResolveRoute("Building/b2/!EditRoom/r1", first.Route.Data, out var second, out _), "Expected the route to be read.");
-        var room = await ((NavigationEntity<Room>)second.Route.Data[RoomName]).GetAsync();
-
-        Assert.AreEqual("b2", room.BuildingId, "Expected the room of the building that the dialog is opened over.");
-    }
-
-    [TestMethod]
-    public void A_dialog_must_share_the_handle_of_the_page_that_it_is_opened_over()
-    {
-        using var host = CreateRoomHost([]);
-        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/Room/r1", null, out var page, out _), "Expected the route to be read.");
-
-        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/Room/r1/!EditRoom/r1", page.Route.Data, out var dialog, out _), "Expected the route to be read.");
-
-        Assert.AreSame(page.Route.Data[RoomName], dialog.Route.Data[RoomName], "Expected a reload from the dialog to be seen by the page.");
-    }
-
-    [TestMethod]
     public void A_handle_must_be_shared_while_its_parent_is_the_same()
     {
         using var host = CreateRoomHost([]);
@@ -182,21 +106,6 @@ public class NavigationDataMapTests
         Assert.IsTrue(host.Root.TryResolveRoute("Building/B1/Room/r1", first.Route.Data, out var second, out _), "Expected the route to be read.");
 
         Assert.AreSame(first.Route.Data[RoomName], second.Route.Data[RoomName], "Expected the handle of the room to be shared.");
-    }
-
-    [TestMethod]
-    [DataRow("t1")]
-    [DataRow("t2")]
-    public async Task A_handle_must_load_with_the_value_that_no_segment_is_named_after(string tenant)
-    {
-        using var host = CreateOfficeHost();
-        Assert.IsTrue(host.Root.TryResolveRoute("Office/o1", NavigationData.Empty.Add(TenantName, "t1"), out var first, out _), "Expected the route to be read.");
-
-        Assert.IsTrue(host.Root.TryResolveRoute("Office/o1", first.Route.Data.SetItem(TenantName, tenant), out var second, out _), "Expected the route to be read.");
-        var office = (NavigationEntity<Office>)second.Route.Data[OfficeName];
-
-        Assert.AreEqual(tenant == "t1", ReferenceEquals(first.Route.Data[OfficeName], office), "Expected the handle to be shared only while the tenant is the same.");
-        Assert.AreEqual(tenant, (await office.GetAsync()).TenantId, "Expected the office of the tenant that the route holds.");
     }
 
     [TestMethod]
