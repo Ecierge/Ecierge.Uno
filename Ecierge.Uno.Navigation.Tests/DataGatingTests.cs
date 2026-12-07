@@ -3,6 +3,8 @@ namespace Ecierge.Uno.Navigation.Tests;
 using Ecierge.Uno.Navigation;
 using Ecierge.Uno.Navigation.Tests.Doubles;
 
+using Microsoft.Extensions.DependencyInjection;
+
 /// <summary>
 /// The pages below a data segment need the entity of the segment. A page is created after the entity has loaded, a
 /// load that fails ends the navigation with an error and a retry, and a retry after the cause is gone loads again.
@@ -198,5 +200,38 @@ public class DataGatingTests
         var response = await host.Root.NavigateRouteAsync(this, "Login");
 
         Assert.IsTrue(response.Success, "Expected a page that needs no entity to open while the server is down.");
+    }
+
+    [TestMethod]
+    public void A_pending_entity_must_not_leave_the_instance_of_an_earlier_one_in_the_scope()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());
+        var provider = host.RootScope.ServiceProvider;
+        provider.SetScopedInstance(new Building("b1", "Hall"));
+        var pending = new NavigationEntity<Building>("b2", _ => new TaskCompletionSource<Building>().Task);
+
+        new Routing.Route(NavigationData.Empty.SetItem(BuildingInfo, pending)).ApplyScopedInstanceServices(provider);
+
+        Assert.IsNull(provider.GetInstance<Building>(), "Expected the page of the second building not to get the first one while its own one loads.");
+    }
+
+    [TestMethod]
+    public async Task A_pending_task_of_a_data_step_must_be_the_load_of_the_entity()
+    {
+        var server = new BuildingServer();
+        using var host = TestRoutes.CreateHost(server);
+        var building = host.Services.GetRequiredService<IRouteRegistry>().RootSegment[TestRoutes.Building];
+        var load = new TaskCompletionSource<Building>();
+        var menu = building.DataSegment!.Nested.Single(segment => segment.Name == "Menu");
+        var route = Routing.Route.Empty.Add(building.DataSegment!, "b1", load.Task).Add(menu);
+
+        var navigation = host.Root.NavigateRouteAsync(this, route).AsTask();
+        load.SetResult(new Building("b1", "Hall"));
+        var response = await navigation;
+
+        Assert.IsTrue(response.Success, "Expected the page to open once the task of the caller succeeded.");
+        Assert.IsEmpty(server.Requests, "Expected the task of the caller to be the load, not a request of the map.");
+        Assert.IsTrue(((INavigationEntity)Layout(host).Requests[0].Route.Data[BuildingInfo]).TryGetLoadedEntity(out var loaded), "Expected the page to get the loaded building.");
+        Assert.AreEqual("Hall", ((Building)loaded).Name, "Expected the building of the task of the caller.");
     }
 }
