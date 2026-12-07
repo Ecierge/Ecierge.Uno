@@ -52,6 +52,11 @@ internal sealed class RouteNavigation
     }
 
     /// <summary>
+    /// Makes the end of the navigations record the route that is shown, also when they would record nothing.
+    /// </summary>
+    public void RecordShownRoute() => notifier.RecordShownRoute(state);
+
+    /// <summary>
     /// Marks the end of the navigation. When it is the outermost one, the history is updated and the change is
     /// announced on the thread of the user interface.
     /// </summary>
@@ -66,6 +71,7 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
     {
         public int Depth;
         public HistoryMode HistoryMode;
+        public bool MustRecordShownRoute;
     }
 
     private readonly ILogger logger;
@@ -91,10 +97,19 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
             if (state.Depth++ == 0)
             {
                 state.HistoryMode = historyMode;
+                state.MustRecordShownRoute = false;
             }
         }
 
         return new RouteNavigation(this, root, state);
+    }
+
+    internal void RecordShownRoute(RootState state)
+    {
+        lock (state)
+        {
+            state.MustRecordShownRoute = true;
+        }
     }
 
     internal async ValueTask CompleteAsync(Navigator root, RootState state, NavigationResponse response)
@@ -103,7 +118,7 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
         lock (state)
         {
             if (--state.Depth > 0) return;
-            historyMode = state.HistoryMode;
+            historyMode = state is { HistoryMode: HistoryMode.Skip, MustRecordShownRoute: true } ? HistoryMode.Push : state.HistoryMode;
         }
 
         try

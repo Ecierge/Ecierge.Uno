@@ -271,7 +271,7 @@ public static class NavigatorExtensions
                 return await root.RunAsNavigationAsync(
                     HistoryMode.Reset,
                     NavigationMode.New,
-                    () => new(new NavigationSuccessfulResponse(root.ActualRoute, navigator)));
+                    _ => new(new NavigationSuccessfulResponse(root.ActualRoute, navigator)));
             }
 
             // TODO: Consider another response
@@ -553,7 +553,7 @@ public static class NavigatorExtensions
 
         // Closing the dialogs and showing the rest are one navigation, also when only dialogs close: the change is
         // announced once, after both
-        return await root.RunAsNavigationAsync(historyMode, mode, async () =>
+        return await root.RunAsNavigationAsync(historyMode, mode, async _ =>
         {
             // A region that is emptied shows the target, which no page of a navigation is asked about
             if (extra is not null)
@@ -604,13 +604,13 @@ public static class NavigatorExtensions
     /// <param name="navigator">Any navigator of the window.</param>
     /// <param name="historyMode">What the navigation does to the history.</param>
     /// <param name="mode">How the navigation was started.</param>
-    /// <param name="steps">The steps, which give the response of the navigation.</param>
+    /// <param name="steps">The steps, which get the navigation and give its response.</param>
     /// <returns>The response of the steps.</returns>
     internal static async ValueTask<NavigationResponse> RunAsNavigationAsync(
         this Navigator navigator,
         HistoryMode historyMode,
         NavigationMode mode,
-        Func<ValueTask<NavigationResponse>> steps)
+        Func<RouteNavigation, ValueTask<NavigationResponse>> steps)
     {
         var root = navigator.RootNavigator;
         var navigation = root.ServiceProvider.GetRequiredService<IRouteUpdater>().StartNavigation(root, historyMode, mode);
@@ -618,7 +618,7 @@ public static class NavigatorExtensions
         Exception? error = null;
         try
         {
-            response = await steps();
+            response = await steps(navigation);
             return response;
         }
         catch (Exception ex)
@@ -680,12 +680,13 @@ public static class NavigatorExtensions
     {
         // The move of the position is part of the navigation, so the change of the route is announced once and after
         // the move: whoever listens sees the entry of the page that is shown
-        return await root.RunAsNavigationAsync(HistoryMode.Skip, mode, async () =>
+        return await root.RunAsNavigationAsync(HistoryMode.Skip, mode, async navigation =>
         {
             var response = await root.NavigateToAsync(initiator, entry.Route, HistoryMode.Skip, mode);
             if (response.Success)
             {
-                root.Journal.TryMoveTo(entry.Id);
+                // The entry can be dropped while its page is shown, so the page is recorded as a new one then
+                if (!root.Journal.TryMoveTo(entry.Id)) navigation.RecordShownRoute();
             }
             else if (response is NavigationFailedResponse failed)
             {
