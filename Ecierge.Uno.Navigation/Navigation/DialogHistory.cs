@@ -50,7 +50,7 @@ internal static class DialogHistory
             return;
 
         var shown = dialogNavigator.RootNavigator.ActualRoute;
-        if (journal.CanGoBack && IsEntryOf(journal.Entries[journal.CurrentIndex - 1], shown))
+        if (journal.CanGoBack && journal.Entries[journal.CurrentIndex - 1].Route.IsSameLocationAs(shown))
         {
             journal.Move(-1);
         }
@@ -59,7 +59,4 @@ internal static class DialogHistory
             journal.Record(shown, HistoryMode.Replace);
         }
     }
-
-    private static bool IsEntryOf(JournalEntry entry, Routing.Route route)
-     => string.Equals(entry.Path, route.ToPath(), StringComparison.OrdinalIgnoreCase);
 }

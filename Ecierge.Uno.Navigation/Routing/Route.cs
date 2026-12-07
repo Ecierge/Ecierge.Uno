@@ -219,6 +219,10 @@ public record Route
     /// <returns><see langword="true"/> if this route is a prefix of the other.</returns>
     public bool IsPrefixOf(Route route) => CommonPrefixLength(route) == Segments.Length;
 
+    // The same pages with the same values, which is how the history tells locations apart. The text of two routes
+    // cannot be compared for that: values are read without regard to case and the names of segments are not
+    internal bool IsSameLocationAs(Route route) => Segments.Length == route.Segments.Length && IsPrefixOf(route);
+
     /// <summary>
     /// Gets the route up to, but without, the first dialog. The route of a page and the route of a dialog over it
     /// have the same page route.

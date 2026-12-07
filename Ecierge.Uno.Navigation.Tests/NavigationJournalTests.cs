@@ -45,6 +45,17 @@ public class NavigationJournalTests
     }
 
     [TestMethod]
+    public void Record_must_tell_pages_apart_whose_names_differ_only_in_case()
+    {
+        var journal = new NavigationJournal();
+        journal.Record(RouteOf("login"), HistoryMode.Push);
+
+        journal.Record(RouteOf("Login"), HistoryMode.Push);
+
+        Assert.AreSequenceEqual(new[] { "login", "Login" }, journal.Entries.Select(e => e.Path), "Expected two pages, because the names of segments are told apart by case.");
+    }
+
+    [TestMethod]
     public void Record_must_push_entries_in_the_order_of_the_visits()
     {
         var journal = new NavigationJournal();
