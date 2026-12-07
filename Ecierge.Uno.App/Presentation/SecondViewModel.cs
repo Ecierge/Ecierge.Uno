@@ -9,7 +9,7 @@ using Ecierge.Uno.Navigation;
 /// <summary>
 /// Shows the entity of the route and loads it again when the user clicks the last breadcrumb.
 /// </summary>
-public partial class SecondViewModel : ObservableObject, IRefreshable
+public sealed partial class SecondViewModel : ObservableObject, IRefreshable, IDisposable
 {
     private readonly NavigationEntity<Entity> entity;
 
@@ -37,9 +37,17 @@ public partial class SecondViewModel : ObservableObject, IRefreshable
         entity = name;
         RefreshCommand = new AsyncRelayCommand(() => entity.ReloadAsync());
         // A reload, by this page or by anybody else, replaces the load that the page shows
-        entity.Changed += (_, _) => _ = ShowAsync();
+        entity.Changed += OnEntityChanged;
         _ = ShowAsync();
     }
+
+    /// <summary>
+    /// Stops following the entity when the page is left. The history keeps the handle, which would otherwise keep the
+    /// view model and make it show every reload.
+    /// </summary>
+    public void Dispose() => entity.Changed -= OnEntityChanged;
+
+    private void OnEntityChanged(object? sender, EventArgs e) => _ = ShowAsync();
 
     private async Task ShowAsync()
     {
