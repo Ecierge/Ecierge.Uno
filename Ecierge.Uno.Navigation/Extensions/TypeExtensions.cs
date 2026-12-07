@@ -262,7 +262,9 @@ internal static class TypeExtensions
         /// </summary>
         /// <returns>
         /// A task that completes with the result of the original task, fails or is canceled as the original task does,
-        /// and fails with an <see cref="InvalidCastException"/> when the result is not an instance of the destination type.
+        /// and fails with an <see cref="InvalidCastException"/> when the destination type cannot hold the result: the
+        /// result is not an instance of it, or it is <see langword="null"/> and the type is a value type that is not
+        /// nullable.
         /// </returns>
         /// <exception cref="ArgumentException"><paramref name="originalTask"/> is a task without a result.</exception>
         [UnconditionalSuppressMessage("Trimming", "IL2055",
