@@ -5,6 +5,8 @@ using Ecierge.Uno.Navigation;
 [TestClass, UnitTestCategory, NavigationTestCategory]
 public class NavigationEntityTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     private sealed class Loader
     {
         public int Calls { get; private set; }
@@ -78,6 +80,64 @@ public class NavigationEntityTests
         Assert.AreEqual("entity id-1", entity, "Expected the server that is back to give the entity.");
         Assert.AreEqual(2, loader.Calls, "Expected a new request after the failure.");
         Assert.AreEqual(1, changes, "Expected the new attempt to be announced.");
+    }
+
+    [TestMethod]
+    public async Task A_listener_that_reads_the_entity_must_not_start_attempts_without_end_when_the_loader_fails()
+    {
+        var loader = new Loader { Answer = _ => throw new HttpRequestException("down") };
+        var handle = new NavigationEntity<string>("id-1", loader.Load);
+        var reads = 0;
+        // Stops by itself after ten reads, so that a handle that announces every retry fails the test instead of the run
+        handle.Changed += (_, _) =>
+        {
+            if (++reads < 10) _ = handle.GetAsync();
+        };
+        await Assert.ThrowsExactlyAsync<HttpRequestException>(() => handle.GetAsync(), "Expected the first attempt to fail.");
+
+        await Assert.ThrowsExactlyAsync<HttpRequestException>(() => handle.ReloadAsync(), "Expected the reload to fail.");
+
+        Assert.AreEqual(1, reads, "Expected the reload alone to be announced.");
+        Assert.AreEqual(3, loader.Calls, "Expected the first attempt, the reload and the one read of the listener.");
+    }
+
+    [TestMethod]
+    public async Task A_retry_must_be_announced_when_it_has_loaded_the_entity()
+    {
+        var pending = new TaskCompletionSource<string>();
+        var loader = new Loader { Answer = _ => Task.FromException<string>(new HttpRequestException("down")) };
+        var handle = new NavigationEntity<string>("id-1", loader.Load);
+        await Assert.ThrowsExactlyAsync<HttpRequestException>(() => handle.GetAsync(), "Expected the first attempt to fail.");
+        var announced = new TaskCompletionSource();
+        handle.Changed += (_, _) => announced.TrySetResult();
+        loader.Answer = _ => pending.Task;
+
+        var retry = handle.GetAsync();
+
+        Assert.IsFalse(announced.Task.IsCompleted, "Expected no announcement while the retry is pending.");
+        pending.SetResult("loaded");
+        await announced.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken);
+        Assert.IsTrue(retry.IsCompletedSuccessfully, "Expected the entity to be there when it is announced.");
+    }
+
+    [TestMethod]
+    public async Task A_retry_that_a_reload_replaced_must_not_be_announced_again()
+    {
+        var pending = new TaskCompletionSource<string>();
+        var loader = new Loader { Answer = _ => Task.FromException<string>(new HttpRequestException("down")) };
+        var handle = new NavigationEntity<string>("id-1", loader.Load);
+        await Assert.ThrowsExactlyAsync<HttpRequestException>(() => handle.GetAsync(), "Expected the first attempt to fail.");
+        loader.Answer = _ => pending.Task;
+        var retry = handle.GetAsync();
+        var changes = 0;
+        handle.Changed += (_, _) => changes++;
+        loader.Answer = primitive => Task.FromResult("newer " + primitive);
+
+        await handle.ReloadAsync();
+        pending.SetResult("older");
+        await retry;
+
+        Assert.AreEqual(1, changes, "Expected the reload alone to be announced.");
     }
 
     [TestMethod]
