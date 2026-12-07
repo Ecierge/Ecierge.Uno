@@ -49,6 +49,7 @@ internal sealed class NavigationTestHost : IDisposable
         collection.AddNavigation(configureOptions, registerRoutes);
         collection.AddScoped<FakeNavigator>();
         collection.AddScoped<FakeDialogNavigator>();
+        collection.AddScoped<FakeSelectorNavigator>();
         // Registered after the navigation services, so the fake replaces the navigator of a content dialog
         collection.AddSingleton(new Tuple<Type, Type>(typeof(ContentDialog), typeof(FakeDialogNavigator)));
         configureServices?.Invoke(collection);

@@ -388,6 +388,55 @@ public class NavigationBackForwardTests
         Assert.AreSequenceEqual(new[] { "Building/b1/Menu" }, Paths(host), "Expected the history to hold the page that is shown, as its entry was dropped meanwhile.");
     }
 
+    /// <summary>
+    /// Opens Shell/Home/Details, where a selector picks Home and the region inside it shows Details.
+    /// </summary>
+    private static async Task<(NavigationTestHost Host, FakeSelectorNavigator Selector, FakeNavigator Content)> OpenPageInsideSelector()
+    {
+        var host = NavigationTestHost.Create((views, _, routes) =>
+        {
+            views.Register(new ViewMap<PageView>());
+            routes.Register((v, _) => [
+                new NameSegment("Shell", v[typeof(PageView)], nested: [new NameSegment("Home", nested: [new NameSegment("Details", v[typeof(PageView)])])])
+            ]);
+        });
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Shell" => typeof(FakeSelectorNavigator),
+            "Home" => typeof(FakeNavigator),
+            _ => null
+        };
+        await host.Root.NavigateRouteAsync(typeof(NavigationBackForwardTests), "Shell/Home/Details");
+        var selector = (FakeSelectorNavigator)host.Root.ChildNavigator!;
+        return (host, selector, (FakeNavigator)selector.ChildNavigator!);
+    }
+
+    [TestMethod]
+    public async Task Emptying_a_selector_must_empty_the_region_inside_it()
+    {
+        var (host, selector, content) = await OpenPageInsideSelector();
+        using var _ = host;
+        host.Plan.CanClear = _ => true;
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ActualRoute.Take(1));
+
+        Assert.IsTrue(response.Success, "Expected the selector to be emptied.");
+        Assert.AreEqual(1, content.ClearCount, "Expected the page inside the selector not to stay on the screen.");
+        Assert.AreEqual(string.Empty, selector.Selected, "Expected nothing to be selected.");
+    }
+
+    [TestMethod]
+    public async Task A_selector_whose_content_cannot_be_emptied_must_keep_its_selection()
+    {
+        var (host, selector, _) = await OpenPageInsideSelector();
+        using var _ = host;
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ActualRoute.Take(1));
+
+        Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the move to fail while the page cannot be removed.");
+        Assert.AreEqual("Home", selector.Selected, "Expected the selection to stay with the page that stays.");
+    }
+
     [TestMethod]
     public async Task A_retry_of_a_failed_move_must_go_to_the_entry_that_failed()
     {

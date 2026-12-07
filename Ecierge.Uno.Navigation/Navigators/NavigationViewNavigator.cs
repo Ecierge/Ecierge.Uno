@@ -139,6 +139,8 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
     /// <inheritdoc/>
     protected override bool TryClearContent()
     {
+        if (!base.TryClearContent()) return false;
+
         navigatedName = string.Empty;
         navigatedItem = null;
         Target.SelectedItem = null;
