@@ -50,6 +50,64 @@ public class NavigatorOrchestrationTests
         Assert.IsEmpty(host.Root.Requests, "Expected the navigator not to be asked to show a denied segment.");
     }
 
+    private sealed class ScopedProbe : IDisposable
+    {
+        public bool IsDisposed { get; private set; }
+
+        public void Dispose() => IsDisposed = true;
+    }
+
+    private sealed class FailingNavigator : Navigator
+    {
+        public FailingNavigator(IServiceProvider serviceProvider, ScopedProbe probe, List<ScopedProbe> probes) : base(serviceProvider)
+        {
+            probes.Add(probe);
+            throw new InvalidOperationException("The navigator cannot be built.");
+        }
+
+        protected override ValueTask<NavigationResult> NavigateCoreAsync(NavigationRequest request) => throw new NotSupportedException();
+    }
+
+    private sealed class JournalReadingNavigator : Navigator
+    {
+        public JournalReadingNavigator(IServiceProvider serviceProvider) : base(serviceProvider) => JournalAtConstruction = Journal;
+
+        public NavigationJournal JournalAtConstruction { get; }
+
+        protected override ValueTask<NavigationResult> NavigateCoreAsync(NavigationRequest request) => new(new NavigationResult(request));
+    }
+
+    [TestMethod]
+    public void A_region_whose_navigator_cannot_be_built_must_dispose_its_services()
+    {
+        var probes = new List<ScopedProbe>();
+        using var host = TestRoutes.CreateHost(
+            new BuildingServer(),
+            services => services.AddSingleton(probes).AddScoped<ScopedProbe>().AddScoped<FailingNavigator>());
+        var login = host.Services.GetRequiredService<IRouteRegistry>().RootSegment[TestRoutes.Login];
+
+        Assert.ThrowsExactly<InvalidOperationException>(
+            () => host.RootScope.CreateScope(host.Root, login, typeof(FailingNavigator)),
+            "Expected the failure of the navigator.");
+
+        Assert.IsTrue(Assert.ContainsSingle(probes).IsDisposed, "Expected the services of the region that was not built to be disposed.");
+    }
+
+    [TestMethod]
+    public void The_root_navigator_must_reach_the_history_while_it_is_constructed()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddScoped<JournalReadingNavigator>());
+
+        var scope = NavigationScope.CreateRoot(
+            host.Services.CreateScope(),
+            host.Services.GetRequiredService<ImmediateDispatcher>(),
+            host.Services.GetRequiredService<IRouteRegistry>().RootSegment,
+            typeof(JournalReadingNavigator));
+
+        var navigator = (JournalReadingNavigator)scope.Region.Navigator;
+        Assert.AreSame(navigator.Journal, navigator.JournalAtConstruction, "Expected a navigator to see the history of its window while it is built.");
+    }
+
     [TestMethod]
     public async Task A_skipped_navigation_must_keep_the_route_of_the_child_region()
     {
