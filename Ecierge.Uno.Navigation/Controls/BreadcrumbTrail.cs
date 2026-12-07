@@ -27,7 +27,8 @@ internal enum BreadcrumbOutcome
     NavigationFailed,
 
     /// <summary>
-    /// The level has no page of its own below the pages that are shown, so there is nothing to open.
+    /// The level has no page of its own below the pages that are shown, or a default page of the level needs a value
+    /// that the route shown does not have, so there is nothing to open.
     /// </summary>
     NothingToOpen
 }
@@ -128,23 +129,33 @@ internal sealed record BreadcrumbTrail(ImmutableArray<NavigationBreadcrumb> Item
     }
 
     /// <summary>
-    /// Adds the default segments below the last step of the route, so that the route ends at a page, as a route that
-    /// is written as text does.
+    /// Adds the default pages below the last step of the route of a level, so that the route ends at a page, as a route
+    /// that is written as text does. The values that the default pages need are the ones of the route that is shown.
     /// </summary>
-    /// <param name="route">The route of a level.</param>
-    /// <returns>The route with the default segments, or the route itself if the level has no default segment.</returns>
-    public static Routing.Route WithDefaultPages(Routing.Route route)
+    /// <param name="level">The route of the level.</param>
+    /// <param name="shown">The route that is shown.</param>
+    /// <param name="serviceProvider">The services, which give the data maps.</param>
+    /// <returns>
+    /// The route with the default pages, or <see langword="null"/> if a default page needs a value that the route shown
+    /// does not have for it.
+    /// </returns>
+    public static Routing.Route? WithDefaultPages(Routing.Route level, Routing.Route shown, IServiceProvider serviceProvider)
     {
-        if (route.Segments.IsEmpty) return route;
+        if (level.Segments.IsEmpty) return level;
 
-        var current = route.Segments[^1].Segment;
-        while (current.Nested.FirstOrDefault(segment => segment.IsDefault) is { } defaultSegment)
+        // The route shown has the values of the default pages only as far as it goes through the same pages
+        var below = level.CommonPrefixLength(shown) == level.Segments.Length ? shown.Segments.Skip(level.Segments.Length) : [];
+        var data = level.Data;
+        foreach (var step in below.TakeWhile(step => step is DataSegmentInstance or NameSegmentInstance { NameSegment.IsDefault: true }))
         {
-            route = route.Add(defaultSegment);
-            current = defaultSegment;
+            if (step is DataSegmentInstance value && shown.Data.TryGetValue(value.DataSegment.Name, out var held))
+                data = data.SetItem(value.DataSegment.Name, held);
         }
 
-        return route;
+        var steps = level.Segments.ToList();
+        var (withDefaults, missing) = NameSegment.AppendDefaultSegments(
+            steps[^1].Segment, parent => parent.Nested.FirstOrDefault(segment => segment.IsDefault), serviceProvider, steps, data);
+        return missing is null ? new Routing.Route(steps.ToImmutableArray(), withDefaults) : null;
     }
 
     /// <summary>
@@ -158,7 +169,9 @@ internal sealed record BreadcrumbTrail(ImmutableArray<NavigationBreadcrumb> Item
     public static async ValueTask<BreadcrumbOutcome> OpenAsync(Navigator root, NavigationBreadcrumb breadcrumb, object initiator)
     {
         var shown = root.ActualRoute.WithoutDialog();
-        var target = WithDefaultPages(breadcrumb.Route);
+        if (WithDefaultPages(breadcrumb.Route, shown, root.ServiceProvider) is not { } target)
+            return BreadcrumbOutcome.NothingToOpen;
+
         var common = target.CommonPrefixLength(shown);
         if (common == target.Segments.Length && common == shown.Segments.Length)
         {

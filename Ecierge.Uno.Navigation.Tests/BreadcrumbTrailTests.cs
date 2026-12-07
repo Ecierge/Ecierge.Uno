@@ -173,9 +173,12 @@ public class BreadcrumbTrailTests
     [TestMethod]
     public void The_route_of_a_level_must_get_the_default_pages_of_the_level()
     {
-        Assert.AreEqual("Building/b1/MyProperty", BreadcrumbTrail.WithDefaultPages(BuildingRoute).ToPath(), "Expected the default page of the building.");
-        Assert.AreEqual("Building/b1/Details/Info", BreadcrumbTrail.WithDefaultPages(BuildingRoute.Add(Details)).ToPath(), "Expected the default tab of the details.");
-        Assert.AreEqual("Building/b1/Web", BreadcrumbTrail.WithDefaultPages(BuildingRoute.Add(Web)).ToPath(), "Expected a level without a default page to stay as it is.");
+        using var services = new ServiceCollection().BuildServiceProvider();
+        string? Open(Routing.Route level) => BreadcrumbTrail.WithDefaultPages(level, level, services)?.ToPath();
+
+        Assert.AreEqual("Building/b1/MyProperty", Open(BuildingRoute), "Expected the default page of the building.");
+        Assert.AreEqual("Building/b1/Details/Info", Open(BuildingRoute.Add(Details)), "Expected the default tab of the details.");
+        Assert.AreEqual("Building/b1/Web", Open(BuildingRoute.Add(Web)), "Expected a level without a default page to stay as it is.");
     }
 
     [TestMethod]
@@ -286,9 +289,25 @@ public class BreadcrumbTrailTests
                     new NameSegment("Web", v[typeof(PageView)], nested: [new NameSegment("Page1")]) { HidesBreadcrumbBar = true }))
             {
                 Title = "Building"
-            }
+            },
+            new NameSegment(
+                "Reports",
+                v[typeof(PageView)],
+                nested:
+                [
+                    new NameSegment("Report", v[typeof(PageView)], ReportData(d[typeof(Building)])) { IsDefault = true },
+                    new NameSegment("Archive", v[typeof(PageView)], ReportData(d[typeof(Building)])),
+                ])
         ]);
     }
+
+    private static DataSegment ReportData(Type dataMap)
+     => new(
+            "ReportBuilding",
+            dataMap,
+            true,
+            new NameSegment("Summary", isDefault: true),
+            new NameSegment("Chart"));
 
     /// <summary>Creates a host whose details page loads its data again on request.</summary>
     private static NavigationTestHost CreateHost(out RefreshablePage details)
@@ -332,6 +351,31 @@ public class BreadcrumbTrailTests
 
         await host.Root.GoBackAsync(this);
         Assert.AreEqual("Building/b1/Details/Floors", host.Root.ActualRoute.ToPath(), "Expected Back to return to the page of the click.");
+    }
+
+    [TestMethod]
+    public async Task A_breadcrumb_must_open_its_default_pages_with_the_values_that_the_route_shown_has()
+    {
+        using var host = CreateHost(out _);
+        await host.Root.NavigateRouteAsync(this, "Reports/Report/b1/Chart");
+
+        var outcome = await BreadcrumbTrail.OpenAsync(host.Root, TrailShownBy(host).Items[0], this);
+
+        Assert.AreEqual(BreadcrumbOutcome.Navigated, outcome, "Expected the default pages of the reports to be opened.");
+        Assert.AreEqual("Reports/Report/b1/Summary", host.Root.ActualRoute.ToPath(), "Expected the report of the page that was shown.");
+    }
+
+    [TestMethod]
+    public async Task A_default_page_must_not_take_the_value_of_another_page()
+    {
+        using var host = CreateHost(out _);
+        await host.Root.NavigateRouteAsync(this, "Reports/Archive/b1/Chart");
+        var requests = host.Plan.Navigated.Count;
+
+        var outcome = await BreadcrumbTrail.OpenAsync(host.Root, TrailShownBy(host).Items[0], this);
+
+        Assert.AreEqual(BreadcrumbOutcome.NothingToOpen, outcome, "Expected the default report, which has no value, to open nothing.");
+        Assert.HasCount(requests, host.Plan.Navigated, "Expected no navigation.");
     }
 
     [TestMethod]
