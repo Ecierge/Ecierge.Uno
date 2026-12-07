@@ -5,6 +5,8 @@ using Ecierge.Uno.Navigation;
 [TestClass, UnitTestCategory, NavigationTestCategory]
 public class NavigationJournalTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     private static Routing.Route RouteOf(string name) => Routing.Route.Empty.Add(new NameSegment(name));
 
     private static List<JournalChangedEventArgs> Listen(NavigationJournal journal)
@@ -350,5 +352,48 @@ public class NavigationJournalTests
 
         Assert.HasCount(200, journal.Entries, "Expected every different location to be kept.");
         Assert.HasCount(200, journal.Entries.Select(e => e.Id).Distinct().ToArray(), "Expected every entry to have its own id.");
+    }
+
+    [TestMethod]
+    public void Concurrent_moves_must_all_count()
+    {
+        var journal = new NavigationJournal(1000);
+        for (var i = 0; i < 1000; i++) journal.Record(RouteOf("Page" + i), HistoryMode.Push);
+
+        Parallel.For(0, 999, _ => journal.Move(-1));
+
+        Assert.AreEqual(0, journal.CurrentIndex, "Expected every move back to be applied to the position that the one before it left.");
+    }
+
+    [TestMethod]
+    public async Task Moving_to_an_entry_while_the_journal_changes_must_not_fail()
+    {
+        var journal = new NavigationJournal(2);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        var changes = Task.Run(
+            () =>
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    journal.Record(RouteOf("A"), HistoryMode.Push);
+                    journal.Record(RouteOf("B"), HistoryMode.Push);
+                    journal.Clear();
+                }
+            },
+            TestContext.CancellationToken);
+
+        try
+        {
+            for (var i = 0; i < 20000; i++)
+            {
+                if (journal.Entries is [var first, ..]) journal.TryMoveTo(first.Id);
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
+        }
+
+        await changes;
     }
 }
