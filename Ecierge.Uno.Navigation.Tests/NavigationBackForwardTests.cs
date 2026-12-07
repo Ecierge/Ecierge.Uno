@@ -299,4 +299,66 @@ public class NavigationBackForwardTests
             async () => await host.Root.NavigateRouteAsync(this, "../Login"),
             "Expected a route that starts above the first region to be refused.");
     }
+
+    [TestMethod]
+    public async Task Going_back_to_a_page_that_had_nothing_below_it_must_empty_the_region_below()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var layout = (FakeNavigator)host.Root.ChildNavigator!;
+        host.Root.Journal.Record(host.Root.Journal.Current!.Route.Take(2), HistoryMode.Replace);
+        await layout.NavigateRouteAsync(this, "Assets");
+
+        var response = await layout.GoBackAsync(this);
+
+        Assert.IsTrue(response.Success, "Expected going back to succeed once the region was emptied.");
+        Assert.AreEqual(1, layout.ClearCount, "Expected the region of the building pages to be emptied.");
+        Assert.AreEqual("Building/b1", host.Root.ActualRoute.ToPath(), "Expected the route of what is shown.");
+        Assert.AreEqual(0, host.Root.Journal.CurrentIndex, "Expected the position to move.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_must_fail_when_the_region_below_cannot_be_emptied()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var layout = (FakeNavigator)host.Root.ChildNavigator!;
+        host.Root.Journal.Record(host.Root.Journal.Current!.Route.Take(2), HistoryMode.Replace);
+        await layout.NavigateRouteAsync(this, "Assets");
+
+        var response = await layout.GoBackAsync(this);
+
+        Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected a page that cannot be removed to fail the move.");
+        Assert.AreEqual(1, host.Root.Journal.CurrentIndex, "Expected the position to stay with the page that is shown.");
+    }
+
+    [TestMethod]
+    public async Task A_retry_of_a_failed_move_must_go_to_the_entry_that_failed()
+    {
+        var (host, layout) = await OpenMenuThenAssets();
+        using var _ = host;
+        var fail = true;
+        host.Plan.Intercept = (_, request) => fail && request.NameSegment.Name == "Menu" ? new NavigationResult("The page cannot be shown") : null;
+        var failed = (NavigationFailedResponse)await layout.GoBackAsync(this);
+        fail = false;
+        await layout.NavigateRouteAsync(this, "MyProperty");
+
+        var retried = await failed.Retry!();
+
+        Assert.IsTrue(retried.Success, "Expected the retry to show the page.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.Journal.Current!.Path, "Expected the entry that failed, not the one that is now before the current one.");
+    }
+
+    [TestMethod]
+    public async Task The_route_text_minus_slash_alone_must_keep_only_the_page_that_is_shown()
+    {
+        var (host, _) = await OpenMenuThenAssets();
+        using var _ = host;
+
+        var response = await host.Root.NavigateRouteAsync(this, "-/");
+
+        Assert.IsTrue(response.Success, "Expected clearing the history to succeed.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Assets" }, Paths(host), "Expected the page that is shown to be the only entry.");
+    }
 }

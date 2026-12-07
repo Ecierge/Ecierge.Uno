@@ -263,8 +263,20 @@ public static class NavigatorExtensions
             ? found
             : throw error;
         if (resolved.Route.Segments.Length < 1)
+        {
+            // Clearing the history needs no page to show: the page that is shown becomes the only entry
+            if (historyMode == HistoryMode.Reset)
+            {
+                var root = navigator.RootNavigator;
+                return await root.RunAsNavigationAsync(
+                    HistoryMode.Reset,
+                    NavigationMode.New,
+                    () => new(new NavigationSuccessfulResponse(root.ActualRoute, navigator)));
+            }
+
             // TODO: Consider another response
             return new NavigationSuccessfulResponse(resolved.Route, navigator);
+        }
 
         return await resolved.Navigator.NavigateRouteAsync(initiator, resolved.Route, historyMode);
     }
@@ -469,6 +481,10 @@ public static class NavigatorExtensions
     /// not the navigator that has to change. A dialog that is open and not part of the route is closed first.
     /// </para>
     /// <para>
+    /// When the route ends above what is shown, the region below its last page is emptied (see
+    /// <see cref="Navigator.TryClearContent"/>); a region that cannot be emptied fails the navigation.
+    /// </para>
+    /// <para>
     /// Closing the dialogs and showing the rest of the route are one navigation, so the change of the route is announced
     /// once, also when the route only closes a dialog. Nothing is announced when the route is shown already.
     /// </para>
@@ -515,8 +531,14 @@ public static class NavigatorExtensions
         // A dialog that is open must not stay over the pages that change
         var dialogs = chain.Skip(changed).OfType<IDialogNavigator>().Reverse().ToList();
 
+        // When the target ends above what is shown, the first region below its pages still shows another page
+        var extra = tail.IsEmpty && changed < chain.Count && chain[changed] is not IDialogNavigator
+            && chain[changed].Route.Segments.Length > lengthBefore
+                ? chain[changed]
+                : null;
+
         // The route is shown already, so nothing changes and nothing is announced
-        if (tail.IsEmpty && dialogs.Count == 0)
+        if (tail.IsEmpty && dialogs.Count == 0 && extra is null)
             return new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode };
 
         // When every navigator shows its step, or the navigator that has to change is a dialog that was closed, the
@@ -534,7 +556,17 @@ public static class NavigatorExtensions
             }
 
             if (tail.IsEmpty)
+            {
+                // A page that the target does not have must not stay, or the history would show another page than the screen
+                if (extra is not null && !await extra.Dispatcher.EnqueueAsync(() => extra.TryClear()))
+                    return new NavigationFailedResponse(root.ActualRoute, root)
+                    {
+                        Mode = mode,
+                        Errors = [$"The region that shows '{extra.Route.ToPath()}' cannot be emptied to show '{target.ToPath()}'"]
+                    };
+
                 return new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode };
+            }
 
             if (hasNoRegion && !tail[0].IsDialog)
                 return new NavigationFailedResponse(root.ActualRoute, root)
@@ -622,8 +654,12 @@ public static class NavigatorExtensions
         if (delta == 0 || index < 0 || index >= entries.Count)
             return new NavigationFailedResponse(root.ActualRoute, root) { Mode = mode, Errors = ["The history has no entry to go to"] };
 
-        var entry = entries[index];
+        return await root.GoToEntryAsync(initiator, entries[index], mode);
+    }
 
+    // Shows the page of the entry and moves the position of the history to it
+    private static async ValueTask<NavigationResponse> GoToEntryAsync(this Navigator root, object initiator, JournalEntry entry, NavigationMode mode)
+    {
         // The move of the position is part of the navigation, so the change of the route is announced once and after
         // the move: whoever listens sees the entry of the page that is shown
         return await root.RunAsNavigationAsync(HistoryMode.Skip, mode, async () =>
@@ -631,16 +667,22 @@ public static class NavigatorExtensions
             var response = await root.NavigateToAsync(initiator, entry.Route, HistoryMode.Skip, mode);
             if (response.Success)
             {
-                journal.TryMoveTo(entry.Id);
+                root.Journal.TryMoveTo(entry.Id);
             }
             else if (response is NavigationFailedResponse failed)
             {
-                response = failed with { Retry = () => navigator.GoAsync(initiator, delta) };
+                // The retry goes to the entry that failed, wherever the position is by then
+                response = failed with { Retry = () => root.RetryEntryAsync(initiator, entry.Id, mode) };
             }
 
             return response;
         });
     }
+
+    private static ValueTask<NavigationResponse> RetryEntryAsync(this Navigator root, object initiator, long id, NavigationMode mode)
+     => root.Journal.Entries.FirstOrDefault(entry => entry.Id == id) is { } found
+        ? root.GoToEntryAsync(initiator, found, mode)
+        : new(new NavigationFailedResponse(root.ActualRoute, root) { Mode = mode, Errors = ["The history no longer has the entry"] });
 
     /// <summary>
     /// Finds the segment among the nested segments of the region of the navigator.

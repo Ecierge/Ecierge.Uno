@@ -308,15 +308,14 @@ public abstract class Navigator
         catch
         {
             // The navigator keeps the state that it had, so the next navigation does not start from a half done one
-            ChildNavigator = oldChildNavigator;
+            RestoreChildNavigator(oldChildNavigator);
             RequestedRoute = oldRequestedRoute;
             throw;
         }
 
         if (result.IsSkipped)
         {
-            // Restore child navigator
-            ChildNavigator = oldChildNavigator;
+            RestoreChildNavigator(oldChildNavigator);
             RequestedRoute = oldRequestedRoute;
             oldChildNavigator?.Route.ApplyScopedInstanceServices(ServiceProvider);
         }
@@ -334,10 +333,18 @@ public abstract class Navigator
         }
         else
         {
-            // Restore child navigator
-            ChildNavigator = oldChildNavigator;
+            RestoreChildNavigator(oldChildNavigator);
         }
         return result;
+    }
+
+    // Gives the child navigator back with the route that it shows. Setting ChildNavigator instead would give it the route
+    // of this navigator, which loses the pages below it from the route and from the history
+    private void RestoreChildNavigator(Navigator? navigator)
+    {
+        child.TryGetTarget(out var current);
+        child.SetTarget(navigator);
+        ChildNavigatorChanged?.Invoke(this, new NavigatorChangedEventArgs(current, navigator));
     }
 
     private ValueTask<NavigationResult> NavigateDialogAsync(DialogSegmentNavigationRequest request)
@@ -346,6 +353,24 @@ public abstract class Navigator
         var navigator = dialogScope.Region.Navigator;
         request.Handle = true;
         return navigator.NavigateAsync(request);
+    }
+
+    /// <summary>
+    /// Removes the content of the region, so that the region is empty as before its first navigation. Going back in
+    /// the history to a page that had nothing below it uses it.
+    /// </summary>
+    /// <returns><see langword="true"/> if the content was removed. The default cannot remove it.</returns>
+    protected virtual bool TryClearContent() => false;
+
+    internal bool TryClear()
+    {
+        if (!TryClearContent()) return false;
+
+        ChildNavigator = null;
+        Route = Parent?.Route ?? Routing.Route.Empty;
+        RequestedRoute = Routing.Route.Empty;
+        Target?.ClearNestedSegmentName();
+        return true;
     }
 
     /// <summary>
