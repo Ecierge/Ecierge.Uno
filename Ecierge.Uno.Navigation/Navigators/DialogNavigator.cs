@@ -4,6 +4,7 @@ using System;
 using System.Threading.Tasks;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 using Windows.Foundation;
 
@@ -129,7 +130,7 @@ public class ContentDialogNavigator : DialogNavigator<ContentDialog, ContentDial
         // To support navigation inside the dialog
         dialog.SetNavigationRegion(Region);
 
-        void DialogClosed(ContentDialog s, ContentDialogClosedEventArgs e)
+        async void DialogClosed(ContentDialog s, ContentDialogClosedEventArgs e)
         {
             dialog.Closed -= DialogClosed;
             this.showTask = null;
@@ -137,7 +138,17 @@ public class ContentDialogNavigator : DialogNavigator<ContentDialog, ContentDial
             if (!ClosedByNavigation)
             {
                 // The user closed the dialog with one of its buttons: closing is going back
-                DialogHistory.OnClosedByUser(this);
+                try
+                {
+                    await DialogHistory.OnClosedByUserAsync(this);
+                }
+#pragma warning disable CA1031 // Do not catch general exception types
+                catch (Exception ex)
+#pragma warning restore CA1031 // Do not catch general exception types
+                {
+                    // An exception that leaves a handler of an event ends the application
+                    Logger.LogError(ex, "Failed to update the history after the dialog was closed");
+                }
             }
         }
         dialog.Closed += DialogClosed;

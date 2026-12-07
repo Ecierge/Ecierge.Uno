@@ -7,6 +7,13 @@ public abstract class ContentControlNavigatorBase<TContentControl>(IServiceProvi
     where TContentControl : ContentControl
 {
     protected override FrameworkElement? WaitForVisualTreeTarget => Target.Content as FrameworkElement;
+
+    /// <inheritdoc/>
+    protected override bool TryClearContent()
+    {
+        Target.Content = null;
+        return true;
+    }
 }
 
 public class ContentControlNavigator : ContentControlNavigatorBase<ContentControl>

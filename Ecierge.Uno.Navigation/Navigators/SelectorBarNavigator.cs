@@ -39,8 +39,6 @@ internal class SelectorBarNavigator : SelectorNavigator<SelectorBar>
                     Logger.LogWarning("No segment found with name '{SegmentName}'", segmentName);
                     return;
                 }
-                navigatedName = segmentName;
-                navigatedItem = selectedItem;
             }
 
             if (isFirstNavigation)
@@ -80,5 +78,13 @@ internal class SelectorBarNavigator : SelectorNavigator<SelectorBar>
         // TODO: Rewrite to item selector and set index
         selectorBar.SelectedItem = item;
         return new NavigationResult(request);
+    }
+
+    protected override bool TryClearContent()
+    {
+        navigatedName = string.Empty;
+        navigatedItem = null;
+        Target.SelectedItem = null;
+        return true;
     }
 }

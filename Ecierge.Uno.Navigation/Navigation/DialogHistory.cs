@@ -1,6 +1,7 @@
 namespace Ecierge.Uno.Navigation;
 
 using System.Linq;
+using System.Threading.Tasks;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -11,19 +12,33 @@ using Microsoft.Extensions.Options;
 internal static class DialogHistory
 {
     /// <summary>
-    /// Brings the history in step with a dialog that the user closed with one of its own buttons, so that the entry of
-    /// the dialog is not the current one while the page below it is shown. It does nothing when dialogs are not kept in
-    /// the history, or when the current entry is not the entry of this dialog because a navigation has already moved
-    /// on.
+    /// Brings the history in step with a dialog that the user closed with one of its own buttons, and announces the
+    /// change of the route once, after the history moved.
     /// </summary>
     /// <remarks>
-    /// The dialog is detached from its parent when this is called, so the route that is shown is the one of the page.
-    /// The history moves back when the entry before the dialog is that page, as when the dialog was opened over it. A
-    /// dialog that was opened together with its page, in one navigation, has no entry of the page before it, so the
-    /// entry of the dialog is replaced by the page.
+    /// The change is announced also when dialogs are not kept in the history, because the route that is shown changed.
     /// </remarks>
     /// <param name="dialogNavigator">The navigator of the dialog that was closed.</param>
-    public static void OnClosedByUser(Navigator dialogNavigator)
+    /// <returns>A task that completes when the change was announced.</returns>
+    public static async ValueTask OnClosedByUserAsync(Navigator dialogNavigator)
+    {
+        var root = dialogNavigator.RootNavigator;
+        await root.RunAsNavigationAsync(HistoryMode.Skip, NavigationMode.Back, () =>
+        {
+            UpdateHistory(dialogNavigator);
+            return new(new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = NavigationMode.Back });
+        });
+    }
+
+    // Makes the entry of the page the current one instead of the entry of the dialog. It does nothing when dialogs are
+    // not kept in the history, or when the current entry is not the entry of this dialog because a navigation has
+    // already moved on.
+    //
+    // The dialog is detached from its parent when this is called, so the route that is shown is the one of the page.
+    // The history moves back when the entry before the dialog is that page, as when the dialog was opened over it. A
+    // dialog that was opened together with its page, in one navigation, has no entry of the page before it, so the
+    // entry of the dialog is replaced by the page.
+    private static void UpdateHistory(Navigator dialogNavigator)
     {
         var options = dialogNavigator.ServiceProvider.GetService<IOptions<NavigationOptions>>()?.Value;
         if (options is null || !options.DialogsInHistory) return;
