@@ -12,6 +12,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 [TestClass, UnitTestCategory, NavigationTestCategory]
 public class BrowserHistorySyncTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     private readonly NavigationJournal journal = new();
     private readonly FakeHistoryNavigation navigation = new();
 
@@ -100,6 +102,56 @@ public class BrowserHistorySyncTests
         Assert.AreEqual(0, browser.Index, "Expected the browser to follow the in-app Back button.");
         Assert.IsEmpty(navigation.Shown, "Expected the pop that the move caused not to show a page again.");
         Assert.AreEqual(0, journal.CurrentIndex, "Expected the journal to stay where the application moved it.");
+    }
+
+    [TestMethod]
+    public void A_page_that_follows_a_move_must_be_written_after_the_browser_has_moved()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+        Visit("A", "B");
+
+        journal.Move(-1);
+        Visit("C");
+        Assert.AreSequenceEqual(new[] { "replace /A", "push /B", "go -1" }, browser.Log, "Expected the new page to wait for the browser.");
+        browser.DeliverPops();
+
+        Assert.AreSequenceEqual(new[] { "/A", "/C" }, browser.Paths, "Expected the new page after the entry that the application went back to.");
+        Assert.AreEqual(1, browser.Index, "Expected the browser to be at the new page.");
+        Assert.IsEmpty(navigation.Shown, "Expected the answer of the browser not to show a page.");
+    }
+
+    [TestMethod]
+    public async Task A_move_that_the_browser_does_not_answer_must_not_hold_the_writes_back_for_ever()
+    {
+        var browser = new FakeBrowserHistory { IgnoresMoves = true };
+        using var sync = new BrowserHistorySync(journal, browser, new NavigationOptions(), navigation, NullLogger.Instance)
+        {
+            MoveTimeout = TimeSpan.FromMilliseconds(20)
+        };
+        Visit("A", "B");
+
+        journal.Move(-1);
+        Visit("C");
+        for (var attempt = 0; attempt < 250 && browser.Log.Count < 4; attempt++) await Task.Delay(20, TestContext.CancellationToken);
+
+        Assert.AreEqual("push /C", browser.Log[^1], "Expected the page to be written when the browser did not answer.");
+    }
+
+    [TestMethod]
+    public void A_restored_address_must_start_the_journal_again_with_the_page_that_is_shown()
+    {
+        var browser = new FakeBrowserHistory(("/Building/b1/Assets", null));
+        using var sync = Start(browser);
+        Visit("A", "B");
+        navigation.CanShowPath = _ => false;
+
+        browser.UserGoes(-2);
+        browser.DeliverPops();
+
+        Assert.AreEqual("B", Assert.ContainsSingle(journal.Entries, "Expected one entry.").Path, "Expected the page that is shown.");
+        Assert.IsFalse(journal.CanGoBack, "Expected no entry that the browser cannot move to.");
+        Assert.AreEqual("/B", browser.Paths[browser.Index], "Expected the address of the page that is shown.");
     }
 
     [TestMethod]
