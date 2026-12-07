@@ -169,10 +169,14 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
         }
 
         journal.Changed += OnJournalChanged;
-        Target.BackRequested += async (_, _) =>
-        {
-            if (journal.CanGoBack) await this.GoBackAsync(Target);
-        };
+        // A method and not a lambda: a lambda here would share its closure with OnJournalChanged and so let the journal
+        // keep the navigator, and with it the view
+        Target.BackRequested += OnBackRequested;
+    }
+
+    private async void OnBackRequested(NavigationView sender, NavigationViewBackRequestedEventArgs args)
+    {
+        if (Journal.CanGoBack) await this.GoBackAsync(sender);
     }
 }
 

@@ -88,7 +88,8 @@ public abstract class Navigator
     /// Gets the history of the window: the routes that the user visited. It is the same for all the navigators of
     /// the window.
     /// </summary>
-    public NavigationJournal Journal => RootNavigator.ServiceProvider.GetRequiredInstance<NavigationJournal>();
+    // Read from the scope of the root region, which has it before the root navigator exists: a constructor can use it
+    public NavigationJournal Journal => Region.RootRegion.Scope.ServiceProvider.GetRequiredInstance<NavigationJournal>();
 
     /// <summary>
     /// Gets the logger of the navigator.
