@@ -1,10 +1,12 @@
 namespace Ecierge.Uno.Navigation;
 
 using System;
+using System.Runtime.CompilerServices;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.UI.Xaml;
 
 using Windows.UI.Core;
 
@@ -14,6 +16,8 @@ using Windows.UI.Core;
 /// </summary>
 internal static class WindowIntegration
 {
+    private static readonly ConditionalWeakTable<Window, BackButtonSubscription> BackButtons = new();
+
     /// <summary>
     /// Connects the window. It runs before the first navigation, so that the first page is already recorded in the
     /// history of the browser and the link that started the application waits for the code that opens the first page.
@@ -33,30 +37,52 @@ internal static class WindowIntegration
         if (OperatingSystem.IsBrowser()) return;
         if (!options.UseNativeBackButton) return;
 
-#pragma warning disable CA1031 // Do not catch general exception types
-        try
+        async void OnBackRequested(object? sender, BackRequestedEventArgs e)
         {
-            SystemNavigationManager.GetForCurrentView().BackRequested += async (_, e) =>
-            {
-                // Without an entry to go back to, the system leaves the application as it does without this handler
-                if (e.Handled || !root.Journal.CanGoBack) return;
+            if (e.Handled || !root.Journal.CanGoBack) return;
 
-                e.Handled = true;
-                try
-                {
-                    await root.GoBackAsync(root).ConfigureAwait(true);
-                }
-                catch (Exception ex)
-                {
-                    logger.LogError(ex, "Failed to go back");
-                }
-            };
-        }
-        catch (Exception ex)
-        {
-            // Some platforms have no system back button for the window
-            logger.LogWarning(ex, "The back button of the system is not available");
-        }
+            e.Handled = true;
+#pragma warning disable CA1031 // Do not catch general exception types
+            try
+            {
+                await root.GoBackAsync(root).ConfigureAwait(true);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Failed to go back");
+            }
 #pragma warning restore CA1031 // Do not catch general exception types
+        }
+
+        void Listen(bool listen)
+        {
+#pragma warning disable CA1031 // Do not catch general exception types
+            try
+            {
+                var manager = SystemNavigationManager.GetForCurrentView();
+                if (listen) manager.BackRequested += OnBackRequested;
+                else manager.BackRequested -= OnBackRequested;
+            }
+            catch (Exception ex)
+            {
+                // Some platforms have no system back button for the window
+                logger.LogWarning(ex, "The back button of the system is not available");
+            }
+#pragma warning restore CA1031 // Do not catch general exception types
+        }
+
+        // The manager of the system is one for the whole process, so the handler of a window whose root navigator is
+        // replaced, or that is closed, is removed: it would keep that navigation alive and go back in it
+        var window = root.ServiceProvider.GetInstance<Window>();
+        if (window is not null && BackButtons.TryGetValue(window, out var previous)) previous.Dispose();
+
+#pragma warning disable CA2000 // Dispose objects before losing scope
+        var subscription = new BackButtonSubscription(root.Journal, root.Dispatcher, Listen);
+#pragma warning restore CA2000 // Dispose objects before losing scope
+        if (window is not null)
+        {
+            BackButtons.AddOrUpdate(window, subscription);
+            window.Closed += (_, _) => subscription.Dispose();
+        }
     }
 }
