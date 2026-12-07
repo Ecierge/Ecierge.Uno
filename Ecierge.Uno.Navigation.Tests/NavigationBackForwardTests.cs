@@ -334,6 +334,44 @@ public class NavigationBackForwardTests
     }
 
     [TestMethod]
+    public async Task Emptying_a_region_must_ask_the_rules_about_the_route_that_it_leaves()
+    {
+        var allowed = true;
+        using var host = TestRoutes.CreateHost(
+            new BuildingServer(),
+            services =>
+            {
+                services.RemoveAll<IAuthorizationService>();
+                services.AddSingleton<IAuthorizationService>(new PredicateAuthorizationService(route => allowed || route.ToPath() != "Building/b1"));
+            });
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var layout = (FakeNavigator)host.Root.ChildNavigator!;
+        var target = host.Root.ActualRoute.Take(2);
+        allowed = false;
+
+        var response = await host.Root.NavigateToAsync(this, target);
+
+        Assert.IsInstanceOfType<NavigationDeniedResponse>(response, "Expected the rules to refuse the route that emptying the region would show.");
+        Assert.AreEqual(0, layout.ClearCount, "Expected the page to stay.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the route that is shown not to change.");
+    }
+
+    [TestMethod]
+    public async Task A_route_without_segments_must_not_empty_the_window()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Login");
+
+        var response = await host.Root.NavigateToAsync(this, Routing.Route.Empty, HistoryMode.Reset);
+
+        Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected a route that names no page to be refused.");
+        Assert.AreEqual(0, host.Root.ClearCount, "Expected the page to stay.");
+        Assert.AreSequenceEqual(new[] { "Login" }, Paths(host), "Expected the history to hold the page that is shown.");
+    }
+
+    [TestMethod]
     public async Task A_retry_of_a_failed_move_must_go_to_the_entry_that_failed()
     {
         var (host, layout) = await OpenMenuThenAssets();
