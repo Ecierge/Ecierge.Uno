@@ -1,6 +1,6 @@
 # Ecierge.Uno.Navigation
 
-Region based navigation for Uno Platform applications, modelled on Uno.Extensions.Navigation. A route is a tree of segments, every region of the user interface (a content control, a navigation view, a selector bar, a dialog) has a navigator, and a navigation shows a route one segment at a time, each segment in the navigator of its own region.
+Region-based navigation for Uno Platform applications, modelled on Uno.Extensions.Navigation. A route is a tree of segments, every region of the user interface (a content control, a navigation view, a selector bar, a dialog) has a navigator, and a navigation shows a route one segment at a time, each segment in the navigator of its own region.
 
 ## Routes written as text
 
@@ -17,7 +17,9 @@ A route can be written as text, and the same text is what the address bar of a b
 |`-`|Goes back in the history, one entry per `-`|
 |`-/Login`|Navigates, and clears the history once the page is shown, so that the page is its only entry and Back cannot return to what was before; a route that cannot be shown leaves the history as it was|
 
-`Route.ToPath()` writes a route as this text and `NavigatorExtensions.TryParseRoute` reads it, so a route survives a round trip through an address or a link. A segment that has a default nested segment is completed with it.
+`Route.ToPath()` writes a route as this text and `NavigatorExtensions.TryParseRoute` reads it, so a route survives a round trip through an address or a link. In a value, `%`, `/`, `?` and a leading `!` are written as `%25`, `%2F`, `%3F` and `%21`.
+
+A segment that has a default nested segment is completed with it, and one whose data the route holds gets its value. A text that lacks the value of a data segment that is mandatory is refused with `MissingRouteDataException`.
 
 ## Data segments and the stale data problem
 

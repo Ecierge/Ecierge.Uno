@@ -107,8 +107,14 @@ public interface INavigationDataMap : INavigationDataMapEntityTypeInfo
     /// Creates the handle of an entity from what a caller gave: the entity, the task that loads it, its value as text,
     /// or a handle that is already made.
     /// </summary>
+    /// <remarks>
+    /// Text is read as the value of the entity, also by a map whose entity is a string; a caller that has such an
+    /// entity gives it to <see cref="NavigationDataMap{TEntity}.CreateEntity(TEntity)"/>.
+    /// </remarks>
     /// <param name="value">The entity, the task, the text or the handle.</param>
-    /// <param name="primitive">The value of the entity, needed only for a task, which does not know it.</param>
+    /// <param name="primitive">
+    /// The value of the entity, needed only for a task that has not succeeded, which does not know it.
+    /// </param>
     /// <returns>The handle.</returns>
     /// <exception cref="NotSupportedException">The value is none of the supported kinds.</exception>
     INavigationEntity CreateEntity(object value, string? primitive = null);
@@ -170,12 +176,15 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
     /// <returns>The value of the entity as it is written in a route.</returns>
     protected abstract string ToPrimitive(TEntity entity);
 
+    // Text is the value of an entity as a route writes it, also for a map whose entity is a string, so the arms of a
+    // string come before the arms of the entity everywhere below
+
     string INavigationDataMap.GetStringValue(object obj) => obj switch
     {
         null => throw new ArgumentNullException(nameof(obj), "Value cannot be null."),
         NavigationEntity<TEntity> handle => handle.Primitive,
-        TEntity entity => ToPrimitive(entity),
         string primitive => primitive,
+        TEntity entity => ToPrimitive(entity),
         _ => throw new NotSupportedException($"Value of type {obj.GetType()} is not supported.")
     };
 
@@ -188,9 +197,9 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
             return value switch
             {
                 NavigationEntity<TEntity> handle => handle.Primitive,
-                TEntity obj => ToPrimitive(obj),
                 string primitive => primitive,
-                _ => throw new NotSupportedException($"Value of type {value.GetType()} is not supported for {name}.")
+                TEntity obj => ToPrimitive(obj),
+                _ => throw new NotSupportedException($"Value of type {value?.GetType().ToString() ?? "null"} is not supported for {name}.")
             };
         }
         throw new KeyNotFoundException($"No value found for {name} in navigation data.");
@@ -218,6 +227,9 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
                 case NavigationEntity<TEntity> handle:
                     value = handle.GetAsync();
                     return true;
+
+                case string:
+                    break;
 
                 case TEntity entity:
                     value = Task.FromResult(entity);
@@ -248,6 +260,9 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
             {
                 case NavigationEntity<TEntity> handle:
                     return handle.TryGetValue(out value);
+                case string:
+                    value = default;
+                    return false;
                 case TEntity entity:
                     value = entity;
                     return true;
@@ -255,7 +270,6 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
                     value = task.Result;
                     return true;
                 case Task<TEntity>:
-                case string:
                     value = default;
                     return false;
                 case null:
@@ -287,15 +301,15 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
                 case NavigationEntity<TEntity> handle:
                     value = handle.GetAsync();
                     return true;
+                case string:
+                    value = default;
+                    return false;
                 case TEntity entity:
                     value = Task.FromResult(entity);
                     return true;
                 case Task<TEntity> task:
                     value = task;
                     return true;
-                case string:
-                    value = default;
-                    return false;
                 case null:
                     value = default;
                     return true;
@@ -311,9 +325,9 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
     {
         null => throw new ArgumentNullException(nameof(obj), "Value cannot be null."),
         NavigationEntity<TEntity> handle => handle.GetAsync(),
+        string primitive => LoadEntityAsync(primitive),
         TEntity entity => Task.FromResult(entity),
         Task<TEntity> task => task,
-        string primitive => LoadEntityAsync(primitive),
         _ => throw new NotSupportedException($"Value of type {obj.GetType()} is not supported.")
     };
 
@@ -326,10 +340,10 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
             return obj switch
             {
                 NavigationEntity<TEntity> handle => handle.GetAsync(),
+                string primitive => LoadEntityAsync(primitive),
                 TEntity entity => Task.FromResult(entity),
                 Task<TEntity> task => task,
-                string primitive => LoadEntityAsync(primitive),
-                _ => throw new NotSupportedException($"Value of type {obj.GetType()} is not supported for {name}.")
+                _ => throw new NotSupportedException($"Value of type {obj?.GetType().ToString() ?? "null"} is not supported for {name}.")
             };
         }
         throw new KeyNotFoundException($"No value found for {name} in navigation data.");
@@ -363,11 +377,13 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
     {
         null => throw new ArgumentNullException(nameof(value)),
         NavigationEntity<TEntity> handle => handle,
+        string text => CreateEntity(text),
         TEntity entity => CreateEntity(entity),
+        // A task that succeeded has the entity, which knows its value
+        Task<TEntity> { IsCompletedSuccessfully: true } task when primitive is null => CreateEntity(task.Result),
         Task<TEntity> task => CreateEntity(
             task,
-            primitive ?? throw new ArgumentException("A task does not know the value of its entity, so the value is required.", nameof(primitive))),
-        string text => CreateEntity(text),
+            primitive ?? throw new ArgumentException("A task that has not succeeded does not know the value of its entity, so the value is required.", nameof(primitive))),
         _ => throw new NotSupportedException($"Value of type {value.GetType()} is not supported.")
     };
 
@@ -381,6 +397,8 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
             {
                 case NavigationEntity<TEntity> handle when SamePrimitive(handle.Primitive, primitive):
                     return handle;
+                case string:
+                    break;
                 case TEntity entity when SamePrimitive(ToPrimitive(entity), primitive):
                     return CreateEntity(entity);
                 case Task<TEntity> { IsCompletedSuccessfully: true } task when SamePrimitive(ToPrimitive(task.Result), primitive):
@@ -403,10 +421,10 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
         return obj switch
         {
             NavigationEntity<TEntity> handle => handle,
-            TEntity entity => CreateEntity(entity),
             string primitive => CreateEntity(primitive),
+            TEntity entity => CreateEntity(entity),
             Task<TEntity> { IsCompletedSuccessfully: true } task => CreateEntity(task.Result),
-            _ => throw new NotSupportedException($"Value of type {obj.GetType()} is not supported for {name}.")
+            _ => throw new NotSupportedException($"Value of type {obj?.GetType().ToString() ?? "null"} is not supported for {name}.")
         };
     }
 

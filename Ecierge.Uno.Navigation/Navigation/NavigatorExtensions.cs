@@ -155,14 +155,15 @@ public static class NavigatorExtensions
                     instances.Add(new NameSegmentInstance(name));
                     break;
                 case DataSegment value:
+                    var primitive = RoutePath.UnescapeValue(token);
                     if (value.DataMap is { } mapType)
                     {
                         // The handle that the routes above already hold is shared when the value is the same
                         var map = (INavigationDataMap)navigator.ServiceProvider.GetRequiredService(mapType);
-                        data = data.SetItem(value.Name, map.GetOrCreateEntity(data, value.Name, token));
+                        data = data.SetItem(value.Name, map.GetOrCreateEntity(data, value.Name, primitive));
                     }
 
-                    instances.Add(new DataSegmentInstance(value, token, null));
+                    instances.Add(new DataSegmentInstance(value, primitive, null));
                     break;
                 default:
                     error = new NotSupportedException("Not supported route segment");
@@ -172,18 +173,21 @@ public static class NavigatorExtensions
             current = next;
         }
 
-        while (current.Nested.FirstOrDefault(s => s.IsDefault) is { } defaultSegment)
-        {
-            instances.Add(new NameSegmentInstance(defaultSegment));
-            current = defaultSegment;
-        }
-
         try
         {
-            route = new Routing.Route(instances.ToImmutableArray(), data);
+            var (withDefaults, missing) = NameSegment.AppendDefaultSegments(
+                current, parent => parent.Nested.FirstOrDefault(s => s.IsDefault), navigator.ServiceProvider, instances, data);
+            if (missing is not null)
+            {
+                // A page that needs data cannot be shown without it
+                error = new MissingRouteDataException(missing);
+                return false;
+            }
+
+            route = new Routing.Route(instances.ToImmutableArray(), withDefaults);
             return true;
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException)
         {
             error = ex;
             return false;
