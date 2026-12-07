@@ -307,8 +307,27 @@ public class BrowserHistorySyncTests
     [DataRow("A/B", "/console/", "/console/A/B")]
     [DataRow("A/B", "/console", "/console/A/B")]
     [DataRow("Building/a b/!AddAsset", "/", "/Building/a%20b/!AddAsset")]
+    [DataRow("Building/a%2Fb/Menu", "/", "/Building/a%2Fb/Menu")]
     public void BrowserHistoryUrl_must_write_the_route_under_the_base_path(string route, string basePath, string expected)
     {
         Assert.AreEqual(expected, BrowserHistoryUrl.Create(route, basePath), "Expected the path of the address.");
     }
+
+    [TestMethod]
+    [DataRow("Building/a%2Fb/Menu")]
+    [DataRow("Building/50%25/Menu")]
+    [DataRow("Building/why%3F/Menu")]
+    [DataRow("Building/%21x/Menu")]
+    [DataRow("Building/a b/Menu/!AddAsset")]
+    public void The_address_of_a_route_must_read_back_as_the_same_route(string route)
+    {
+        var address = new Uri("https://console.example.com" + BrowserHistoryUrl.Create(route, "/"));
+
+        var read = DeepLinkMapper.ToRoutePath(address, new NavigationOptions());
+
+        Assert.AreEqual(Normalized(route), Normalized(read), "Expected the link of the address to name the same pages and values.");
+    }
+
+    // The values that a route writes differently but reads the same are compared decoded
+    private static string? Normalized(string? route) => route is null ? null : string.Join('|', route.Split('/').Select(Uri.UnescapeDataString));
 }
