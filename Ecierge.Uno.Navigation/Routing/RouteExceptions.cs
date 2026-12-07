@@ -17,3 +17,21 @@ public class NestedSegmentNotFoundException : InvalidRouteException
     protected NestedSegmentNotFoundException(string message) : base(message) { }
     protected NestedSegmentNotFoundException(string message, Exception innerException) : base(message, innerException) { }
 }
+
+/// <summary>
+/// A route reaches a segment whose mandatory data it does not give.
+/// </summary>
+public class MissingRouteDataException : InvalidRouteException
+{
+    protected MissingRouteDataException() { }
+
+    /// <summary>
+    /// Creates the exception of a segment whose data is missing.
+    /// </summary>
+    /// <param name="segment">The segment, which has a data segment.</param>
+    public MissingRouteDataException(NameSegment segment)
+        : base($"The segment '{segment.Name}' needs the value of its data '{segment.DataSegment?.Name}', which the route does not give.") { }
+
+    protected MissingRouteDataException(string message) : base(message) { }
+    protected MissingRouteDataException(string message, Exception innerException) : base(message, innerException) { }
+}

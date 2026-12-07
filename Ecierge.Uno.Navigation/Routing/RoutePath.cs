@@ -32,7 +32,9 @@ public enum RoutePathStart
 /// <summary>
 /// A route written as text, split into where it starts and the names that follow. The text holds the names of
 /// segments, the values of data segments and the names of dialogs with the dialog qualifier in front, separated by the
-/// segment separator.
+/// segment separator. A value writes the characters that the syntax of a route uses as percent escapes: the separator
+/// as <c>%2F</c>, the query separator as <c>%3F</c>, the percent sign as <c>%25</c> and a leading dialog qualifier as
+/// <c>%21</c>.
 /// </summary>
 /// <example>
 /// <code>
@@ -45,11 +47,33 @@ public enum RoutePathStart
 /// </example>
 /// <param name="Start">Where the route starts.</param>
 /// <param name="Levels">The number of the levels up for <see cref="RoutePathStart.Parent"/> or of the entries back for <see cref="RoutePathStart.Back"/>.</param>
-/// <param name="Segments">The names, values and dialog names that follow the start.</param>
+/// <param name="Segments">The names, values and dialog names that follow the start, as they are written.</param>
 /// <param name="Query">The text after the query separator, which is not used yet.</param>
 public readonly record struct RoutePath(RoutePathStart Start, int Levels, ImmutableArray<string> Segments, string? Query = null)
 {
     private const char QuerySeparator = '?';
+
+    /// <summary>
+    /// Writes the value of a data segment so that the text of a route reads it back as one value.
+    /// </summary>
+    internal static string EscapeValue(string value)
+    {
+        // The escape sign first, so that the escapes added after it are not escaped again
+        var escaped = value
+            .Replace("%", "%25", StringComparison.Ordinal)
+            .Replace(Qualifiers.Separator, "%2F", StringComparison.Ordinal)
+            .Replace("?", "%3F", StringComparison.Ordinal);
+
+        // A value must not look like a dialog
+        return escaped.StartsWith(Qualifiers.Dialog, StringComparison.Ordinal)
+            ? "%21" + escaped[Qualifiers.Dialog.Length..]
+            : escaped;
+    }
+
+    /// <summary>
+    /// Reads the value of a data segment from its text in a route.
+    /// </summary>
+    internal static string UnescapeValue(string token) => Uri.UnescapeDataString(token);
 
     /// <summary>
     /// Reads a route from text.

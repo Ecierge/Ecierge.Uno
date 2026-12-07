@@ -88,7 +88,9 @@ namespace Ecierge.Uno.Navigation
         /// </param>
         /// <returns>The route. A data segment that is not mandatory is left out when no data is given for it.</returns>
         /// <exception cref="ArgumentNullException">The data segment is mandatory and <paramref name="data"/> is <see langword="null"/>.</exception>
-        /// <exception cref="ArgumentException">The data segment is mandatory and the data of the route has no value for it.</exception>
+        /// <exception cref="ArgumentException">
+        /// The data segment of this segment or of a default segment below is mandatory and the data of the route has no value for it.
+        /// </exception>
         /// <exception cref="InvalidOperationException">The data segment has no data map.</exception>
         public Routing.Route BuildDefaultRoute(IServiceProvider serviceProvider, object? data = null)
         {
@@ -113,7 +115,7 @@ namespace Ecierge.Uno.Navigation
                         : dataMap.CreateEntity(data);
                     navigationData = navigationData.SetItem(dataSegment.Name, entity);
                     list.Add(new DataSegmentInstance(dataSegment, entity.Primitive, null));
-                    AddDefaultSegments(dataSegment);
+                    AddDefaults(dataSegment);
                 }
                 else if (dataSegment.IsMandatory)
                 {
@@ -125,18 +127,65 @@ namespace Ecierge.Uno.Navigation
             }
             else
             {
-                AddDefaultSegments(this);
+                AddDefaults(this);
             }
 
-            void AddDefaultSegments(RouteSegment segment)
+            void AddDefaults(RouteSegment segment)
             {
-                if (segment.Nested.SingleOrDefault(s => s.IsDefault) is NameSegment defaultSegment)
-                {
-                    list.Add(new NameSegmentInstance(defaultSegment));
-                    AddDefaultSegments(defaultSegment);
-                }
+                var (withDefaults, missing) = AppendDefaultSegments(
+                    segment, parent => parent.Nested.SingleOrDefault(s => s.IsDefault), serviceProvider, list, navigationData);
+                if (missing is not null)
+                    throw new ArgumentException($"The data holds no value for the mandatory data segment '{missing.DataSegment!.Name}' of the default segment '{missing.Name}'.", nameof(data));
+                navigationData = withDefaults;
             }
             return new Routing.Route(list.ToImmutableArray(), navigationData);
+        }
+
+        /// <summary>
+        /// Completes the steps of a route below the segment: a segment that has data is followed by its value when the
+        /// route holds it, and a segment that has a default nested segment is followed by it. A segment whose optional
+        /// data the route does not hold ends the route.
+        /// </summary>
+        /// <param name="segment">The last segment of the steps.</param>
+        /// <param name="defaultOf">Finds the default segment among the nested segments of a segment.</param>
+        /// <param name="serviceProvider">The services, which give the data maps.</param>
+        /// <param name="steps">The steps of the route, to which the values and the default segments are added.</param>
+        /// <param name="data">The data of the route.</param>
+        /// <returns>
+        /// The data of the route with the handles of the entities of the added values, and the segment whose mandatory
+        /// data the route does not hold, if there is one.
+        /// </returns>
+        internal static (INavigationData Data, NameSegment? Missing) AppendDefaultSegments(
+            RouteSegment segment,
+            Func<RouteSegment, NameSegment?> defaultOf,
+            IServiceProvider serviceProvider,
+            List<RouteSegmentInstance> steps,
+            INavigationData data)
+        {
+            while (true)
+            {
+                if (segment is NameSegment { DataSegment: { } dataSegment } owner)
+                {
+                    if (!data.ContainsKey(dataSegment.Name))
+                        return (data, dataSegment.IsMandatory ? owner : null);
+
+                    var map = (INavigationDataMap)serviceProvider.GetRequiredService(
+                        dataSegment.DataMap ?? throw new InvalidOperationException($"The data segment '{dataSegment.Name}' has no data map."));
+                    var entity = map.GetEntity(data, dataSegment.Name);
+                    data = data.SetItem(dataSegment.Name, entity);
+                    steps.Add(new DataSegmentInstance(dataSegment, entity.Primitive, null));
+                    segment = dataSegment;
+                }
+                else if (defaultOf(segment) is { } defaultSegment)
+                {
+                    steps.Add(new NameSegmentInstance(defaultSegment));
+                    segment = defaultSegment;
+                }
+                else
+                {
+                    return (data, null);
+                }
+            }
         }
     }
 
