@@ -76,6 +76,17 @@ public partial class NavigateLocalSegmentAction : NavigateSegmentActionBase, IAc
     /// <exception cref="NavigationRegionMissingException">
     /// The target element, or the sender, is not in a navigation region.
     /// </exception>
+    /// <exception cref="Routing.NestedSegmentMissingException">
+    /// The region has no nested segment named <see cref="NavigateSegmentActionBase.SegmentName"/>.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// The segment, or a default segment below it, needs data that <see cref="NavigateSegmentActionBase.SegmentData"/>
+    /// does not give; with no data at all it is an <see cref="ArgumentNullException"/>.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A data map does not support the data.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A data segment has no data map, or a segment has more than one default segment.
+    /// </exception>
     public object? Execute(object sender, object parameter)
     {
         var target = TargetElement ?? sender;
@@ -102,6 +113,18 @@ public partial class NavigateNestedSegmentAction : NavigateSegmentActionBase, IA
     /// <exception cref="NavigationRegionMissingException">
     /// The target element, or the sender, is not in a navigation region.
     /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The content of the region has no region inside it, a data segment has no data map, or a segment has more than
+    /// one default segment.
+    /// </exception>
+    /// <exception cref="Routing.NestedSegmentMissingException">
+    /// The region inside has no nested segment named <see cref="NavigateSegmentActionBase.SegmentName"/>.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// The segment, or a default segment below it, needs data that <see cref="NavigateSegmentActionBase.SegmentData"/>
+    /// does not give; with no data at all it is an <see cref="ArgumentNullException"/>.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A data map does not support the data.</exception>
     public object? Execute(object sender, object parameter)
     {
         var target = TargetElement ?? sender;
@@ -122,6 +145,17 @@ public partial class NavigateDialogSegmentAction : NavigateSegmentActionBase, IA
     /// </summary>
     /// <exception cref="NavigationRegionMissingException">
     /// The target element, or the sender, is not in a navigation region.
+    /// </exception>
+    /// <exception cref="Routing.NestedSegmentMissingException">
+    /// No region has a dialog named <see cref="NavigateSegmentActionBase.SegmentName"/>.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// The dialog, or a default segment below it, needs data that <see cref="NavigateSegmentActionBase.SegmentData"/>
+    /// does not give; with no data at all it is an <see cref="ArgumentNullException"/>.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A data map does not support the data.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A data segment has no data map, or a segment has more than one default segment.
     /// </exception>
     public object? Execute(object sender, object parameter)
     {

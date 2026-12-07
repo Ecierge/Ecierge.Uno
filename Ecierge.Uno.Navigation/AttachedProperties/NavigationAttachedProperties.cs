@@ -74,7 +74,8 @@ public static class Navigation
     /// The element is not inside a navigation region.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// <paramref name="segmentName"/> is empty and the region around the element has not navigated to a segment yet.
+    /// <paramref name="segmentName"/> is empty and the region around the element has not navigated to a segment yet,
+    /// or no navigator is registered for the element.
     /// </exception>
     /// <exception cref="NestedSegmentMissingException">
     /// The segment of the region around the element has no nested segment named <paramref name="segmentName"/>.

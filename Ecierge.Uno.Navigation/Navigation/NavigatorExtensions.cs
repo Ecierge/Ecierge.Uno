@@ -221,11 +221,17 @@ public static class NavigatorExtensions
     /// <param name="route">The route text.</param>
     /// <param name="navigationData">The data to add to the route.</param>
     /// <returns>The route, relative to the region that the text starts in.</returns>
-    /// <exception cref="InvalidRouteException">A segment of the text is not a nested segment of the region.</exception>
+    /// <exception cref="InvalidRouteException">
+    /// A segment of the text is not a nested segment of the region, or a page needs data that the route does not have
+    /// (<see cref="MissingRouteDataException"/>).
+    /// </exception>
+    /// <exception cref="NestedSegmentMissingException">No region has a dialog of a name that the text gives.</exception>
     /// <exception cref="FormatException">The text is not a well formed route.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The text starts in a region that has no parent or child region to start in.
+    /// The text only goes back, starts in a region that has no parent or child region to start in, or has more than one
+    /// dialog; or a data segment has no data map.
     /// </exception>
+    /// <exception cref="NotSupportedException">A data map does not support a value that the data holds.</exception>
     public static Routing.Route ParseRoute([NotNull] this Navigator navigator, string route, INavigationData? navigationData = null)
     {
         if (navigator.TryResolveRoute(route, navigationData, out var resolved, out var error))
@@ -246,10 +252,16 @@ public static class NavigatorExtensions
     /// <param name="historyMode">What the navigation does to the history.</param>
     /// <returns>The response of the navigation.</returns>
     /// <exception cref="FormatException"><paramref name="route"/> is not a well formed route.</exception>
-    /// <exception cref="InvalidRouteException">A segment of the text is not a nested segment of the region.</exception>
-    /// <exception cref="InvalidOperationException">
-    /// The text starts in a region that has no parent or child region to start in.
+    /// <exception cref="InvalidRouteException">
+    /// A segment of the text is not a nested segment of the region, or a page needs data that the route does not have
+    /// (<see cref="MissingRouteDataException"/>).
     /// </exception>
+    /// <exception cref="NestedSegmentMissingException">No region has a dialog of a name that the text gives.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The text starts in a region that has no parent or child region to start in, or has more than one dialog; or a
+    /// data segment has no data map.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A data map does not support a value that the data holds.</exception>
     public static async ValueTask<NavigationResponse> NavigateRouteAsync(
         [NotNull] this Navigator navigator,
         object initiator,

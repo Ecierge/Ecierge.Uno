@@ -97,9 +97,14 @@ namespace Ecierge.Uno.Navigation
         /// <returns>The route. A data segment that is not mandatory is left out when no data is given for it.</returns>
         /// <exception cref="ArgumentNullException">The data segment is mandatory and <paramref name="data"/> is <see langword="null"/>.</exception>
         /// <exception cref="ArgumentException">
-        /// The data segment of this segment or of a default segment below is mandatory and the data of the route has no value for it.
+        /// The data segment of this segment or of a default segment below is mandatory and the data of the route has no
+        /// value for it, or <paramref name="data"/> is a task that has not succeeded, which does not know the value of its
+        /// entity.
         /// </exception>
-        /// <exception cref="InvalidOperationException">The data segment has no data map.</exception>
+        /// <exception cref="NotSupportedException">A data map does not support the data.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// A data segment has no data map, or a segment has more than one default segment.
+        /// </exception>
         public Routing.Route BuildDefaultRoute(IServiceProvider serviceProvider, object? data = null)
         {
             var list = new List<RouteSegmentInstance> {

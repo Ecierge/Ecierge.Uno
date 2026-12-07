@@ -56,6 +56,10 @@ public sealed class NavigationScope : IServiceScope, IAsyncDisposable
     /// <paramref name="serviceScope"/>, <paramref name="window"/>, <paramref name="segment"/> or
     /// <paramref name="element"/> is <see langword="null"/>.
     /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <see cref="NavigationOptions.JournalCapacity"/> is less than one.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">No navigator is registered for the element.</exception>
     public NavigationScope(IServiceScope serviceScope, Window window, NameSegment segment, FrameworkElement element)
         : this(
             serviceScope,
@@ -213,6 +217,11 @@ public sealed class NavigationScope : IServiceScope, IAsyncDisposable
     /// <param name="segment">The segment that the new region shows the content of.</param>
     /// <param name="element">The control of the new region.</param>
     /// <returns>The scope of the new region.</returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="parentNavigator"/>, <paramref name="segment"/> or <paramref name="element"/> is
+    /// <see langword="null"/>.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">No navigator is registered for the element.</exception>
     public NavigationScope CreateScope(Navigator parentNavigator, NameSegment segment, FrameworkElement element)
      => CreateScope(parentNavigator, segment, element, boundary: null);
 
@@ -228,6 +237,7 @@ public sealed class NavigationScope : IServiceScope, IAsyncDisposable
     /// <paramref name="parentNavigator"/>, <paramref name="segment"/> or <paramref name="element"/> is
     /// <see langword="null"/>.
     /// </exception>
+    /// <exception cref="InvalidOperationException">No navigator is registered for the element.</exception>
     public NavigationScope CreateScope(Navigator parentNavigator, NameSegment segment, FrameworkElement element, FrameworkElement? boundary)
     {
         parentNavigator = parentNavigator ?? throw new ArgumentNullException(nameof(parentNavigator));
