@@ -34,6 +34,8 @@ public class NavigationOptionsTests
         Assert.AreEqual(100, options.JournalCapacity, "Expected the default capacity.");
         Assert.AreEqual("/", options.BasePath, "Expected the application to be hosted at the root.");
         Assert.IsNull(options.DeepLinkScheme, "Expected no custom scheme to be followed unless one is set.");
+        Assert.IsTrue(options.AddressBarUpdateEnabled, "Expected the browser history to follow the history of the application.");
+        Assert.IsFalse(options.UseNativeBackButton, "Expected the back button of the system to be used only on Android and iOS.");
     }
 
     [TestMethod]

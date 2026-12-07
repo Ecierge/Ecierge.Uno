@@ -18,14 +18,14 @@ public record NavigationOptions
     /// Whether the browser history follows the history of the application: every page gets an entry in the history
     /// of the browser, and the address bar shows its path (WASM). The default is <see langword="true"/>.
     /// </summary>
-    public bool? AddressBarUpdateEnabled { get; init; }
+    public bool AddressBarUpdateEnabled { get; init; } = true;
 
     /// <summary>
     /// Whether the back button of the system goes back in the history of the application. The default is
     /// <see langword="true"/> on Android and iOS and <see langword="false"/> elsewhere, where the application shows
     /// its own button and the browser has its own.
     /// </summary>
-    public bool? UseNativeBackButton { get; init; }
+    public bool UseNativeBackButton { get; init; } = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS();
 
     /// <summary>
     /// Whether an open dialog is an entry of the history. When it is, going back closes the dialog and closing the
