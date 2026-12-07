@@ -480,8 +480,8 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
     /// <inheritdoc />
     /// <exception cref="ArgumentNullException"><paramref name="value"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="value"/> is a task and <paramref name="primitive"/> is not given, but a task does not know the
-    /// value of its entity.
+    /// <paramref name="value"/> is a task that has not completed successfully and <paramref name="primitive"/> is not
+    /// given: only a task that succeeded has the entity, which knows its value.
     /// </exception>
     /// <exception cref="NotSupportedException">
     /// <paramref name="value"/> is none of the supported kinds: a handle, an entity, a task of an entity or a text.

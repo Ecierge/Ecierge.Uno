@@ -265,6 +265,8 @@ namespace Ecierge.Uno.Navigation.Helpers
     {
         private static Type DialogSegmentType = typeof(DialogSegment);
 
+        /// <summary>Merges the segments that have the same name.</summary>
+        /// <exception cref="InvalidOperationException">Two segments of the same name cannot be merged.</exception>
         public static ImmutableArray<NameSegment> Merge(IEnumerable<NameSegment> segments)
         {
             var orderedSegments = segments.OrderBy(s => s.Name).ToList();
@@ -285,8 +287,8 @@ namespace Ecierge.Uno.Navigation.Helpers
 
         /// <summary>Merges two segments of the same name into one that has the nested segments of both.</summary>
         /// <exception cref="InvalidOperationException">
-        /// One of the segments is a dialog, the names differ, only one of the segments has data, or the view maps
-        /// differ.
+        /// One of the segments is a dialog, the names differ, only one of the segments has data, the view maps differ,
+        /// or both have data and their data maps differ.
         /// </exception>
         public static NameSegment Merge(NameSegment a, NameSegment b)
         {

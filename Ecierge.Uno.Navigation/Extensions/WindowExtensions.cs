@@ -20,6 +20,13 @@ public static partial class WindowExtensions
     /// <exception cref="ArgumentNullException">
     /// <paramref name="serviceProvider"/> is <see langword="null"/>.
     /// </exception>
+    /// <exception cref="ViewMapNotFoundException">The shell has no view map.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <see cref="NavigationOptions.JournalCapacity"/> is less than one.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// A required service is not registered, or no navigator is registered for the navigation root.
+    /// </exception>
     public static async Task NavigateAsync<TShell>(
         [NotNull] this Window window,
         IServiceProvider serviceProvider,
