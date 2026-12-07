@@ -3,6 +3,8 @@ namespace Ecierge.Uno.Navigation.Tests;
 using Ecierge.Uno.Navigation;
 using Ecierge.Uno.Navigation.Tests.Doubles;
 
+using Microsoft.Extensions.DependencyInjection;
+
 // Inside Ecierge.Uno, a plain Uno.* name would resolve to the Ecierge.Uno namespace
 using global::Uno.Extensions.Equality;
 
@@ -44,6 +46,79 @@ public class NavigationDataMapTests
     }
 
     private INavigationData RouteOfBuilding(string buildingId) => DataWith(Map.CreateEntity(buildingId));
+
+    private NavigationTestHost CreateRoomHost(List<string> requests)
+     => NavigationTestHost.Create(
+            (views, data, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                data.Register<BuildingMap>();
+                data.Register<RoomMap>();
+                routes.Register((v, d) => [
+                    new NameSegment(
+                        "Building",
+                        v[typeof(PageView)],
+                        new DataSegment(
+                            Name,
+                            d[typeof(Building)],
+                            true,
+                            new NameSegment("Room", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)]))))
+                ]);
+            },
+            services =>
+            {
+                services.AddSingleton(server);
+                services.AddSingleton(requests);
+            });
+
+    [TestMethod]
+    public async Task A_handle_must_not_be_reused_inside_another_parent()
+    {
+        using var host = CreateRoomHost([]);
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/Room/r1", null, out var first, out _), "Expected the route to be read.");
+
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b2/Room/r1", first.Route.Data, out var second, out _), "Expected the route to be read.");
+        var room = (NavigationEntity<Room>)second.Route.Data[RoomName];
+
+        Assert.AreNotSame(first.Route.Data[RoomName], room, "Expected a handle of its own.");
+        Assert.AreEqual("b2", (await room.GetAsync()).BuildingId, "Expected the room of the building that the route names.");
+    }
+
+    [TestMethod]
+    public void A_handle_must_be_shared_while_its_parent_is_the_same()
+    {
+        using var host = CreateRoomHost([]);
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/Room/r1", null, out var first, out _), "Expected the route to be read.");
+
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/B1/Room/r1", first.Route.Data, out var second, out _), "Expected the route to be read.");
+
+        Assert.AreSame(first.Route.Data[RoomName], second.Route.Data[RoomName], "Expected the handle of the room to be shared.");
+    }
+
+    [TestMethod]
+    public async Task A_handle_of_a_nested_navigation_must_get_the_parents_that_a_view_without_a_view_model_shows()
+    {
+        using var host = CreateRoomHost([]);
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1", null, out var building, out _), "Expected the route to be read.");
+        await host.Root.NavigateRouteAsync(this, building.Route);
+        var roomSegment = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["Building"].DataSegment!["Room"];
+
+        var route = roomSegment.BuildDefaultRoute(host.Root.LeafNavigator.ServiceProvider, "r1");
+        var room = await ((NavigationEntity<Room>)route.Data[RoomName]).GetAsync();
+
+        Assert.AreEqual("b1", room.BuildingId, "Expected the room to be looked for in the building that is shown.");
+    }
+
+    [TestMethod]
+    public void A_handle_must_not_keep_the_handle_that_it_replaces()
+    {
+        var map = new RoomMap([]);
+        var first = map.GetOrCreateEntity(RouteOfBuilding("b1"), RoomName, "r1");
+
+        var second = map.GetOrCreateEntity(RouteOfBuilding("b1").Add(RoomName, first), RoomName, "r2");
+
+        Assert.IsFalse(((IRouteBoundEntity)second).Context!.ContainsKey(RoomName), "Expected the handle not to keep the one before it.");
+    }
 
     [TestMethod]
     public async Task A_handle_must_load_with_the_data_of_the_route_it_was_made_in()
