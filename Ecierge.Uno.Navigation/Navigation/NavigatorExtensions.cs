@@ -482,7 +482,9 @@ public static class NavigatorExtensions
     /// </para>
     /// <para>
     /// When the route ends above what is shown, the region below its last page is emptied (see
-    /// <see cref="Navigator.TryClearContent"/>); a region that cannot be emptied fails the navigation.
+    /// <see cref="Navigator.TryClearContent"/>); a region that cannot be emptied fails the navigation. The rules are
+    /// asked about the route first, because emptying the region makes it the one that is shown. A route without
+    /// segments names no page and is refused.
     /// </para>
     /// <para>
     /// Closing the dialogs and showing the rest of the route are one navigation, so the change of the route is announced
@@ -506,6 +508,9 @@ public static class NavigatorExtensions
         target = target ?? throw new ArgumentNullException(nameof(target));
 
         var root = navigator.RootNavigator;
+        if (target.Segments.IsEmpty)
+            return new NavigationFailedResponse(root.ActualRoute, root) { Mode = mode, Errors = ["A route without segments names no page to show"] };
+
         var chain = new List<Navigator>();
         for (Navigator? current = root; current is not null; current = current.ChildNavigator)
         {
@@ -550,6 +555,19 @@ public static class NavigatorExtensions
         // announced once, after both
         return await root.RunAsNavigationAsync(historyMode, mode, async () =>
         {
+            // A region that is emptied shows the target, which no page of a navigation is asked about
+            if (extra is not null)
+            {
+                var rules = await root.IsAllowedToNavigateAsync(target);
+                if (!rules.IsAllowed)
+                    return new NavigationDeniedResponse(root.ActualRoute, root, rules.Reasons)
+                    {
+                        Mode = mode,
+                        Errors = rules.Reasons,
+                        RequestedRoute = target
+                    };
+            }
+
             foreach (var dialog in dialogs)
             {
                 await dialog.CloseNavigator();
