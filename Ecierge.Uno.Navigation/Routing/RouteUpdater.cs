@@ -304,9 +304,10 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
         public readonly List<RouteNavigation> Open = new();
 
         /// <summary>
-        /// What the navigation that opened the group of overlapping navigations does to the history.
+        /// The navigation that decides what the overlapping navigations do to the history: the one that started first,
+        /// also after it has ended, or the oldest of the others once it is abandoned as stale.
         /// </summary>
-        public HistoryMode HistoryMode;
+        public RouteNavigation? Owner;
 
         /// <summary>
         /// What the navigation that decides had shown when it ended, or <see langword="null"/> while it is under way.
