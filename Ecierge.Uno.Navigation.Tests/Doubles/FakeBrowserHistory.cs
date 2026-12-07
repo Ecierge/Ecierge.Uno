@@ -4,12 +4,13 @@ using Ecierge.Uno.Navigation;
 
 /// <summary>
 /// A browser: a stack of entries with a position, an address bar and the Back and Forward buttons. Like a real browser
-/// it raises the pop event after the code that moved it has returned, so a test delivers the events when it wants.
+/// it moves when it is asked to only after the code that asked has returned, and raises the pop event then, so a test
+/// delivers the moves when it wants. A move of the user has happened when the application hears of it.
 /// </summary>
 internal sealed class FakeBrowserHistory : IBrowserHistory
 {
     private readonly List<(string Path, string? Token)> entries = new();
-    private readonly Queue<BrowserHistoryPopEventArgs> pending = new();
+    private readonly Queue<Func<BrowserHistoryPopEventArgs?>> pending = new();
 
     /// <summary>
     /// Creates a browser that shows the page the application was loaded at, after entries that other pages made.
@@ -53,39 +54,44 @@ internal sealed class FakeBrowserHistory : IBrowserHistory
         entries[Index] = (path, token);
     }
 
+    /// <summary>Gets or sets a value that makes the browser leave the moves it is asked for unanswered.</summary>
+    public bool IgnoresMoves { get; set; }
+
     /// <inheritdoc />
     public void Go(int delta)
     {
         Log.Add("go " + delta);
-        MoveBy(delta);
+        if (!IgnoresMoves) pending.Enqueue(() => MoveBy(delta));
     }
 
     /// <summary>The user presses the Back or Forward button, or picks an entry of the history menu.</summary>
     /// <param name="delta">The number of entries; negative goes back.</param>
-    public void UserGoes(int delta) => MoveBy(delta);
-
-
+    public void UserGoes(int delta)
+    {
+        var pop = MoveBy(delta);
+        pending.Enqueue(() => pop);
+    }
 
     /// <summary>Takes the pop event of the next move, for a test that handles it itself and waits for the page.</summary>
     /// <returns>The event.</returns>
-    public BrowserHistoryPopEventArgs TakeNextPop() => pending.Dequeue();
+    public BrowserHistoryPopEventArgs TakeNextPop() => pending.Dequeue()()!;
 
-    /// <summary>Raises the pop events of the moves, as the browser does when the code has returned.</summary>
+    /// <summary>Makes the moves and raises their pop events, as the browser does when the code has returned.</summary>
     public void DeliverPops()
     {
         while (pending.Count > 0)
         {
-            PopState?.Invoke(this, pending.Dequeue());
+            if (pending.Dequeue()() is { } pop) PopState?.Invoke(this, pop);
         }
     }
 
-    private void MoveBy(int delta)
+    private BrowserHistoryPopEventArgs? MoveBy(int delta)
     {
         var target = Index + delta;
-        if (target < 0 || target >= entries.Count) return;
+        if (target < 0 || target >= entries.Count) return null;
 
         Index = target;
-        pending.Enqueue(new BrowserHistoryPopEventArgs(CurrentUri, entries[Index].Token));
+        return new BrowserHistoryPopEventArgs(CurrentUri, entries[Index].Token);
     }
 }
 
