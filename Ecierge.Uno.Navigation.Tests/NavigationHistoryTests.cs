@@ -74,6 +74,33 @@ public class NavigationHistoryTests
     }
 
     [TestMethod]
+    public async Task A_redirect_after_a_failed_reset_must_not_clear_the_history()
+    {
+        var slow = new TaskCompletionSource<Building>();
+        var server = new BuildingServer
+        {
+            Answer = id => id switch
+            {
+                "b2" => slow.Task,
+                "b3" => Task.FromException<Building>(new HttpRequestException("The server is down")),
+                _ => Task.FromResult(new Building(id, "Hall"))
+            }
+        };
+        using var host = CreateHost(server);
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        Task<NavigationResponse>? redirect = null;
+        host.Status.NavigationFailed += (_, _) => redirect ??= host.Root.NavigateRouteAsync(this, "Building/b2/Menu").AsTask();
+
+        var failed = await host.Root.NavigateRouteAsync(this, "-/Building/b3/Menu");
+        slow.SetResult(new Building("b2", "Hall"));
+        var redirected = await redirect!;
+
+        Assert.IsFalse(failed.Success, "Expected the page of the reset not to open.");
+        Assert.IsTrue(redirected.Success, "Expected the redirect to open its page.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu", "Building/b2/Menu" }, Paths(host), "Expected a reset that failed not to clear the history.");
+    }
+
+    [TestMethod]
     public async Task A_navigation_with_Skip_must_not_be_recorded()
     {
         using var host = CreateHost();
