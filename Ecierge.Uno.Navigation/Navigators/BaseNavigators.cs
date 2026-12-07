@@ -129,6 +129,13 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
      => new(SelectItem(request));
 
     /// <summary>
+    /// Empties the region inside the selector, which is where the pages of the items are shown. A selector that
+    /// overrides this calls it before it changes anything, and leaves everything as it is when it fails.
+    /// </summary>
+    /// <returns><see langword="true"/> if no page of an item is shown any more.</returns>
+    protected override bool TryClearContent() => ChildNavigator is not { } child || child.TryClear();
+
+    /// <summary>
     /// Selects the item of the segment of the request.
     /// </summary>
     /// <param name="request">The request to select the item for.</param>
