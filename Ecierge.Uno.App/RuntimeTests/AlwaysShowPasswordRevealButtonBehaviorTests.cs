@@ -108,7 +108,7 @@ public sealed class AlwaysShowPasswordRevealButtonBehaviorTests
     {
         var (box, oldButton) = await LoadAsync(PasswordRevealMode.Peek);
 
-        var newButton = await ReplaceTemplateAsync(box, oldButton);
+        var newButton = await box.ReplaceTemplateAsync(oldButton);
 
         Assert.AreEqual(Visibility.Visible, newButton.Visibility, "The reveal button of the new template is not shown.");
         Invoke(newButton);
@@ -120,7 +120,7 @@ public sealed class AlwaysShowPasswordRevealButtonBehaviorTests
     {
         var (box, oldButton) = await LoadAsync(PasswordRevealMode.Peek);
 
-        await ReplaceTemplateAsync(box, oldButton);
+        await box.ReplaceTemplateAsync(oldButton);
         Invoke(oldButton);
 
         Assert.AreEqual(PasswordRevealMode.Peek, box.PasswordRevealMode, "The reveal button of the old template still toggles the mode.");
@@ -307,27 +307,6 @@ public sealed class AlwaysShowPasswordRevealButtonBehaviorTests
         if (ButtonStateOf(loaded.Box) != "ButtonVisible") Assert.Inconclusive("Typing into the focused box does not show the reveal button through the visual state of the box on this head.");
 
         return loaded;
-    }
-
-    /// <summary>
-    /// Takes the template away from the box and gives it back while the box stays loaded, which builds a new visual tree with a new reveal button.
-    /// </summary>
-    private static async Task<ButtonBase> ReplaceTemplateAsync(PasswordBox box, ButtonBase oldButton)
-    {
-        var template = box.Template;
-
-        box.Template = null!;
-        await UIHelper.WaitForIdle();
-        box.Template = template;
-
-        // Uno does not apply the new template of a loaded box until something asks for it, which is what a measure pass of the box would do
-        box.ApplyTemplate();
-        await UIHelper.WaitForIdle();
-
-        var newButton = UIHelper.GetChild<ButtonBase>("RevealButton", box);
-        if (ReferenceEquals(newButton, oldButton)) Assert.Inconclusive("The template was not applied again on this head.");
-
-        return newButton;
     }
 
     /// <summary>
