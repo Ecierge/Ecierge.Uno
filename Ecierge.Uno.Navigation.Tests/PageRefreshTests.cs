@@ -93,6 +93,24 @@ public class PageRefreshTests
     }
 
     [TestMethod]
+    public async Task A_page_that_going_back_removed_from_its_region_must_not_load_again()
+    {
+        var page = new RefreshablePage();
+        using var host = HostShowing("Assets", page);
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        // The entry before the page has nothing below the building, so going back to it empties the region of the page
+        host.Root.Journal.Record(host.Root.Journal.Current!.Route.Take(2), HistoryMode.Replace);
+        var layout = host.Root.ChildNavigator!;
+        await layout.NavigateRouteAsync(this, "Assets");
+
+        await layout.GoBackAsync(this);
+
+        Assert.IsFalse(host.Root.TryRefreshPage(), "Expected no page to answer, because the region of the page is empty.");
+        Assert.AreEqual(0, page.Command.Executions, "Expected the page that is gone not to load again.");
+    }
+
+    [TestMethod]
     public async Task A_skipped_navigation_must_keep_the_page_that_is_shown()
     {
         var page = new RefreshablePage();

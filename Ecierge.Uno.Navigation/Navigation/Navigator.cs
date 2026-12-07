@@ -464,6 +464,8 @@ public abstract class Navigator
         ChildNavigator = null;
         Route = Parent?.Route ?? Routing.Route.Empty;
         RequestedRoute = Routing.Route.Empty;
+        // What was shown is gone, so nobody asks it to load its data again
+        Content = null;
         Target?.ClearNestedSegmentName();
     }
 
