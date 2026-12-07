@@ -6,6 +6,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Ecierge.Uno.Navigation.Routing;
+
 using Microsoft.Extensions.Logging;
 
 /// <summary>
@@ -250,7 +252,10 @@ internal static class BrowserHistoryUrl
         return prefix + string.Join('/', segments);
     }
 
-    // The dialog qualifier is written as it is, as the browser does not need it escaped
+    // The dialog qualifier is written as it is, as the browser does not need it escaped. A value is decoded from the
+    // escapes of the route text first, so that a link of the address reads it back once
     private static string Escape(string segment)
-     => segment.StartsWith('!') ? "!" + Uri.EscapeDataString(segment[1..]) : Uri.EscapeDataString(segment);
+     => segment.StartsWith('!')
+        ? "!" + Uri.EscapeDataString(segment[1..])
+        : Uri.EscapeDataString(RoutePath.UnescapeValue(segment));
 }
