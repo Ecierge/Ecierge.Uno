@@ -43,7 +43,7 @@ Every window has one `NavigationJournal`, a list of the whole routes from the ro
 - When the entry has nothing below a page that shows something below it now, that region is emptied. A navigator of your own empties its region in `TryClearContent`; without it the move fails and the position stays.
 - `NavigationMode` (`New`, `Back`, `Forward`, `Refresh`) tells a page why it is shown.
 - The history keeps `NavigationOptions.JournalCapacity` entries.
-- An open dialog is an entry of the history by default, so Back closes it and closing it with its own buttons moves the history back. `NavigationOptions.DialogsInHistory = false` keeps the page below the dialog in the history instead. Closing a dialog with its buttons raises `RouteChanged` either way.
+- An open dialog is an entry of the history by default, so Back closes it. Closing it with its own buttons moves the history back when the page below it is the entry before it, as when the dialog was opened over that page. A dialog that was opened together with its page, in one navigation, has its entry replaced by the page: the position stays and Forward does not open the dialog again. `NavigationOptions.DialogsInHistory = false` keeps the page below the dialog in the history instead. Closing a dialog with its buttons raises `RouteChanged` either way.
 
 ## Options
 
