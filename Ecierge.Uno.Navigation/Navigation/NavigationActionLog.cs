@@ -14,7 +14,7 @@ internal static class NavigationActionLog
 {
     /// <summary>
     /// Starts the navigation of an action and logs it when it fails, whether the start throws or the navigation that
-    /// it returns fails. The failure still reaches the caller.
+    /// it returns throws or answers with a failure. The failure still reaches the caller.
     /// </summary>
     /// <param name="action">The name of the action.</param>
     /// <param name="navigator">The navigator that the action navigates through, which gives the logger.</param>
@@ -36,19 +36,35 @@ internal static class NavigationActionLog
 
     private static async ValueTask<NavigationResponse> Observe(string action, Navigator navigator, string? target, ValueTask<NavigationResponse> navigation)
     {
+        NavigationResponse response;
         try
         {
-            return await navigation;
+            response = await navigation;
         }
         catch (Exception ex)
         {
             Log(navigator, action, target, ex);
             throw;
         }
+
+        // A failure that is returned instead of thrown is not seen either, such as an entity that did not load
+        if (response is NavigationFailedResponse failed) Log(navigator, action, target, failed);
+        return response;
     }
 
     private static void Log(Navigator navigator, string action, string? target, Exception exception)
-     => navigator.ServiceProvider.GetService<ILoggerFactory>()
-            ?.CreateLogger(typeof(NavigationActionLog).FullName!)
-            .LogError(exception, "The action {Action} could not navigate to '{Target}'", action, target);
+     => CreateLogger(navigator)?.LogError(exception, "The action {Action} could not navigate to '{Target}'", action, target);
+
+    private static void Log(Navigator navigator, string action, string? target, NavigationFailedResponse failed)
+     => CreateLogger(navigator)?.Log(
+            // A refusal of the rules is an expected answer, not a fault
+            failed is NavigationDeniedResponse ? LogLevel.Warning : LogLevel.Error,
+            failed.Error,
+            "The action {Action} could not navigate to '{Target}': {Errors}",
+            action,
+            target,
+            string.Join("; ", failed.Errors));
+
+    private static ILogger? CreateLogger(Navigator navigator)
+     => navigator.ServiceProvider.GetService<ILoggerFactory>()?.CreateLogger(typeof(NavigationActionLog).FullName!);
 }

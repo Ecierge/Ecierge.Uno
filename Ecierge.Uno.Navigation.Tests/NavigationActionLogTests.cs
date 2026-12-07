@@ -4,6 +4,7 @@ using Ecierge.Uno.Navigation;
 using Ecierge.Uno.Navigation.Tests.Doubles;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 
 /// <summary>
@@ -66,6 +67,40 @@ public class NavigationActionLogTests
 
         var entry = Assert.ContainsSingle(logs.Entries.Where(e => e.Level == LogLevel.Error), "Expected one error in the log.");
         Assert.AreSame(thrown, entry.Exception, "Expected the log to carry the exception.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_that_an_action_started_and_that_answers_with_a_failure_must_be_logged()
+    {
+        var logs = new CapturingLoggerProvider();
+        using var host = TestRoutes.CreateHost(new BuildingServer { IsDown = true }, services => services.AddSingleton<ILoggerProvider>(logs));
+
+        var response = await NavigationActionLog.Run("TestAction", host.Root, "Building/b1/Assets", () => host.Root.NavigateRouteAsync(this, "Building/b1/Assets"));
+
+        var failed = response as NavigationFailedResponse;
+        Assert.IsNotNull(failed, "Expected the failure to come back as the response.");
+        var entry = Assert.ContainsSingle(logs.Entries.Where(e => e.Level == LogLevel.Error && e.Message.Contains("TestAction")), "Expected one error of the action in the log.");
+        Assert.AreSame(failed.Error, entry.Exception, "Expected the log to carry the exception of the response.");
+        Assert.Contains("Building/b1/Assets", entry.Message, "Expected the log to name what the action navigates to.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_that_the_rules_refuse_to_an_action_must_be_logged_as_a_warning_with_the_reason()
+    {
+        var logs = new CapturingLoggerProvider();
+        using var host = TestRoutes.CreateHost(new BuildingServer(), services =>
+        {
+            services.AddSingleton<ILoggerProvider>(logs);
+            services.RemoveAll<IAuthorizationService>();
+            services.AddSingleton<IAuthorizationService>(new PredicateAuthorizationService(_ => false, "Sign in first"));
+        });
+
+        var response = await NavigationActionLog.Run("TestAction", host.Root, "Login", () => host.Root.NavigateRouteAsync(this, "Login"));
+
+        Assert.IsInstanceOfType<NavigationDeniedResponse>(response, "Expected the rules to refuse.");
+        var entry = Assert.ContainsSingle(logs.Entries.Where(e => e.Message.Contains("TestAction")), "Expected the refusal in the log once.");
+        Assert.AreEqual(LogLevel.Warning, entry.Level, "Expected a refusal to be a warning, not an error.");
+        Assert.Contains("Sign in first", entry.Message, "Expected the log to carry the reason.");
     }
 
     [TestMethod]
