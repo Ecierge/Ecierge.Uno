@@ -406,7 +406,13 @@ public abstract class Navigator
             catch (TimeoutException ex)
             {
                 // The view was not loaded, so the regions inside it do not exist and this region would show the rest of
-                // the route in its place
+                // the route in its place. The step is forgotten, so that the next navigation shows it again, also a
+                // repeat of this one
+                await Dispatcher.EnqueueAsync(() =>
+                {
+                    TryClearContent();
+                    ForgetShownStep();
+                });
                 return new NavigationResult(ex.Message);
             }
         }
@@ -605,7 +611,21 @@ public abstract class Navigator
         var navigator = dialogScope.Region.Navigator;
         navigator.orderOfDialog = request.Order;
         request.Handle = true;
-        return navigator.NavigateAsync(request);
+        var isShown = false;
+        try
+        {
+            var result = await navigator.NavigateAsync(request);
+            isShown = result.Success;
+            return result;
+        }
+        finally
+        {
+            // A dialog that is not shown must not stay attached, or it would count as a part of what is shown
+            if (!isShown && navigator is IDialogNavigator dialog)
+            {
+                await Dispatcher.EnqueueAsync(() => new ValueTask(dialog.CloseNavigator()));
+            }
+        }
     }
 
     /// <summary>
@@ -625,14 +645,22 @@ public abstract class Navigator
 
         // A navigation that is under way has nothing to put back into a region that was emptied, and shows no page there
         var replaced = attempts.Overtake();
+        ForgetShownStep();
+        replaced.Removed.Cancel();
+        return true;
+    }
+
+    /// <summary>
+    /// The region no longer counts as showing anything below the regions that contain it.
+    /// </summary>
+    private void ForgetShownStep()
+    {
         ChildNavigator = null;
         Route = Parent?.Route ?? Routing.Route.Empty;
         RequestedRoute = Routing.Route.Empty;
         // The next page does not get the entities of the page that is gone
         Route.ApplyScopedInstanceServices(ServiceProvider);
         Target?.ClearNestedSegmentName();
-        replaced.Removed.Cancel();
-        return true;
     }
 
     /// <summary>
