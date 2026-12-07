@@ -13,6 +13,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using global::Uno.UI.RuntimeTests;
@@ -216,6 +217,32 @@ public sealed class SensitivePasswordBoxTests
 
         Assert.AreEqual(0, page.UnlockRuns);
         Assert.AreEqual(PasswordRevealMode.Hidden, RevealModeOf(field), "A click that did not unlock the data does not show the value after the next unlock.");
+    }
+
+    [TestMethod]
+    public async Task Reveal_button_must_be_reachable_with_the_keyboard_and_show_the_focus()
+    {
+        var page = await LoadPageAsync();
+        var field = page.Fields[0];
+
+        var button = RevealButtonOf(field);
+
+        Assert.AreSame(button, FocusManager.FindFirstFocusableElement(PasswordBoxOf(field)), "Tab does not reach the reveal button.");
+        Assert.IsTrue(button.UseSystemFocusVisuals, "The focused reveal button shows no focus rectangle.");
+    }
+
+    [TestMethod]
+    public async Task Focused_reveal_button_that_starts_an_unlock_must_leave_the_focus_in_its_field()
+    {
+        var page = await LoadPageAsync(fieldCount: 2);
+        var field = page.Fields[0];
+        var button = RevealButtonOf(field);
+        Assert.IsTrue(button.Focus(FocusState.Keyboard), "The reveal button does not take the keyboard focus.");
+        await UIHelper.WaitForIdle();
+
+        await ClickAsync(button);
+
+        Assert.AreSame(PasswordBoxOf(field), FocusManager.GetFocusedElement(field.XamlRoot!), "The focus left the field.");
     }
 
     [TestMethod]

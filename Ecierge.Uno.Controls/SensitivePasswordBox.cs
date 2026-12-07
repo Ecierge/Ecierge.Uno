@@ -18,6 +18,7 @@ namespace Ecierge.Uno.Controls;
 /// <item><description><see cref="IsRevealAll"/> shows or hides the values of all the fields bound to it at once, while the data is unlocked.</description></item>
 /// <item><description>While <see cref="CanView"/> is <see langword="false"/>, the value stays hidden and the button is collapsed.</description></item>
 /// </list>
+/// <para>The reveal button is a tab stop, so the keyboard can use it too. When an unlock disables the button while it has the focus, the focus goes back to the password box.</para>
 /// <para>When the data is locked again or the user may no longer view it, the field forgets that its button showed the value: only <see cref="IsRevealAll"/> shows it after the next unlock.</para>
 /// <para>The template of the inner password box (the <c>SensitivePasswordBoxPasswordBoxStyle</c> resource) has the reveal button <c>SensitiveRevealButton</c> and the visual state group <c>RevealStates</c> with the states <c>Masked</c>, <c>Unlocking</c>, <c>Revealed</c> and <c>NotViewable</c>. The tooltip and the accessible name of the button are the <c>SensitivePasswordBoxShowText</c> and <c>SensitivePasswordBoxHideText</c> resources.</para>
 /// </remarks>
@@ -434,6 +435,13 @@ public sealed partial class SensitivePasswordBox : Control
             : access == SensitiveDataAccess.Unlocking ? UnlockingState
             : isVisible ? RevealedState
             : MaskedState;
+
+        // Disabling the focused button would hand the focus to the next control of the page.
+        if (state == UnlockingState && revealButton is { FocusState: not FocusState.Unfocused } button)
+        {
+            passwordBox.Focus(button.FocusState);
+        }
+
         VisualStateManager.GoToState(passwordBox, state, useTransitions);
     }
 }
