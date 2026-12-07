@@ -51,8 +51,12 @@ public static class DeepLinkMapper
         }
 
         if (rawPath is null) return null;
-        var segments = rawPath.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.UnescapeDataString).ToArray();
-        if (segments.Length == 0) return null;
+        // A slash before or after the route changes nothing. An empty segment inside it is a value that is missing:
+        // leaving it out would take the next segment for the value
+        var inner = rawPath.Trim('/');
+        if (inner.Length == 0) return null;
+        var segments = inner.Split('/').Select(Uri.UnescapeDataString).ToArray();
+        if (segments.Any(segment => segment.Length == 0)) return null;
 
         // The page that the web host serves for every address is the application itself, not a page in it
         if (segments is [var only] && string.Equals(only, "index.html", StringComparison.OrdinalIgnoreCase)) return null;

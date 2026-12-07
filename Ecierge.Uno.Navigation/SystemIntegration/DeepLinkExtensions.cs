@@ -3,6 +3,8 @@ namespace Ecierge.Uno.Navigation;
 using System;
 using System.Threading.Tasks;
 
+using Ecierge.Uno.Navigation.Routing;
+
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -40,6 +42,20 @@ public static class DeepLinkExtensions
         if (!root.TryResolveRoute(path, null, out var resolved, out var error))
             return new NavigationFailedResponse(root.ActualRoute, root) { Error = error, Errors = [error.Message] };
 
-        return await root.NavigateToAsync(initiator, resolved.Route, historyMode);
+        return await root.NavigateToAsync(initiator, WithShownHandles(resolved.Route, root.ActualRoute), historyMode);
+    }
+
+    // The pages that the link has in common with what is shown stay as they are, so the pages below them get the handles
+    // that those pages hold: a handle of its own would load the entity again, and could fail without a network
+    private static Routing.Route WithShownHandles(Routing.Route route, Routing.Route shown)
+    {
+        var data = route.Data;
+        foreach (var step in route.Segments.Take(route.CommonPrefixLength(shown)).OfType<DataSegmentInstance>())
+        {
+            var name = step.DataSegment.Name;
+            if (shown.Data.TryGetValue(name, out var held)) data = data.SetItem(name, held);
+        }
+
+        return route with { Data = data };
     }
 }

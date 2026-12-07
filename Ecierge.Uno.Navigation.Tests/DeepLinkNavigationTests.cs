@@ -33,6 +33,45 @@ public class DeepLinkNavigationTests
     }
 
     [TestMethod]
+    public async Task A_link_must_keep_the_handles_of_the_pages_that_stay()
+    {
+        var server = new BuildingServer();
+        using var host = TestRoutes.CreateHost(server, null, options => options with { DeepLinkScheme = "ecierge-console" });
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var held = host.Root.ActualRoute.Data[TestRoutes.BuildingData];
+
+        await host.Root.NavigateToLinkAsync(this, new Uri("ecierge-console://Building/b1/Assets"));
+
+        Assert.AreSame(held, host.Root.ActualRoute.Data[TestRoutes.BuildingData], "Expected the page of the link to share the handle of the building.");
+        Assert.AreSequenceEqual(new[] { "b1" }, server.Requests, "Expected the building not to be loaded again.");
+    }
+
+    private sealed class LaunchedWith(Uri launch) : IDeepLinkSource
+    {
+        public Uri? LaunchUri => launch;
+
+        public event EventHandler<Uri>? Received
+        {
+            add { }
+            remove { }
+        }
+    }
+
+    [TestMethod]
+    public void The_link_that_started_the_application_must_wait_once_whatever_the_number_of_windows()
+    {
+        var source = new LaunchedWith(new Uri("ecierge-console://Building/b1/Menu"));
+        using var host = CreateHost(services => services.AddSingleton<IDeepLinkSource>(source));
+        var pending = host.Services.GetRequiredService<IPendingNavigation>();
+        WindowIntegration.Attach(host.Root);
+        Assert.AreEqual("Building/b1/Menu", pending.Consume(), "Expected the first window to find the link.");
+
+        WindowIntegration.Attach(host.Root);
+
+        Assert.IsNull(pending.Path, "Expected the second window to open its first page.");
+    }
+
+    [TestMethod]
     public async Task A_link_must_open_the_first_page_of_a_window_that_shows_nothing()
     {
         using var host = CreateHost();
