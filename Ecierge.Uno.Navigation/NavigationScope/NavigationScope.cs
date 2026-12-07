@@ -209,15 +209,17 @@ public sealed class NavigationScope : IServiceScope, IAsyncDisposable
     {
         parentNavigator = parentNavigator ?? throw new ArgumentNullException(nameof(parentNavigator));
         element = element ?? throw new ArgumentNullException(nameof(element));
-        return new NavigationScope(
-            parentNavigator.ServiceProvider.CreateScope(),
-            segment,
+        return CreateChild(
             parentNavigator,
-            element,
-            boundary,
-            navigatorType: null,
-            window: null,
-            dispatcher: null);
+            serviceScope => new NavigationScope(
+                serviceScope,
+                segment,
+                parentNavigator,
+                element,
+                boundary,
+                navigatorType: null,
+                window: null,
+                dispatcher: null));
     }
 
     /// <summary>
@@ -231,15 +233,18 @@ public sealed class NavigationScope : IServiceScope, IAsyncDisposable
     internal NavigationScope CreateScope(Navigator parentNavigator, NameSegment segment, Type navigatorType)
     {
         parentNavigator = parentNavigator ?? throw new ArgumentNullException(nameof(parentNavigator));
-        return new NavigationScope(
-            parentNavigator.ServiceProvider.CreateScope(),
-            segment,
+        navigatorType = navigatorType ?? throw new ArgumentNullException(nameof(navigatorType));
+        return CreateChild(
             parentNavigator,
-            element: null,
-            boundary: null,
-            navigatorType ?? throw new ArgumentNullException(nameof(navigatorType)),
-            window: null,
-            dispatcher: null);
+            serviceScope => new NavigationScope(
+                serviceScope,
+                segment,
+                parentNavigator,
+                element: null,
+                boundary: null,
+                navigatorType,
+                window: null,
+                dispatcher: null));
     }
 
     /// <summary>
@@ -269,15 +274,33 @@ public sealed class NavigationScope : IServiceScope, IAsyncDisposable
                 throw new InvalidOperationException($"No navigator found for {viewType.Name}");
         }
 
-        return new NavigationScope(
-            lastNavigator.ServiceProvider.CreateScope(),
-            segment,
+        return CreateChild(
             lastNavigator,
-            element: null,
-            boundary: lastNavigator.Region.Root,
-            navigatorType,
-            window: null,
-            dispatcher: null);
+            serviceScope => new NavigationScope(
+                serviceScope,
+                segment,
+                lastNavigator,
+                element: null,
+                boundary: lastNavigator.Region.Root,
+                navigatorType,
+                window: null,
+                dispatcher: null));
+    }
+
+    // The navigation scope owns the scope of its services only after it was built: until then a failure must dispose it,
+    // or the services that the navigator already took are never disposed
+    private static NavigationScope CreateChild(Navigator parentNavigator, Func<IServiceScope, NavigationScope> create)
+    {
+        var childScope = parentNavigator.ServiceProvider.CreateScope();
+        try
+        {
+            return create(childScope);
+        }
+        catch
+        {
+            childScope.Dispose();
+            throw;
+        }
     }
 
     /// <summary>
