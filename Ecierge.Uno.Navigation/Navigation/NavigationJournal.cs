@@ -266,7 +266,17 @@ public sealed class NavigationJournal
     /// </summary>
     /// <param name="delta">The number of entries; negative goes back.</param>
     /// <exception cref="ArgumentOutOfRangeException">There is no entry at the new position.</exception>
-    public void Move(int delta) => MoveTo(CurrentIndex + delta);
+    public void Move(int delta)
+    {
+        JournalChangedEventArgs? args;
+        lock (gate)
+        {
+            // The position and the move are read and written under one lock, so that concurrent moves add up
+            args = SetPosition(currentIndex + delta);
+        }
+
+        if (args is not null) Changed?.Invoke(this, args);
+    }
 
     /// <summary>
     /// Moves the position to an entry.
@@ -275,19 +285,13 @@ public sealed class NavigationJournal
     /// <exception cref="ArgumentOutOfRangeException">There is no entry at the position.</exception>
     public void MoveTo(int index)
     {
-        JournalChangedEventArgs args;
+        JournalChangedEventArgs? args;
         lock (gate)
         {
-            if (index < 0 || index >= entries.Count)
-                throw new ArgumentOutOfRangeException(nameof(index), index, "The journal has no entry at this position.");
-            if (index == currentIndex) return;
-
-            var previous = currentIndex;
-            currentIndex = index;
-            args = new JournalChangedEventArgs(JournalChange.Moved, entries[index], index, previous);
+            args = SetPosition(index);
         }
 
-        Changed?.Invoke(this, args);
+        if (args is not null) Changed?.Invoke(this, args);
     }
 
     /// <summary>
@@ -297,10 +301,29 @@ public sealed class NavigationJournal
     /// <returns><see langword="true"/> if the journal has the entry.</returns>
     public bool TryMoveTo(long id)
     {
-        var index = IndexOf(id);
-        if (index < 0) return false;
-        MoveTo(index);
+        JournalChangedEventArgs? args;
+        lock (gate)
+        {
+            // Found and moved to under one lock, so that an entry that is dropped meanwhile cannot shift the position
+            var index = entries.FindIndex(entry => entry.Id == id);
+            if (index < 0) return false;
+            args = SetPosition(index);
+        }
+
+        if (args is not null) Changed?.Invoke(this, args);
         return true;
+    }
+
+    // Called with the gate held; gives what to announce, or null if the position stays
+    private JournalChangedEventArgs? SetPosition(int index)
+    {
+        if (index < 0 || index >= entries.Count)
+            throw new ArgumentOutOfRangeException(nameof(index), index, "The journal has no entry at this position.");
+        if (index == currentIndex) return null;
+
+        var previous = currentIndex;
+        currentIndex = index;
+        return new JournalChangedEventArgs(JournalChange.Moved, entries[index], index, previous);
     }
 
     /// <summary>
