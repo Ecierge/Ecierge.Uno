@@ -35,6 +35,26 @@ public class NavigationDialogTests
     }
 
     [TestMethod]
+    public async Task Closing_a_dialog_must_not_move_back_to_a_page_whose_name_differs_only_in_case()
+    {
+        using var host = NavigationTestHost.Create((views, _, routes) =>
+        {
+            views.Register(new ViewMap<PageView>());
+            routes.Register((v, _) => [
+                new NameSegment("login", v[typeof(PageView)]),
+                new NameSegment("Login", v[typeof(PageView)], nested: [new DialogSegment("Confirm", v[typeof(PageView)])])
+            ]);
+        });
+        await host.Root.NavigateRouteAsync(this, "login");
+        await host.Root.NavigateRouteAsync(this, "Login/!Confirm");
+
+        Dialog(host).CloseByUser();
+
+        Assert.AreSequenceEqual(new[] { "login", "Login" }, Paths(host), "Expected the entry of the dialog to give way to the page that is shown, which is not the page before it.");
+        Assert.AreEqual(1, host.Root.Journal.CurrentIndex, "Expected the page under the dialog to be current.");
+    }
+
+    [TestMethod]
     public async Task A_dialog_must_be_an_entry_of_the_history_by_default()
     {
         var (host, _) = await OpenMenuWithDialog(true);

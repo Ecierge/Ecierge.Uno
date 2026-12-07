@@ -220,7 +220,7 @@ public sealed class NavigationJournal
             }
 
             var current = currentIndex >= 0 ? entries[currentIndex] : null;
-            if (current is not null && string.Equals(current.Path, path, StringComparison.OrdinalIgnoreCase))
+            if (current is not null && current.Route.IsSameLocationAs(route))
             {
                 // The same location again, for example a dialog that the history does not keep: only the route is
                 // fresher, and the browser history needs no new entry
