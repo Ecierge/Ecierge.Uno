@@ -417,7 +417,16 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
     /// <param name="entity">The entity.</param>
     /// <param name="data">The data of the route that the entity is part of.</param>
     /// <returns>The handle.</returns>
-    public NavigationEntity<TEntity> CreateEntity(TEntity entity, INavigationData data)
+    public NavigationEntity<TEntity> CreateEntity(TEntity entity, INavigationData data) => CreateLoadedEntity(entity, data);
+
+    /// <summary>
+    /// Creates the handle of an entity that is loaded, which reloads it by the loader that gets the data of the route,
+    /// for a map whose entity is a string (see <see cref="CreateLoadedEntity(TEntity)"/>).
+    /// </summary>
+    /// <param name="entity">The entity.</param>
+    /// <param name="data">The data of the route that the entity is part of.</param>
+    /// <returns>The handle.</returns>
+    public NavigationEntity<TEntity> CreateLoadedEntity(TEntity entity, INavigationData data)
      => new(ToPrimitive(entity), entity, value => LoadEntityAsync(value, data)) { Context = data };
 
     /// <summary>

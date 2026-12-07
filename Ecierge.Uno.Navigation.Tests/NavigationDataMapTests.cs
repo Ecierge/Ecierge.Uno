@@ -371,6 +371,18 @@ public class NavigationDataMapTests
     }
 
     [TestMethod]
+    public void A_loaded_entity_of_a_string_map_must_keep_the_data_of_its_route()
+    {
+        var map = new HallNameMap();
+        var data = NavigationData.Empty.SetItem("Parent", "p1");
+
+        var handle = map.CreateLoadedEntity("Hall b1", data);
+
+        Assert.AreSame(data, handle.Context, "Expected the handle to belong to the route that it was made for.");
+        Assert.IsTrue(handle.IsLoaded, "Expected the entity not to be loaded again.");
+    }
+
+    [TestMethod]
     public async Task A_map_of_strings_must_read_the_text_of_a_route_as_the_value()
     {
         var map = (INavigationDataMap)new HallNameMap();
