@@ -144,7 +144,8 @@ public record Route
 
     /// <summary>
     /// Writes the route as text that can be read back: the name of a named segment, the value of a data segment and
-    /// the name of a dialog with the dialog qualifier in front, separated by the segment separator.
+    /// the name of a dialog with the dialog qualifier in front, separated by the segment separator. The characters of
+    /// a value that the syntax of a route uses are written as percent escapes (see <see cref="RoutePath"/>).
     /// </summary>
     /// <example>
     /// <code>
@@ -158,7 +159,7 @@ public record Route
             Segments.Select(s =>
                 s switch
                 {
-                    DataSegmentInstance data => data.Primitive,
+                    DataSegmentInstance data => RoutePath.EscapeValue(data.Primitive),
                     { IsDialog: true } dialog => Qualifiers.Dialog + dialog.Segment.Name,
                     _ => s.Segment.Name
                 })

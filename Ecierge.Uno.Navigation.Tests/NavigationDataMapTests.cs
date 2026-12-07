@@ -112,7 +112,8 @@ public class NavigationDataMapTests
         Assert.IsTrue(map.CreateEntity(new Building("b2", "Hall")).IsLoaded, "Expected an entity to give a loaded handle.");
         Assert.AreEqual("b3", map.CreateEntity("b3").Primitive, "Expected a text to give a handle of that value.");
         Assert.AreEqual("b4", map.CreateEntity(Task.FromResult(new Building("b4", "Hall")), "b4").Primitive, "Expected a task to give a handle with the value that is given.");
-        Assert.ThrowsExactly<ArgumentException>(() => map.CreateEntity(Task.FromResult(new Building("b5", "Hall"))), "Expected a task without its value to be refused, as a task cannot tell it.");
+        Assert.AreEqual("b5", map.CreateEntity(Task.FromResult(new Building("b5", "Hall"))).Primitive, "Expected a task that succeeded to give the value of its entity.");
+        Assert.ThrowsExactly<ArgumentException>(() => map.CreateEntity(new TaskCompletionSource<Building>().Task), "Expected a pending task without its value to be refused, as it cannot tell it.");
         Assert.ThrowsExactly<NotSupportedException>(() => map.CreateEntity(42), "Expected a value of another kind to be refused.");
     }
 
@@ -180,5 +181,39 @@ public class NavigationDataMapTests
 
         Assert.AreSequenceEqual(new[] { "b7" }, server.Requests, "Expected the building to be requested by its value.");
         Assert.ThrowsExactly<KeyNotFoundException>(() => map.GetEntityTask(NavigationData.Empty, Name), "Expected a missing name to be refused.");
+    }
+
+    /// <summary>A map whose entity is a string, so the text of a route is the value and not the entity.</summary>
+    private sealed class HallNameMap : NavigationDataMap<string>
+    {
+        public override Task<string> LoadEntityAsync(string primitive) => Task.FromResult("Hall " + primitive);
+
+        protected override string ToPrimitive(string entity) => entity["Hall ".Length..];
+    }
+
+    [TestMethod]
+    public async Task A_map_of_strings_must_read_the_text_of_a_route_as_the_value()
+    {
+        var map = (INavigationDataMap)new HallNameMap();
+
+        var handle = map.GetEntity(DataWith("b1"), Name);
+
+        Assert.AreEqual("b1", handle.Primitive, "Expected the text to be the value of the entity.");
+        Assert.IsFalse(handle.IsLoaded, "Expected the text not to be taken for the loaded entity.");
+        Assert.IsFalse(map.TryGetEntity(DataWith("b1"), Name, out _), "Expected the text not to be found as an entity.");
+        await handle.LoadAsync();
+        Assert.IsTrue(handle.TryGetLoadedEntity(out var entity), "Expected the load to succeed.");
+        Assert.AreEqual("Hall b1", (string)entity, "Expected the entity that the map loads from the value.");
+    }
+
+    [TestMethod]
+    public void A_null_value_must_be_refused_as_unsupported()
+    {
+        var map = (INavigationDataMap)Map;
+        var data = DataWith(null!);
+
+        Assert.ThrowsExactly<NotSupportedException>(() => map.GetEntity(data, Name), "Expected no handle of nothing.");
+        Assert.ThrowsExactly<NotSupportedException>(() => map.GetEntityTask(data, Name), "Expected no task of nothing.");
+        Assert.ThrowsExactly<NotSupportedException>(() => map.GetStringValue(data, Name), "Expected no value of nothing.");
     }
 }
