@@ -102,6 +102,21 @@ public class BrowserHistoryNavigationTests
     }
 
     [TestMethod]
+    public async Task An_unknown_entry_of_the_page_that_is_shown_must_start_the_history_anew()
+    {
+        var browser = new FakeBrowserHistory(("/Building/b1/Assets", null));
+        var (host, _, _, sync) = await OpenMenuThenAssets(browser);
+        using var _h = host;
+        using var _s = sync;
+
+        browser.UserGoes(-2);
+        await sync.HandlePopAsync(browser.TakeNextPop());
+
+        Assert.AreEqual("Building/b1/Assets", Assert.ContainsSingle(host.Root.Journal.Entries, "Expected one entry.").Path, "Expected the page that is shown.");
+        Assert.IsFalse(host.Root.Journal.CanGoBack, "Expected no entry that the browser cannot move to.");
+    }
+
+    [TestMethod]
     public async Task The_back_button_of_the_application_after_an_entry_from_before_it_must_keep_the_address_with_the_page()
     {
         var browser = new FakeBrowserHistory(("/Building/b1/Details/Floors", null));
@@ -114,6 +129,7 @@ public class BrowserHistoryNavigationTests
         await layout.NavigateRouteAsync(this, "Assets");
 
         var first = await layout.GoBackAsync(this);
+        browser.DeliverPops();
         var addressAfterFirst = browser.Paths[browser.Index];
         var second = await layout.GoBackAsync(this);
 

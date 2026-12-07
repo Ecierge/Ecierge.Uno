@@ -46,7 +46,10 @@ internal sealed class RootHistoryNavigation(Navigator root) : IHistoryNavigation
         if (!root.TryResolveRoute(routePath, null, out var resolved, out _)) return false;
 
         // The entries of the journal stand for the entries of the browser at known distances, which the entry of an
-        // unknown address breaks, so the journal starts again with the page of the address
-        return (await root.NavigateToAsync(this, resolved.Route, HistoryMode.Reset)).Success;
+        // unknown address breaks, so the journal starts again with the page of the address. The reset is a navigation of
+        // its own, because the address may name the page that is shown already, which starts no navigation
+        var route = DeepLinkExtensions.WithShownHandles(resolved.Route, root.ActualRoute, root.ServiceProvider);
+        return (await root.RunAsNavigationAsync(HistoryMode.Reset, NavigationMode.New, async _ =>
+            await root.NavigateToAsync(this, route, HistoryMode.Reset))).Success;
     }
 }

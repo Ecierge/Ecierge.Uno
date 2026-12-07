@@ -1,6 +1,7 @@
 namespace Ecierge.Uno.Navigation;
 
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
@@ -42,6 +43,17 @@ internal sealed class BrowserHistorySync : IDisposable
     // Set while the synchronization moves the journal itself, so that the move is not written back to the browser
     private bool isMirroring;
 
+    // The browser moves some time after it is asked to. What the application writes meanwhile waits for the move: an
+    // entry that is added before would be added at the place that the browser is about to leave
+    private readonly Queue<Action> delayedWrites = new();
+    private string? awaitedToken;
+    private int requestedMoves;
+
+    /// <summary>
+    /// Gets how long the writes wait for the browser to answer a move.
+    /// </summary>
+    internal TimeSpan MoveTimeout { get; init; } = TimeSpan.FromSeconds(2);
+
     /// <summary>
     /// Starts to keep the browser history and the journal in step.
     /// </summary>
@@ -73,6 +85,8 @@ internal sealed class BrowserHistorySync : IDisposable
     {
         journal.Changed -= OnJournalChanged;
         history.PopState -= OnPopState;
+        awaitedToken = null;
+        delayedWrites.Clear();
         pops.Dispose();
     }
 
@@ -88,24 +102,79 @@ internal sealed class BrowserHistorySync : IDisposable
         switch (e.Change)
         {
             case JournalChange.Pushed when e.Entry is { } pushed:
-                if (replaceNext)
-                    history.Replace(PathOf(pushed), TokenOf(pushed));
-                else
-                    history.Push(PathOf(pushed), TokenOf(pushed));
+                var replaces = replaceNext;
                 replaceNext = false;
+                Write(() =>
+                {
+                    if (replaces)
+                        history.Replace(PathOf(pushed), TokenOf(pushed));
+                    else
+                        history.Push(PathOf(pushed), TokenOf(pushed));
+                });
                 break;
             case JournalChange.Replaced when e.Entry is { } replaced:
-                history.Replace(PathOf(replaced), TokenOf(replaced));
                 replaceNext = false;
+                Write(() => history.Replace(PathOf(replaced), TokenOf(replaced)));
                 break;
-            case JournalChange.Moved:
-                history.Go(e.Index - e.PreviousIndex);
+            case JournalChange.Moved when e.Entry is { } reached:
+                Move(e.Index - e.PreviousIndex, reached);
                 break;
             case JournalChange.Cleared:
                 // The browser cannot forget its entries, so the page that follows takes the place of the current one
                 replaceNext = true;
                 break;
         }
+    }
+
+    private void Write(Action write)
+    {
+        if (awaitedToken is null) write();
+        else delayedWrites.Enqueue(write);
+    }
+
+    private void Move(int delta, JournalEntry reached)
+    {
+        var token = TokenOf(reached);
+        Write(() =>
+        {
+            awaitedToken = token;
+            var move = ++requestedMoves;
+            history.Go(delta);
+            GiveUpAfterTimeout(move);
+        });
+    }
+
+    // Takes the answer of the browser to a move that the application asked for
+    private bool TryTakeAnswer(string? token)
+    {
+        if (awaitedToken is not { } awaited) return false;
+
+        awaitedToken = null;
+        if (!string.Equals(token, awaited, StringComparison.Ordinal))
+        {
+            // The user moved before the browser did: what waited was written for a place that the user has left
+            delayedWrites.Clear();
+            return false;
+        }
+
+        WriteDelayed();
+        return true;
+    }
+
+    private void WriteDelayed()
+    {
+        while (awaitedToken is null && delayedWrites.TryDequeue(out var write)) write();
+    }
+
+    // A move that the browser cannot make is not answered, and must not hold the writes back for ever
+    private async void GiveUpAfterTimeout(int move)
+    {
+        await Task.Delay(MoveTimeout).ConfigureAwait(true);
+        if (move != requestedMoves || awaitedToken is null) return;
+
+        logger.LogWarning("The browser did not answer a move in the history in time");
+        awaitedToken = null;
+        WriteDelayed();
     }
 
     private async void OnPopState(object? sender, BrowserHistoryPopEventArgs e)
@@ -129,6 +198,9 @@ internal sealed class BrowserHistorySync : IDisposable
     /// <returns>A task that completes when the application has followed.</returns>
     internal async Task HandlePopAsync(BrowserHistoryPopEventArgs e)
     {
+        // The answer is not a move of the user, and what waits for it does not wait for a page that is being shown
+        if (TryTakeAnswer(e.Token)) return;
+
         await pops.WaitAsync().ConfigureAwait(true);
         try
         {
@@ -148,7 +220,7 @@ internal sealed class BrowserHistorySync : IDisposable
                 {
                     // The page could not be shown, so the browser returns to the entry that the journal still has
                     logger.LogWarning("The page {Path} could not be shown, so the browser returns to the current page", entry.Path);
-                    history.Go(-delta);
+                    if (journal.Current is { } current) Move(-delta, current);
                 }
 
                 return;
@@ -191,13 +263,12 @@ internal sealed class BrowserHistorySync : IDisposable
 #pragma warning restore CA1031 // Do not catch general exception types
     }
 
-    // The browser shows an address that the application did not open, so the address bar would lie about the page
+    // The browser stands at an entry whose address the application did not open, so the address bar would lie about the
+    // page, and the entries of the journal cannot be measured from there. The journal starts again with the page that is
+    // shown, which takes the place of that entry
     private void RestoreAddress()
     {
-        if (journal.Current is { } current)
-        {
-            history.Replace(PathOf(current), TokenOf(current));
-        }
+        if (journal.Current is { } current) journal.Record(current.Route, HistoryMode.Reset);
     }
 
     private bool TryFindEntry(string? token, out JournalEntry entry)
