@@ -223,6 +223,34 @@ public class BreadcrumbTrailTests
         Assert.IsNull(new BreadcrumbNames(services).DisplayNameOf(step, NavigationData.Empty.Add("BuildingInfo", handle)), "Expected no name, so that the title of the segment stays.");
     }
 
+    [TestMethod]
+    [DataRow(true, DisplayName = "The load fails")]
+    [DataRow(false, DisplayName = "The building has no name")]
+    public async Task A_load_that_ends_without_a_name_must_take_the_old_name_off_the_breadcrumb(bool fails)
+    {
+        var server = new BuildingServer();
+        var map = new BuildingMap(server);
+        using var services = new ServiceCollection().AddSingleton(map).BuildServiceProvider();
+        var handle = ((INavigationDataMap)map).CreateEntity("b1");
+        var data = NavigationData.Empty.Add("BuildingInfo", handle);
+        var step = new DataSegmentInstance(new DataSegment("BuildingInfo", typeof(BuildingMap)), "b1", null);
+        var names = new BreadcrumbNames(services);
+        await handle.LoadTask;
+        Assert.AreEqual("Building b1", names.DisplayNameOf(step, data), "Expected the name of the loaded building.");
+
+        server.IsDown = fails;
+        server.Answer = id => Task.FromResult(new Building(id, ""));
+        await Task.WhenAny(handle.ReloadAsync());
+
+        Assert.IsNull(names.DisplayNameOf(step, data), "Expected the title of the segment to come back.");
+
+        server.IsDown = false;
+        server.Answer = _ => new TaskCompletionSource<Building>().Task;
+        _ = handle.ReloadAsync();
+
+        Assert.IsNull(names.DisplayNameOf(step, data), "Expected the old name not to return while the building loads again.");
+    }
+
     private sealed class CountingCommand : ICommand
     {
         public int Executions { get; private set; }

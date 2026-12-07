@@ -33,13 +33,19 @@ internal sealed class BreadcrumbNames(IServiceProvider services)
         switch (value)
         {
             case INavigationEntity handle:
+                // The last name stays while the entity loads again. A handle with a name was loaded once, so reading
+                // its task starts no load
+                if (known.TryGetValue(handle, out var last) && !handle.LoadTask.IsCompleted) return last;
+
                 if (handle.TryGetLoadedEntity(out var entity) && NameOf(map, entity) is { } name)
                 {
                     known.AddOrUpdate(handle, name);
                     return name;
                 }
 
-                return known.TryGetValue(handle, out var last) ? last : null;
+                // A load that ended without a name takes the old one away
+                known.Remove(handle);
+                return null;
             // The value of the step as text, or the task of an entity: there is no entity to name yet
             case string or Task:
                 return null;
