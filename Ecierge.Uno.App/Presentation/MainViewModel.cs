@@ -89,7 +89,9 @@ public partial class MainViewModel : ObservableObject
     {
         DataAccess = SensitiveDataAccess.Unlocking;
         await Task.Delay(TimeSpan.FromSeconds(1));
-        if (IsVerificationSuccessful)
+
+        // "Lock" clicked during the verification wins over its result.
+        if (DataAccess == SensitiveDataAccess.Unlocking && IsVerificationSuccessful)
         {
             DataAccess = SensitiveDataAccess.Unlocked;
         }
