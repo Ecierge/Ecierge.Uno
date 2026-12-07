@@ -122,9 +122,10 @@ public abstract class FactoryNavigator<TTarget> : Navigator<TTarget>
                 if (!target.IsLoaded)
                 {
                     Logger.LogWarning(
-                        "The view of the segment '{SegmentName}' was not loaded in {Timeout}, so the navigation goes on without it",
+                        "The view of the segment '{SegmentName}' was not loaded in {Timeout}, so the navigation fails",
                         Region.Segment.Name,
                         VisualTreeTimeout);
+                    throw new TimeoutException($"A view of the region '{Region.Segment.Name}' was not loaded in {VisualTreeTimeout}.");
                 }
             }
         }

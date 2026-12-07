@@ -359,7 +359,16 @@ public abstract class Navigator
                 await Dispatcher.EnqueueAsync(() => target.SetNestedSegmentName(segmentName));
             }
             SetRoute(request);
-            await WaitForVisualTree();
+            try
+            {
+                await WaitForVisualTree();
+            }
+            catch (TimeoutException ex)
+            {
+                // The view was not loaded, so the regions inside it do not exist and this region would show the rest of
+                // the route in its place
+                return new NavigationResult(ex.Message);
+            }
         }
         else
         {
@@ -441,5 +450,8 @@ public abstract class Navigator
     /// Waits until the content that was just shown is loaded. The default does not wait.
     /// </summary>
     /// <returns>A task that completes when the content is loaded.</returns>
+    /// <exception cref="TimeoutException">
+    /// The content is not loaded in time, which fails the navigation before the segments below it.
+    /// </exception>
     protected virtual ValueTask WaitForVisualTree() => ValueTask.CompletedTask;
 }

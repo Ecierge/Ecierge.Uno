@@ -37,6 +37,11 @@ internal sealed class FakeRegionPlan
     public Func<FakeNavigator, bool> CanClear { get; set; } = _ => false;
 
     /// <summary>
+    /// Gets or sets which views are never loaded, as a view that the platform could not show.
+    /// </summary>
+    public Func<NameSegment, bool> NeverLoads { get; set; } = _ => false;
+
+    /// <summary>
     /// Gets the requests of all the navigators in the order in which they were navigated.
     /// </summary>
     public List<(FakeNavigator Navigator, NavigationRequest Request)> Navigated { get; } = new();
@@ -99,6 +104,9 @@ internal class FakeNavigator : Navigator
 
     protected override ValueTask WaitForVisualTree()
     {
+        if (Route.LastNamedSegment?.NameSegment is { } shown && Plan.NeverLoads(shown))
+            throw new TimeoutException($"The view of '{shown.Name}' was not loaded.");
+
         if (!lastResultWasSkipped
             && Route.LastNamedSegment?.NameSegment is { } segment
             && Plan.ChildNavigatorType(segment) is { } navigatorType)

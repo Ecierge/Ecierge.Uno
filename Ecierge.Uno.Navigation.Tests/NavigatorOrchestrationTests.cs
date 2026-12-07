@@ -109,6 +109,21 @@ public class NavigatorOrchestrationTests
     }
 
     [TestMethod]
+    public async Task A_view_that_is_not_loaded_must_fail_the_navigation_before_the_segments_below_it()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        host.Plan.NeverLoads = segment => segment.Name == "Details";
+
+        var response = await host.Root.NavigateRouteAsync(this, "Building/b1/Details/Floors");
+
+        var failed = response as NavigationFailedResponse;
+        Assert.IsNotNull(failed, "Expected the navigation to fail.");
+        Assert.ContainsSingle(failed.Errors, "Expected the reason to be told.");
+        Assert.DoesNotContain(request => request.Request.NameSegment.Name == "Floors", host.Plan.Navigated, "Expected the segment below not to be shown in place of the page.");
+        Assert.IsEmpty(host.Root.Journal.Entries, "Expected the history not to keep a page that was not shown.");
+    }
+
+    [TestMethod]
     public async Task A_skipped_navigation_must_keep_the_route_of_the_child_region()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer());
