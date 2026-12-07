@@ -15,7 +15,7 @@ namespace Ecierge.Uno.Controls;
 /// <item><description>While <see cref="Access"/> is <see cref="SensitiveDataAccess.Locked"/>, the button runs <see cref="UnlockCommand"/>, and the field shows its value once <see cref="Access"/> becomes <see cref="SensitiveDataAccess.Unlocked"/>. Another field that unlocks the same data does not show the value of this one.</description></item>
 /// <item><description>While <see cref="Access"/> is <see cref="SensitiveDataAccess.Unlocking"/>, the button is disabled.</description></item>
 /// <item><description>While <see cref="Access"/> is <see cref="SensitiveDataAccess.Unlocked"/>, the button shows or hides the value.</description></item>
-/// <item><description><see cref="IsRevealAll"/> shows or hides the values of all the fields bound to it at once, while the data is unlocked.</description></item>
+/// <item><description><see cref="IsRevealAll"/> shows or hides the values of all the fields bound to it at once, while the data is unlocked. Turning it off while the data unlocks also withdraws a reveal that the button of a field asked for.</description></item>
 /// <item><description>While <see cref="CanView"/> is <see langword="false"/>, the value stays hidden and the button is collapsed.</description></item>
 /// </list>
 /// <para>The reveal button is a tab stop, so the keyboard can use it too. When an unlock disables the button while it has the focus, the focus goes back to the password box.</para>
@@ -249,6 +249,8 @@ public sealed partial class SensitivePasswordBox : Control
         if (d is SensitivePasswordBox control)
         {
             control.isRevealed = (bool)e.NewValue;
+            // The newer choice wins over a request of the button that still waits for the unlock.
+            control.isRevealRequested = false;
             control.UpdateRevealState(useTransitions: true);
         }
     }

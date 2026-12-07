@@ -142,6 +142,20 @@ public sealed class SensitivePasswordBoxTests
     }
 
     [TestMethod]
+    public async Task Reveal_all_turned_off_during_an_unlock_must_keep_the_value_hidden()
+    {
+        var page = await LoadPageAsync();
+        var field = page.Fields[0];
+        await ClickAsync(RevealButtonOf(field));
+
+        await page.SetRevealAllAsync(true);
+        await page.SetRevealAllAsync(false);
+        await page.SetAccessAsync(SensitiveDataAccess.Unlocked);
+
+        Assert.AreEqual(PasswordRevealMode.Hidden, RevealModeOf(field), "The field shows its value although \"Show all\" was turned off after its button asked for the unlock.");
+    }
+
+    [TestMethod]
     public async Task Locking_the_data_must_hide_the_value_until_the_button_shows_it_again()
     {
         var page = await LoadPageAsync();
