@@ -24,6 +24,11 @@ internal static class WindowIntegration
     private static readonly ConditionalWeakTable<Window, List<Action>> Connections = new();
 
     /// <summary>
+    /// The sources whose launch link was taken, so that it is opened once whatever the number of windows.
+    /// </summary>
+    private static readonly ConditionalWeakTable<IDeepLinkSource, Uri> TakenLaunches = new();
+
+    /// <summary>
     /// Connects the window. It runs before the first navigation, so that the first page is already recorded in the
     /// history of the browser and the link that started the application waits for the code that opens the first page.
     /// </summary>
@@ -36,7 +41,7 @@ internal static class WindowIntegration
         var window = services.GetInstance<Window>();
         var removals = Reconnect(window);
         if (window?.Content is FrameworkElement content) removals.Add(content.TrackJournal(root.Journal).Dispose);
-        AttachDeepLinks(root, options, logger);
+        AttachDeepLinks(root, options, logger, removals);
         AttachBackButton(root, options, logger, removals);
     }
 
@@ -71,18 +76,18 @@ internal static class WindowIntegration
         removals.Clear();
     }
 
-    private static void AttachDeepLinks(Navigator root, NavigationOptions options, ILogger logger)
+    private static void AttachDeepLinks(Navigator root, NavigationOptions options, ILogger logger, List<Action> removals)
     {
         if (root.ServiceProvider.GetService<IDeepLinkSource>() is not { } source) return;
 
-        if (source.LaunchUri is { } launch && DeepLinkMapper.ToRoutePath(launch, options) is { } path)
+        if (source.LaunchUri is { } launch && TakenLaunches.TryAdd(source, launch) && DeepLinkMapper.ToRoutePath(launch, options) is { } path)
         {
             root.ServiceProvider.GetRequiredService<IPendingNavigation>().Set(path);
         }
 
-#pragma warning disable CA1031 // Do not catch general exception types
-        source.Received += async (_, link) =>
+        async void OnReceived(object? sender, Uri link)
         {
+#pragma warning disable CA1031 // Do not catch general exception types
             try
             {
                 var response = await root.NavigateToLinkAsync(source, link).ConfigureAwait(true);
@@ -93,8 +98,11 @@ internal static class WindowIntegration
             {
                 logger.LogError(ex, "Failed to open the link {Link}", link);
             }
-        };
 #pragma warning restore CA1031 // Do not catch general exception types
+        }
+
+        source.Received += OnReceived;
+        removals.Add(() => source.Received -= OnReceived);
     }
 
     private static void AttachBackButton(Navigator root, NavigationOptions options, ILogger logger, List<Action> removals)

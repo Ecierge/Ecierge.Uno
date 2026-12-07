@@ -102,6 +102,14 @@ public class DeepLinkMapperTests
     }
 
     [TestMethod]
+    [DataRow("ecierge-console://Building//Assets")]
+    [DataRow("https://console.example.com/Building//Assets")]
+    public void A_link_with_an_empty_segment_inside_must_name_no_page(string link)
+    {
+        Assert.IsNull(Map(link), "Expected a missing value not to be replaced by the segment after it.");
+    }
+
+    [TestMethod]
     public void A_missing_argument_must_be_refused()
     {
         Assert.ThrowsExactly<ArgumentNullException>(() => DeepLinkMapper.ToRoutePath(null!, Options), "Expected a missing link to be refused.");
