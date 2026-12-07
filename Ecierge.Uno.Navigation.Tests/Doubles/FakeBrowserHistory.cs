@@ -113,7 +113,7 @@ internal sealed class FakeHistoryNavigation : IHistoryNavigation
     public Func<Task>? Delay { get; set; }
 
     /// <inheritdoc />
-    public async ValueTask<bool> ShowEntryAsync(JournalEntry entry, NavigationMode mode, Action onShown)
+    public async ValueTask<bool> ShowEntryAsync(JournalEntry entry, NavigationMode mode, Func<bool> onShown, Action onSuperseded)
     {
         Shown.Add($"{mode} {entry.Path}");
         if (Delay is { } delay) await delay();
@@ -124,7 +124,7 @@ internal sealed class FakeHistoryNavigation : IHistoryNavigation
     }
 
     /// <inheritdoc />
-    public async ValueTask<bool> ShowPathAsync(string routePath)
+    public async ValueTask<bool> ShowPathAsync(string routePath, Action onSuperseded)
     {
         Shown.Add("path " + routePath);
         if (Delay is { } delay) await delay();
