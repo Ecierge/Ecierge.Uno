@@ -64,7 +64,9 @@ public interface INavigationEntity
     Task ReloadAsync();
 
     /// <summary>
-    /// Raised when a new attempt replaces the current one, so that the pages that show the entity can read it again.
+    /// Raised when <see cref="ReloadAsync"/> starts a new attempt, and when an attempt that a read started after a
+    /// failure has loaded the entity, so that the pages that show the entity can read it again. A retry that fails is
+    /// not announced.
     /// </summary>
     event EventHandler? Changed;
 }
@@ -201,8 +203,25 @@ public sealed class NavigationEntity<TEntity> : INavigationEntity
             current = task ??= StartLoad();
         }
 
-        if (restarted) Changed?.Invoke(this, EventArgs.Empty);
+        if (restarted) AnnounceWhenLoaded(current);
         return current;
+    }
+
+    // A retry is announced only when it has loaded the entity. The pages show the failure already, so a retry that
+    // fails changes nothing for them, and announcing it would let a listener that reads the entity start the next
+    // retry, and so on for as long as the loader fails.
+    private async void AnnounceWhenLoaded(Task<TEntity> attempt)
+    {
+        await ((Task)attempt).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+        if (!attempt.IsCompletedSuccessfully) return;
+
+        lock (gate)
+        {
+            // A reload that replaced the attempt has announced itself
+            if (task != attempt) return;
+        }
+
+        Changed?.Invoke(this, EventArgs.Empty);
     }
 
     Task INavigationEntity.LoadAsync() => GetAsync();
