@@ -23,7 +23,7 @@ internal static class DialogHistory
     public static async ValueTask OnClosedByUserAsync(Navigator dialogNavigator)
     {
         var root = dialogNavigator.RootNavigator;
-        await root.RunAsNavigationAsync(HistoryMode.Skip, NavigationMode.Back, () =>
+        await root.RunAsNavigationAsync(HistoryMode.Skip, NavigationMode.Back, _ =>
         {
             UpdateHistory(dialogNavigator);
             return new(new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = NavigationMode.Back });
