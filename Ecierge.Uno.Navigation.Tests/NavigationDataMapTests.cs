@@ -85,6 +85,22 @@ public class NavigationDataMapTests
     }
 
     [TestMethod]
+    public async Task A_handle_of_a_task_must_reload_with_the_data_of_the_route_it_was_made_in()
+    {
+        var requests = new List<string>();
+        var map = (INavigationDataMap)new RoomMap(requests);
+        var data = RouteOfBuilding("b4");
+        var room = Task.FromResult(new Room("b4", "r2"));
+
+        var withValue = map.CreateEntity(room, "r2", data);
+        var withoutValue = map.CreateEntity(room, data: data);
+        await withValue.ReloadAsync();
+        await withoutValue.ReloadAsync();
+
+        Assert.AreSequenceEqual(new[] { "b4/r2", "b4/r2" }, requests, "Expected both reloads to look in the building of the route.");
+    }
+
+    [TestMethod]
     public async Task The_loader_with_data_must_load_by_the_value_when_a_map_does_not_override_it()
     {
         var map = Map;
