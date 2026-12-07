@@ -45,22 +45,24 @@ public interface INavigationDataMap : INavigationDataMapEntityTypeInfo
     string GetStringValue(INavigationData data, string name);
     /// <summary>
     /// If task provided returns itself,
+    /// if handle provided returns the task of its entity,
     /// if entity provided returns task from this entity,
     /// if primitive value provided returns task that loads entity for it.
     /// </summary>
     /// <exception cref="NotSupportedException">
     /// Thrown when <paramref name="obj"/> is not a <see cref="string"/>,
-    /// neither an entity, nor a task of an entity.
+    /// a handle, an entity, nor a task of an entity.
     /// </exception>
     Task GetEntityTask(object obj);
     /// <summary>
     /// If data contains task returns itself,
+    /// if data contains handle returns the task of its entity,
     /// if data contains entity returns task from this entity,
     /// if data contains primitive value returns task that loads entity for it.
     /// </summary>
     /// <exception cref="NotSupportedException">
     /// Thrown when the value is not a <see cref="string"/>,
-    /// neither an entity, nor a task of an entity.
+    /// a handle, an entity, nor a task of an entity.
     /// </exception>
     Task GetEntityTask(INavigationData data, string name);
     /// <summary>
@@ -83,9 +85,6 @@ public interface INavigationDataMap : INavigationDataMapEntityTypeInfo
     /// <summary>
     /// Loads the entity for the primitive <see cref="string"/> value from the data store.
     /// </summary>
-    /// <exception cref="ArgumentNullException">
-    /// Thrown when <paramref name="data"/> is null.
-    /// </exception>
     Task LoadEntityAsync(string primitive);
     /// <summary>
     /// Retrieves the primitive value from the navigation data by name,
@@ -282,10 +281,14 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
     /// <param name="data">The data of the route.</param>
     /// <param name="name">The name of the data segment.</param>
     /// <param name="value">The entity.</param>
-    /// <returns><see langword="true"/> if the data holds the loaded entity under the name.</returns>
+    /// <returns>
+    /// <see langword="true"/> if the data holds the loaded entity, or <see langword="null"/>, under the name. A text is
+    /// only the value of an entity, so it gives <see langword="false"/>.
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="data"/> is <see langword="null"/>.</exception>
     /// <exception cref="NotSupportedException">
-    /// The value under <paramref name="name"/> is not an entity, a handle or a task of an entity.
+    /// The value under <paramref name="name"/> is none of <see langword="null"/>, a text, an entity, a handle or a task
+    /// of an entity.
     /// </exception>
     public bool TryGetEntity(INavigationData data, string name, out TEntity? value)
     {
@@ -326,10 +329,14 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
     /// <param name="data">The data of the route.</param>
     /// <param name="name">The name of the data segment.</param>
     /// <param name="value">The task.</param>
-    /// <returns><see langword="true"/> if the data holds the entity, its handle or its task under the name.</returns>
+    /// <returns>
+    /// <see langword="true"/> if the data holds the entity, its handle, its task or <see langword="null"/> under the
+    /// name. A text is only the value of an entity, so it gives <see langword="false"/>.
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="data"/> is <see langword="null"/>.</exception>
     /// <exception cref="NotSupportedException">
-    /// The value under <paramref name="name"/> is not an entity, a handle or a task of an entity.
+    /// The value under <paramref name="name"/> is none of <see langword="null"/>, a text, an entity, a handle or a task
+    /// of an entity.
     /// </exception>
     public bool TryGetEntityTask(INavigationData data, string name, out Task<TEntity>? value)
     {
