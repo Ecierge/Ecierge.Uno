@@ -124,6 +124,25 @@ public class NavigatorOrchestrationTests
     }
 
     [TestMethod]
+    [DataRow("Details", DisplayName = "A page whose region did not attach")]
+    [DataRow("Floors", DisplayName = "The last page")]
+    public async Task A_page_that_was_not_loaded_must_be_shown_when_the_navigation_is_repeated(string neverLoaded)
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        host.Plan.NeverLoads = segment => segment.Name == neverLoaded;
+        var failed = await host.Root.NavigateRouteAsync(this, "Building/b1/Details/Floors") as NavigationFailedResponse;
+        Assert.IsNotNull(failed?.Retry, "Expected the navigation to fail and to offer a repeat.");
+        host.Plan.NeverLoads = _ => false;
+        host.Plan.Navigated.Clear();
+
+        var response = await failed.Retry();
+
+        Assert.IsTrue(response.Success, "Expected the repeated navigation to succeed.");
+        Assert.Contains(request => request.Request.NameSegment.Name == neverLoaded, host.Plan.Navigated, "Expected the page that was not loaded to be shown again.");
+        Assert.AreEqual("Building/b1/Details/Floors", host.Root.ActualRoute.ToPath(), "Expected the whole route to be shown.");
+    }
+
+    [TestMethod]
     public async Task A_skipped_navigation_must_keep_the_route_of_the_child_region()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer());

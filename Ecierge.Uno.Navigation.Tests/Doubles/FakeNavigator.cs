@@ -160,7 +160,12 @@ internal sealed class FakeSelectorNavigator(IServiceProvider serviceProvider) : 
 /// </summary>
 internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
 {
-    public FakeDialogNavigator(IServiceProvider serviceProvider) : base(serviceProvider) { }
+    private readonly FakeRegionPlan plan;
+
+    public FakeDialogNavigator(IServiceProvider serviceProvider) : base(serviceProvider)
+    {
+        plan = serviceProvider.GetRequiredService<FakeRegionPlan>();
+    }
 
     public bool IsOpen { get; private set; }
 
@@ -171,6 +176,11 @@ internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
         IsOpen = true;
         return new(new NavigationResult(request));
     }
+
+    protected override ValueTask WaitForVisualTree()
+        => plan.NeverLoads(Region.Segment)
+            ? throw new TimeoutException($"The view of '{Region.Segment.Name}' was not loaded.")
+            : ValueTask.CompletedTask;
 
     public Task CloseNavigator()
     {

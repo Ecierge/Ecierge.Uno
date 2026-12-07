@@ -55,6 +55,24 @@ public class NavigationDialogTests
     }
 
     [TestMethod]
+    public async Task A_dialog_that_was_not_loaded_must_be_closed_and_shown_when_the_navigation_is_repeated()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        await host.Root.NavigateRouteAsync(typeof(NavigationDialogTests), "Building/b1/Menu");
+        var layout = (FakeNavigator)host.Root.ChildNavigator!;
+        host.Plan.NeverLoads = segment => segment.Name == "AddAsset";
+        var failed = await layout.NavigateRouteAsync(typeof(NavigationDialogTests), "!AddAsset") as NavigationFailedResponse;
+        Assert.IsNotNull(failed?.Retry, "Expected the navigation to fail and to offer a repeat.");
+        Assert.IsNotInstanceOfType<FakeDialogNavigator>(host.Root.LeafNavigator, "Expected the dialog that was not loaded to be closed.");
+        host.Plan.NeverLoads = _ => false;
+
+        var response = await failed.Retry();
+
+        Assert.IsTrue(response.Success, "Expected the repeated navigation to succeed.");
+        Assert.IsTrue(Dialog(host).IsOpen, "Expected the dialog to be shown again.");
+    }
+
+    [TestMethod]
     public async Task A_dialog_must_be_an_entry_of_the_history_by_default()
     {
         var (host, _) = await OpenMenuWithDialog(true);
