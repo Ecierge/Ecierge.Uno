@@ -120,7 +120,9 @@ internal static class RouteExtensions
     /// </summary>
     /// <remarks>
     /// Only an entity that is already loaded is added. A pending or a failed load is never waited for, because a
-    /// wait on the thread of the user interface may never end, and a failed load has no entity.
+    /// wait on the thread of the user interface may never end, and a failed load has no entity. The instances of the
+    /// types of the entities of the route that the scope held before are removed first, so that a page never gets
+    /// the entity of an earlier route while its own one is loading.
     /// </remarks>
     /// <param name="route">The route to apply scoped instance services from its navigation data.</param>
     /// <param name="serviceProvider">The services of the scope to add the instances to.</param>
@@ -131,6 +133,18 @@ internal static class RouteExtensions
             return;
 
         var typesToClone = scopedInstanceOptions.TypesToClone;
+        foreach (var value in route.Data.Values)
+        {
+            var entityType = value switch
+            {
+                INavigationEntity handle => handle.EntityType,
+                Task task => GetTaskResultType(task),
+                _ => null
+            };
+            if (entityType is not null && typesToClone.Contains(entityType))
+                serviceProvider.RemoveScopedInstance(entityType);
+        }
+
         foreach (var value in route.Data.Values)
         {
             switch (value)
@@ -158,6 +172,11 @@ internal static class RouteExtensions
     /// Makes sure that the data of the route holds the handle of the entity of every data segment of the route, shared
     /// with the data that already holds one for the same value.
     /// </summary>
+    /// <remarks>
+    /// A step that carries the task of its entity, as <see cref="Routing.Route.Add(DataSegment, string, Task, INavigationData)"/>
+    /// gives it, gets a handle that loads the entity with that task, unless the data holds a handle for the value already.
+    /// A task of another type is ignored.
+    /// </remarks>
     /// <param name="route">The route.</param>
     /// <param name="serviceProvider">The services that give the data maps.</param>
     /// <returns>The route with the handles in its data.</returns>
@@ -168,30 +187,42 @@ internal static class RouteExtensions
         {
             if (step.DataSegment.DataMap is not { } mapType) continue;
             var map = (INavigationDataMap)serviceProvider.GetRequiredService(mapType);
-            data = data.SetItem(step.DataSegment.Name, map.GetOrCreateEntity(data, step.DataSegment.Name, step.Primitive));
+            var name = step.DataSegment.Name;
+            var entity = step.Data is { } task && GetTaskResultType(task) == map.EntityType && !HoldsHandleOf(data, name, step.Primitive)
+                ? map.CreateEntity(task, step.Primitive)
+                : map.GetOrCreateEntity(data, name, step.Primitive);
+            data = data.SetItem(name, entity);
         }
 
         return ReferenceEquals(data, route.Data) ? route : route with { Data = data };
     }
+
+    private static bool HoldsHandleOf(INavigationData data, string name, string primitive)
+     => data.TryGetValue(name, out var value)
+        && value is INavigationEntity entity
+        && string.Equals(entity.Primitive, primitive, StringComparison.OrdinalIgnoreCase);
+
+    // An async method returns a task of a private subclass of Task<T>, so the base types are searched
+    private static Type? GetTaskType(Task task)
+    {
+        for (var type = task.GetType(); type is not null; type = type.BaseType)
+        {
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == genericTaskType) return type;
+        }
+
+        return null;
+    }
+
+    private static Type? GetTaskResultType(Task task) => GetTaskType(task)?.GetGenericArguments()[0];
 
     // Task<T>.Result is a well-known property that the trimmer preserves; the task is completed, so reading it does not wait.
     [UnconditionalSuppressMessage("Trimming", "IL2075",
         Justification = "Task<T>.Result is a well-known property that the trimmer preserves.")]
     private static bool TryGetTaskResult(Task task, [NotNullWhen(true)] out Type? resultType, [NotNullWhen(true)] out object? result)
     {
-        // An async method returns a task of a private subclass of Task<T>
-        for (var type = task.GetType(); type is not null; type = type.BaseType)
-        {
-            if (type.IsGenericType && type.GetGenericTypeDefinition() == genericTaskType)
-            {
-                resultType = type.GetGenericArguments()[0];
-                result = type.GetProperty("Result")?.GetValue(task);
-                return result is not null;
-            }
-        }
-
-        resultType = null;
-        result = null;
-        return false;
+        var type = GetTaskType(task);
+        resultType = type?.GetGenericArguments()[0];
+        result = type?.GetProperty("Result")?.GetValue(task);
+        return resultType is not null && result is not null;
     }
 }
