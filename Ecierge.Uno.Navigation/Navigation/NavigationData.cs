@@ -126,11 +126,22 @@ internal static class RouteExtensions
     /// </remarks>
     /// <param name="route">The route to apply scoped instance services from its navigation data.</param>
     /// <param name="serviceProvider">The services of the scope to add the instances to.</param>
-    public static void ApplyScopedInstanceServices(this Routing.Route route, IServiceProvider serviceProvider)
+    /// <returns>
+    /// Puts back what the scope held before, for a navigation that did not happen: the pages that stay keep their
+    /// entities.
+    /// </returns>
+    public static Action ApplyScopedInstanceServices(this Routing.Route route, IServiceProvider serviceProvider)
     {
         var scopedInstanceOptions = serviceProvider.GetService<IOptions<ScopedInstanceRepositoryOptions>>()?.Value;
         if (scopedInstanceOptions is null)
-            return;
+            return static () => { };
+
+        var instances = serviceProvider.GetRequiredService<IScopedInstanceRepository>().Instances;
+        var before = new Dictionary<Type, object?>();
+        void Remember(Type type)
+        {
+            if (!before.ContainsKey(type)) before.Add(type, instances.TryGetValue(type, out var held) ? held : null);
+        }
 
         var typesToClone = scopedInstanceOptions.TypesToClone;
         foreach (var value in route.Data.Values)
@@ -142,7 +153,10 @@ internal static class RouteExtensions
                 _ => null
             };
             if (entityType is not null && typesToClone.Contains(entityType))
+            {
+                Remember(entityType);
                 serviceProvider.RemoveScopedInstance(entityType);
+            }
         }
 
         foreach (var value in route.Data.Values)
@@ -162,10 +176,23 @@ internal static class RouteExtensions
                 default:
                     var serviceType = value.GetType();
                     if (typesToClone.Contains(serviceType))
+                    {
+                        Remember(serviceType);
                         serviceProvider.SetScopedInstance(serviceType, value);
+                    }
+
                     break;
             }
         }
+
+        return () =>
+        {
+            foreach (var (type, held) in before)
+            {
+                if (held is null) instances.Remove(type);
+                else instances[type] = held;
+            }
+        };
     }
 
     /// <summary>

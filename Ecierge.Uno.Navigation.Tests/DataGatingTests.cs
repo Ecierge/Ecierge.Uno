@@ -216,6 +216,31 @@ public class DataGatingTests
     }
 
     [TestMethod]
+    [DataRow(false, DisplayName = "the page is refused by its navigator")]
+    [DataRow(true, DisplayName = "the page throws")]
+    public async Task A_navigation_that_did_not_happen_must_keep_the_entity_of_the_scope(bool throws)
+    {
+        var server = new BuildingServer { Answer = _ => new TaskCompletionSource<Building>().Task };
+        using var host = TestRoutes.CreateHost(server, services => services.AddInheritedScopedInstance<Building>());
+        var provider = host.RootScope.ServiceProvider;
+        var shown = new Building("b1", "Hall");
+        provider.SetScopedInstance(shown);
+        host.Plan.Intercept = (_, _) => throws
+            ? throw new InvalidOperationException("The page cannot be created")
+            : new NavigationResult("The page cannot be shown");
+
+        try
+        {
+            await host.Root.NavigateRouteAsync(this, "Building/b2/Menu");
+        }
+        catch (InvalidOperationException) when (throws)
+        {
+        }
+
+        Assert.AreSame(shown, provider.GetInstance<Building>(), "Expected the page that stays to keep its building.");
+    }
+
+    [TestMethod]
     public async Task A_pending_task_of_a_data_step_must_be_the_load_of_the_entity()
     {
         var server = new BuildingServer();
