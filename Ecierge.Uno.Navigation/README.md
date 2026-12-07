@@ -51,7 +51,7 @@ In XAML, `NavigateBackAction` and `NavigateForwardAction` go back and forward, a
 
 ## Deep links
 
-`DeepLinkMapper.ToRoutePath` turns a link into the text of a route. A link of the custom scheme (`NavigationOptions.DeepLinkScheme`, for example `ecierge-console://Building/3f2a/Assets`) and a link of the web (`https://host/Building/3f2a/Assets`, under `NavigationOptions.BasePath`) name pages. Any other link does not. A link cannot carry the commands of the route text (`-`, `-/`, `/`, `../`, `./`), because it comes from outside.
+`DeepLinkMapper.ToRoutePath` turns a link into the text of a route. A link of the custom scheme (`NavigationOptions.DeepLinkScheme`, for example `ecierge-console://Building/3f2a/Assets`) and a link of the web (`https://host/Building/3f2a/Assets`, under `NavigationOptions.BasePath`) name pages. Any other link does not. A link cannot carry the commands of the route text (`-`, `-/`, `/`, `../`, `./`), because it comes from outside. The values of a link are decoded and written again as the route text writes them, so `Building/a%2Fb` opens the building whose value is `a/b`.
 
 - `IDeepLinkSource` gives the link that started the application (`LaunchUri`) and the links that arrive while it runs (`Received`). Windows reads the protocol activation, the desktop reads the command line and the browser reads its address. Other platforms have no source.
 - `WindowExtensions.NavigateAsync` puts the page of the launch link into `IPendingNavigation`. When the application has no initial navigation of its own, it opens that page, replacing the first entry of the history. An application with its own initial navigation takes the route with `IPendingNavigation.Consume()`, for example after the user has signed in.
