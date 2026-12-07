@@ -124,6 +124,20 @@ public class NavigatorOrchestrationTests
     }
 
     [TestMethod]
+    public async Task A_view_that_is_not_loaded_must_keep_the_entity_of_the_scope()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());
+        var provider = host.RootScope.ServiceProvider;
+        var shown = new Building("b1", "Hall");
+        provider.SetScopedInstance(shown);
+        host.Plan.NeverLoads = segment => segment.Name == TestRoutes.Building;
+
+        await host.Root.NavigateRouteAsync(this, "Building/b2/Menu");
+
+        Assert.AreSame(shown, provider.GetInstance<Building>(), "Expected the page that stays to keep its building.");
+    }
+
+    [TestMethod]
     [DataRow("Details", DisplayName = "A page whose region did not attach")]
     [DataRow("Floors", DisplayName = "The last page")]
     public async Task A_page_that_was_not_loaded_must_be_shown_when_the_navigation_is_repeated(string neverLoaded)
