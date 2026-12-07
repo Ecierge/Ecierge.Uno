@@ -104,6 +104,43 @@ internal class FakeNavigator : Navigator
 }
 
 /// <summary>
+/// A navigator of a selector without a control: it keeps the name that is selected, and the pages of the items are
+/// shown in the region inside it, as in a navigation view.
+/// </summary>
+internal sealed class FakeSelectorNavigator(IServiceProvider serviceProvider) : SelectorNavigator<Microsoft.UI.Xaml.FrameworkElement>(serviceProvider)
+{
+    private readonly FakeRegionPlan plan = serviceProvider.GetRequiredService<FakeRegionPlan>();
+
+    public string Selected { get; private set; } = string.Empty;
+
+    protected override string SelectedName => Selected;
+
+    protected override NavigationResult SelectItem(NavigationRequest request)
+    {
+        Selected = request.NameSegment.Name;
+        return new NavigationResult(request);
+    }
+
+    protected override bool TryClearContent()
+    {
+        if (!base.TryClearContent()) return false;
+
+        Selected = string.Empty;
+        return true;
+    }
+
+    protected override ValueTask WaitForVisualTree()
+    {
+        if (Route.LastNamedSegment?.NameSegment is { } segment && plan.ChildNavigatorType(segment) is { } navigatorType)
+        {
+            Scope.CreateScope(this, segment, navigatorType);
+        }
+
+        return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>
 /// A navigator of a dialog without a control: it is open from the time it navigates until it is closed.
 /// </summary>
 internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
