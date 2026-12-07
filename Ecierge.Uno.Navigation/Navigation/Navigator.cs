@@ -393,6 +393,12 @@ public abstract class Navigator
             {
                 return SupersededResult();
             }
+            catch (TimeoutException ex)
+            {
+                // The view was not loaded, so the regions inside it do not exist and this region would show the rest of
+                // the route in its place
+                return new NavigationResult(ex.Message);
+            }
         }
         else
         {
@@ -665,6 +671,9 @@ public abstract class Navigator
     /// </param>
     /// <returns>A task that completes when the content is loaded, or is cancelled with the token.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    /// <exception cref="TimeoutException">
+    /// The content is not loaded in time, which fails the navigation before the segments below it.
+    /// </exception>
     protected virtual ValueTask WaitForVisualTree(CancellationToken cancellationToken) => ValueTask.CompletedTask;
 
     /// <summary>

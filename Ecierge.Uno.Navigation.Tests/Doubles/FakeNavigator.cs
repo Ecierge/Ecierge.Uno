@@ -37,6 +37,11 @@ internal sealed class FakeRegionPlan
     public Func<FakeNavigator, bool> CanClear { get; set; } = _ => false;
 
     /// <summary>
+    /// Gets or sets which views are never loaded, as a view that the platform could not show.
+    /// </summary>
+    public Func<NameSegment, bool> NeverLoads { get; set; } = _ => false;
+
+    /// <summary>
     /// Gets or sets a function that may give the task that the load of a view takes.
     /// </summary>
     public Func<NameSegment, Task?>? Loading { get; set; }
@@ -119,6 +124,7 @@ internal class FakeNavigator : Navigator
         {
             // A view that was replaced before it was loaded never loads: the wait ends with the navigation
             if (Plan.Loading?.Invoke(shown) is { } loading) await loading.WaitAsync(cancellationToken);
+            if (Plan.NeverLoads(shown)) throw new TimeoutException($"The view of '{shown.Name}' was not loaded.");
         }
 
         if (!lastResultWasSkipped
