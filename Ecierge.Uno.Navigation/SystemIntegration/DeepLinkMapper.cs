@@ -57,11 +57,18 @@ public static class DeepLinkMapper
         // The page that the web host serves for every address is the application itself, not a page in it
         if (segments is [var only] && string.Equals(only, "index.html", StringComparison.OrdinalIgnoreCase)) return null;
 
-        var text = string.Join('/', segments);
+        var text = string.Join('/', segments.Select(ToRouteToken));
         return RoutePath.TryParse(text, out var path) && path.Start == RoutePathStart.Local && path.Query is null
             ? text
             : null;
     }
+
+    // A decoded value may hold the characters of the route syntax, so every segment is written as a route writes a value,
+    // which leaves the names of the segments as they are. A dialog keeps its qualifier.
+    private static string ToRouteToken(string segment)
+     => segment.Length > Qualifiers.Dialog.Length && segment.StartsWith(Qualifiers.Dialog, StringComparison.Ordinal)
+        ? Qualifiers.Dialog + RoutePath.EscapeValue(segment[Qualifiers.Dialog.Length..])
+        : RoutePath.EscapeValue(segment);
 
     private static string? RemoveBasePath(string absolutePath, string basePath)
     {
