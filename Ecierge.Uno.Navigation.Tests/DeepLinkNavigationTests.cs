@@ -97,6 +97,19 @@ public class DeepLinkNavigationTests
     }
 
     [TestMethod]
+    public async Task A_link_with_a_separator_inside_a_value_must_open_the_page_of_that_value()
+    {
+        var server = new BuildingServer();
+        using var host = TestRoutes.CreateHost(server, null, options => options with { DeepLinkScheme = "ecierge-console" });
+
+        var response = await host.Root.NavigateToLinkAsync(this, new Uri("ecierge-console://Building/a%2Fb/Menu"));
+
+        Assert.IsTrue(response.Success, "Expected the page to open.");
+        Assert.AreSequenceEqual(new[] { "a/b" }, server.Requests, "Expected the value to be read as one, with its separator.");
+        Assert.AreEqual("Building/a%2Fb/Menu", host.Root.Journal.Current!.Path, "Expected the history to write the value as a route does.");
+    }
+
+    [TestMethod]
     public async Task A_link_to_a_dialog_must_open_the_dialog_over_its_page()
     {
         using var host = CreateHost();

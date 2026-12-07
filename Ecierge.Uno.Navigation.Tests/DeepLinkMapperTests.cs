@@ -37,6 +37,16 @@ public class DeepLinkMapperTests
     }
 
     [TestMethod]
+    [DataRow("ecierge-console://Building/a%2Fb/Menu", "Building/a%2Fb/Menu")]
+    [DataRow("ecierge-console://Building/50%25/Menu", "Building/50%25/Menu")]
+    [DataRow("https://console.example.com/Building/why%3F/Menu", "Building/why%3F/Menu")]
+    [DataRow("ecierge-console://Building/%21", "Building/%21")]
+    public void A_value_with_the_characters_of_the_route_syntax_must_stay_one_value(string link, string route)
+    {
+        Assert.AreEqual(route, Map(link), "Expected the value to be written as a route writes values.");
+    }
+
+    [TestMethod]
     public void A_trailing_slash_must_not_change_the_route()
     {
         Assert.AreEqual("Building/3f2a", Map("ecierge-console://Building/3f2a/"), "Expected the trailing separator to be ignored.");
