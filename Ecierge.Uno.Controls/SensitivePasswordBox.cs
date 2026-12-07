@@ -34,6 +34,7 @@ public sealed partial class SensitivePasswordBox : Control
     private const string NotViewableState = "NotViewable";
 
     private PasswordBox? passwordBox;
+    private long passwordBoxTemplateCallbackToken;
     private ButtonBase? revealButton;
 
     // The button of this field showed the value, or IsRevealAll did.
@@ -294,6 +295,7 @@ public sealed partial class SensitivePasswordBox : Control
             passwordBox.Password = Password ?? string.Empty;
             passwordBox.PasswordChanged += OnPasswordBoxPasswordChanged;
             passwordBox.Loaded += OnPasswordBoxLoaded;
+            passwordBoxTemplateCallbackToken = passwordBox.RegisterPropertyChangedCallback(TemplateProperty, OnPasswordBoxTemplateChanged);
 
             // The reveal button is in the template of the inner password box, which is otherwise applied only on its first layout.
             passwordBox.ApplyTemplate();
@@ -304,19 +306,33 @@ public sealed partial class SensitivePasswordBox : Control
     }
 
     /// <summary>
-    /// Subscribes to the reveal button in the template of the inner password box, once that template is applied.
+    /// Subscribes to the reveal button in the template that the inner password box has now, once that template is applied, instead of the button found before.
     /// </summary>
     private void AttachRevealButton()
     {
-        if (revealButton is not null || passwordBox is null)
+        var button = passwordBox?.FindDescendant(RevealButtonName) as ButtonBase;
+        if (ReferenceEquals(button, revealButton))
         {
             return;
         }
 
-        revealButton = passwordBox.FindDescendant(RevealButtonName) as ButtonBase;
+        DetachRevealButton();
+        revealButton = button;
         if (revealButton is not null)
         {
             revealButton.Click += OnRevealButtonClick;
+        }
+    }
+
+    /// <summary>
+    /// Unsubscribes from the reveal button found last.
+    /// </summary>
+    private void DetachRevealButton()
+    {
+        if (revealButton is not null)
+        {
+            revealButton.Click -= OnRevealButtonClick;
+            revealButton = null;
         }
     }
 
@@ -329,14 +345,11 @@ public sealed partial class SensitivePasswordBox : Control
         {
             passwordBox.PasswordChanged -= OnPasswordBoxPasswordChanged;
             passwordBox.Loaded -= OnPasswordBoxLoaded;
+            passwordBox.UnregisterPropertyChangedCallback(TemplateProperty, passwordBoxTemplateCallbackToken);
             passwordBox = null;
         }
 
-        if (revealButton is not null)
-        {
-            revealButton.Click -= OnRevealButtonClick;
-            revealButton = null;
-        }
+        DetachRevealButton();
     }
 
     /// <summary>
@@ -344,6 +357,17 @@ public sealed partial class SensitivePasswordBox : Control
     /// </summary>
     private void OnPasswordBoxLoaded(object sender, RoutedEventArgs e)
     {
+        AttachRevealButton();
+        UpdateRevealState(useTransitions: false);
+    }
+
+    /// <summary>
+    /// Moves to the reveal button of the new template of the inner password box, and puts that template into the current state.
+    /// </summary>
+    private void OnPasswordBoxTemplateChanged(DependencyObject sender, DependencyProperty dp)
+    {
+        // A box that stays loaded raises no Loaded event for its new template, which is otherwise applied only on its next layout.
+        passwordBox?.ApplyTemplate();
         AttachRevealButton();
         UpdateRevealState(useTransitions: false);
     }

@@ -244,6 +244,45 @@ public sealed class SensitivePasswordBoxTests
         Assert.AreEqual("Entered", field.Password);
     }
 
+    [TestMethod]
+    public async Task Replacing_the_template_of_the_password_box_must_hook_up_the_new_reveal_button()
+    {
+        var page = await LoadPageAsync();
+        var field = page.Fields[0];
+
+        var newButton = await PasswordBoxOf(field).ReplaceTemplateAsync(RevealButtonOf(field));
+        await ClickAsync(newButton);
+
+        Assert.AreEqual(1, page.UnlockRuns, "The reveal button of the new template does not unlock the data.");
+    }
+
+    [TestMethod]
+    public async Task Replacing_the_template_of_the_password_box_must_unhook_the_old_reveal_button()
+    {
+        var page = await LoadPageAsync();
+        var field = page.Fields[0];
+        var oldButton = RevealButtonOf(field);
+
+        await PasswordBoxOf(field).ReplaceTemplateAsync(oldButton);
+        await ClickAsync(oldButton);
+
+        Assert.AreEqual(0, page.UnlockRuns, "The reveal button of the old template still unlocks the data.");
+    }
+
+    [TestMethod]
+    public async Task Replacing_the_template_of_the_password_box_must_keep_the_state_of_the_reveal_button()
+    {
+        var page = await LoadPageAsync();
+        var field = page.Fields[0];
+        await page.SetAccessAsync(SensitiveDataAccess.Unlocked);
+        await ClickAsync(RevealButtonOf(field));
+
+        var newButton = await PasswordBoxOf(field).ReplaceTemplateAsync(RevealButtonOf(field));
+
+        Assert.AreEqual(HideGlyph, newButton.Content, "The new template does not show that the value is visible.");
+        Assert.AreEqual(PasswordRevealMode.Visible, RevealModeOf(field));
+    }
+
     /// <summary>
     /// A page whose fields all show its sensitive data. It sets the access and <see cref="SensitivePasswordBox.IsRevealAll"/> of every field, the way a view model binds them to all of them, and it is the unlock command of the fields: the command counts its runs and starts the verification, which the test ends with <see cref="SetAccessAsync"/>.
     /// </summary>
