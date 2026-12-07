@@ -372,6 +372,23 @@ public class NavigationBackForwardTests
     }
 
     [TestMethod]
+    public async Task A_move_to_an_entry_that_was_dropped_meanwhile_must_record_the_page_that_is_shown()
+    {
+        var (host, layout) = await OpenMenuThenAssets();
+        using var _ = host;
+        host.Plan.Intercept = (_, request) =>
+        {
+            if (request.NameSegment.Name == "Menu") host.Root.Journal.Clear();
+            return null;
+        };
+
+        var response = await layout.GoBackAsync(this);
+
+        Assert.IsTrue(response.Success, "Expected the page to be shown.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu" }, Paths(host), "Expected the history to hold the page that is shown, as its entry was dropped meanwhile.");
+    }
+
+    [TestMethod]
     public async Task A_retry_of_a_failed_move_must_go_to_the_entry_that_failed()
     {
         var (host, layout) = await OpenMenuThenAssets();
