@@ -213,4 +213,19 @@ public class NavigationDialogTests
 
         Assert.IsFalse(host.Root.TryParseRoute("Building/b1/Menu/!Unknown", null, out _), "Expected a dialog of no region to be refused.");
     }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Closing_a_dialog_with_its_own_buttons_must_announce_the_page_once(bool dialogsInHistory)
+    {
+        var (host, _) = await OpenMenuWithDialog(dialogsInHistory);
+        using var _ = host;
+        var seen = new List<string>();
+        host.Services.GetRequiredService<IRouteNotifier>().RouteChanged += (s, e) => seen.Add($"{host.Root.ActualRoute.ToPath()} {host.Root.Journal.Current?.Path}");
+
+        Dialog(host).CloseByUser();
+
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu Building/b1/Menu" }, seen, "Expected one announcement, with the page shown and current in the history.");
+    }
 }

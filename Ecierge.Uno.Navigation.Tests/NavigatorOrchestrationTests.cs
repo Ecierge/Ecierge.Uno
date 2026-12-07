@@ -49,4 +49,21 @@ public class NavigatorOrchestrationTests
         Assert.IsInstanceOfType<NavigationDeniedResponse>(response, "Expected the response to tell that the rules refused the route.");
         Assert.IsEmpty(host.Root.Requests, "Expected the navigator not to be asked to show a denied segment.");
     }
+
+    [TestMethod]
+    public async Task A_skipped_navigation_must_keep_the_route_of_the_child_region()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Details/Floors");
+        var layout = (FakeNavigator)host.Root.ChildNavigator!;
+        host.Plan.Intercept = (navigator, request) => navigator == layout ? new NavigationResult(request, isSkipped: true) : null;
+        var details = host.Services.GetRequiredService<IRouteRegistry>().RootSegment[TestRoutes.Building]
+            .DataSegment!.Nested.Single(segment => segment.Name == "Details");
+
+        var response = await layout.NavigateRouteAsync(this, Routing.Route.Empty.Add(details));
+
+        Assert.IsTrue(response.Success, "Expected selecting the page that is shown to succeed.");
+        Assert.AreEqual("Building/b1/Details/Floors", host.Root.ActualRoute.ToPath(), "Expected the route to keep the tab that is shown below the page.");
+        Assert.AreEqual("Building/b1/Details/Floors", host.Root.Journal.Current!.Path, "Expected the history to keep it too.");
+    }
 }

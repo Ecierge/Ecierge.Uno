@@ -76,6 +76,9 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
 
     private readonly ItemSelector<NavigationView> itemSelector;
 
+    // Set while a navigation selects the item of its segment, which the view announces like a selection of the user
+    private bool isSelecting;
+
     /// <summary>
     /// Creates a navigator.
     /// </summary>
@@ -87,9 +90,11 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
         AttachBackButton();
         Target.SelectionChanged += async (s, e) =>
         {
+            // A selection that a navigation makes is shown by that navigation, so it must not start another one
+            if (isSelecting) return;
+
             var selectedItem = Target.SelectedItem;
             if (selectedItem is null || selectedItem == navigatedItem) return;
-            navigatedItem = selectedItem;
             if (Target.ContainerFromMenuItem(selectedItem) is not NavigationViewItem selectedContainer) return;
             var segmentName = RouteProperties.GetSegmentName(selectedContainer);
             if (segmentName is null) return;
@@ -100,8 +105,6 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
                 Logger.LogWarning("No segment found with name '{SegmentName}'", segmentName);
                 return;
             }
-            navigatedName = segmentName;
-            navigatedItem = selectedItem;
 
             // A route of one segment, so that the selection is announced and recorded like any other navigation
             // and the segments below it keep what they show
@@ -112,11 +115,34 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
     /// <inheritdoc/>
     protected override NavigationResult SelectItem(NavigationRequest request)
     {
-        var result = itemSelector.SelectItem(Target, this, request);
+        // The item of the segment is selected already, so the region keeps what is shown below it
+        if (navigatedName == request.NameSegment.Name && Target.SelectedItem == navigatedItem)
+            return new NavigationResult(request, isSkipped: true);
+
+        NavigationResult result;
+        isSelecting = true;
+        try
+        {
+            result = itemSelector.SelectItem(Target, this, request);
+        }
+        finally
+        {
+            isSelecting = false;
+        }
+
         if (!result.Success) return result;
         navigatedItem = Target.SelectedItem;
         navigatedName = request.NameSegment.Name;
         return result;
+    }
+
+    /// <inheritdoc/>
+    protected override bool TryClearContent()
+    {
+        navigatedName = string.Empty;
+        navigatedItem = null;
+        Target.SelectedItem = null;
+        return true;
     }
 
     // The back button of the view goes back in the history of the window and is enabled while there is a page to go back to
@@ -175,6 +201,15 @@ public class NavigationViewContentNavigator : ContentControlNavigatorBase<Naviga
     {
         Type itemSelectorType = NavigationRegion.GetItemSelectorType(Target) ?? typeof(ByNameNavigationViewItemSelector);
         itemSelector = (ItemSelector<NavigationView>)ServiceProvider.GetRequiredService(itemSelectorType);
+    }
+
+    /// <inheritdoc/>
+    protected override bool TryClearContent()
+    {
+        navigatedName = string.Empty;
+        navigatedItem = null;
+        Target.SelectedItem = null;
+        return base.TryClearContent();
     }
 
 #pragma warning disable CS1998 // Async method lacks 'await' operators and will run synchronously

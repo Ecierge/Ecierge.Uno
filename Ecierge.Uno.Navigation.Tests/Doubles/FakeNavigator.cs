@@ -25,6 +25,12 @@ internal sealed class FakeRegionPlan
     public Func<FakeNavigator, NavigationRequest, NavigationResult?>? Intercept { get; set; }
 
     /// <summary>
+    /// Gets or sets which navigators can empty their regions. By default none can, as the navigators of the library
+    /// that do not override <see cref="Navigator.TryClearContent"/>.
+    /// </summary>
+    public Func<FakeNavigator, bool> CanClear { get; set; } = _ => false;
+
+    /// <summary>
     /// Gets the requests of all the navigators in the order in which they were navigated.
     /// </summary>
     public List<(FakeNavigator Navigator, NavigationRequest Request)> Navigated { get; } = new();
@@ -70,6 +76,18 @@ internal class FakeNavigator : Navigator
         }
 
         return new(result);
+    }
+
+    /// <summary>Gets how many times the region was emptied.</summary>
+    public int ClearCount { get; private set; }
+
+    protected override bool TryClearContent()
+    {
+        if (!Plan.CanClear(this)) return false;
+
+        ClearCount++;
+        NavigatedName = null;
+        return true;
     }
 
     protected override ValueTask WaitForVisualTree()
@@ -123,6 +141,6 @@ internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
             parent.ChildNavigator = null;
         }
 
-        DialogHistory.OnClosedByUser(this);
+        DialogHistory.OnClosedByUserAsync(this).AsTask().GetAwaiter().GetResult();
     }
 }
