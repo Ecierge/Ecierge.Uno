@@ -13,20 +13,12 @@ public class SupersededNavigationTests
 {
     private static string[] Paths(NavigationTestHost host) => host.Root.Journal.Entries.Select(e => e.Path).ToArray();
 
-    /// <summary>A host whose building b2 loads only when the test says so.</summary>
-    private static (NavigationTestHost Host, TaskCompletionSource<Building> Slow) CreateHost()
-    {
-        var slow = new TaskCompletionSource<Building>();
-        var server = new BuildingServer { Answer = id => id == "b2" ? slow.Task : Task.FromResult(new Building(id, "Hall")) };
-        return (TestRoutes.CreateHost(server), slow);
-    }
-
     [TestMethod]
     [DataRow(false, DisplayName = "the load succeeds")]
     [DataRow(true, DisplayName = "the load fails")]
     public async Task Going_back_while_a_page_loads_must_give_that_navigation_up(bool loadFails)
     {
-        var (host, slow) = CreateHost();
+        var (host, slow) = TestRoutes.CreateHostWithSlowBuilding();
         using var _ = host;
         await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
         await host.Root.NavigateRouteAsync(this, "Login");
@@ -52,9 +44,25 @@ public class SupersededNavigationTests
     }
 
     [TestMethod]
+    public async Task A_follower_of_a_superseded_navigation_that_fails_must_not_hold_the_history_back()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        var updater = host.Services.GetRequiredService<IRouteUpdater>();
+        var first = updater.StartNavigation(host.Root, HistoryMode.Push, NavigationMode.New);
+        using var follower = first.Superseded.Register(() => throw new InvalidOperationException("The browser refused"));
+        var announced = 0;
+        host.Services.GetRequiredService<IRouteNotifier>().RouteChanged += (_, _) => announced++;
+
+        var move = updater.StartNavigation(host.Root, HistoryMode.Skip, NavigationMode.Back, supersedes: true);
+        await move.CompleteAsync(new NavigationSuccessfulResponse(host.Root.ActualRoute, host.Root));
+
+        Assert.AreEqual(1, announced, "Expected the move to start, end and be announced.");
+    }
+
+    [TestMethod]
     public async Task A_move_that_a_later_move_superseded_must_not_move_the_position()
     {
-        var (host, slow) = CreateHost();
+        var (host, slow) = TestRoutes.CreateHostWithSlowBuilding();
         using var _ = host;
         // An entry whose building is not loaded yet, so that going back to it takes time
         host.Root.Journal.Record(host.Root.ParseRoute("Building/b2/Menu"), HistoryMode.Push);

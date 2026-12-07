@@ -204,6 +204,8 @@ internal sealed class BrowserHistorySync : IDisposable
         await pops.WaitAsync().ConfigureAwait(true);
         try
         {
+            // Set when a move of the application gives up the move that is followed here
+            var isSuperseded = false;
             if (TryFindEntry(e.Token, out var entry))
             {
                 var delta = journal.IndexOf(entry.Id) - journal.CurrentIndex;
@@ -214,9 +216,19 @@ internal sealed class BrowserHistorySync : IDisposable
                 // after the journal moved
                 var mode = delta < 0 ? NavigationMode.Back : NavigationMode.Forward;
                 var shown = await ShowAsync(
-                    () => navigation.ShowEntryAsync(entry, mode, () => WithoutMirroring(() => journal.TryMoveTo(entry.Id))),
+                    () => navigation.ShowEntryAsync(
+                        entry,
+                        mode,
+                        () => TryFollow(entry),
+                        () =>
+                        {
+                            // A move of the application is measured from the entry that the journal has, so the browser
+                            // returns there before that move is written to it
+                            isSuperseded = true;
+                            if (journal.Current is { } current) Move(-delta, current);
+                        }),
                     entry.Path).ConfigureAwait(true);
-                if (!shown)
+                if (!shown && !isSuperseded)
                 {
                     // The page could not be shown, so the browser returns to the entry that the journal still has
                     logger.LogWarning("The page {Path} could not be shown, so the browser returns to the current page", entry.Path);
@@ -234,7 +246,17 @@ internal sealed class BrowserHistorySync : IDisposable
                 return;
             }
 
-            if (!await ShowAsync(() => navigation.ShowPathAsync(routePath), routePath).ConfigureAwait(true))
+            // A move of the application cannot be measured from an unknown entry, so the journal starts again at once
+            var opened = await ShowAsync(
+                () => navigation.ShowPathAsync(
+                    routePath,
+                    () =>
+                    {
+                        isSuperseded = true;
+                        RestoreAddress();
+                    }),
+                routePath).ConfigureAwait(true);
+            if (!opened && !isSuperseded)
             {
                 logger.LogWarning("The page {Path} of the address could not be opened", routePath);
                 RestoreAddress();
@@ -289,12 +311,13 @@ internal sealed class BrowserHistorySync : IDisposable
         return true;
     }
 
-    private void WithoutMirroring(Action action)
+    // Moves the journal to the entry that the browser moved to, which must not move the browser again
+    private bool TryFollow(JournalEntry entry)
     {
         isMirroring = true;
         try
         {
-            action();
+            return journal.TryMoveTo(entry.Id);
         }
         finally
         {

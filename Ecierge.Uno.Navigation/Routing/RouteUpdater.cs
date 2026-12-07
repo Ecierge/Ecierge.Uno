@@ -179,8 +179,17 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
             }
         }
 
-        // Outside of the lock, because whoever follows the token runs now
-        superseded?.Superseded.Cancel();
+        // Outside of the lock, because whoever follows the token runs now. A failure of one of them must not stop this
+        // navigation, which is counted already and has to be completed
+        try
+        {
+            superseded?.Superseded.Cancel();
+        }
+        catch (AggregateException ex)
+        {
+            logger.LogError(ex, "Failed to give up the navigations under way");
+        }
+
         return new RouteNavigation(this, root, state, overlap, historyMode, decides);
     }
 
