@@ -9,7 +9,7 @@ using Microsoft.Extensions.Options;
 
 /// <summary>
 /// Announces that the route of a window changed. It is raised once for a whole navigation of a route, however many
-/// navigators took part in it, and after the history was updated.
+/// navigators took part in it, and after the history was updated. A navigation that was superseded is not announced.
 /// </summary>
 public interface IRouteNotifier
 {
@@ -31,8 +31,11 @@ internal interface IRouteUpdater
     /// <param name="navigator">The navigator that the navigation was started on.</param>
     /// <param name="historyMode">What the navigation does to the history, when it is the outermost one.</param>
     /// <param name="mode">How the navigation was started.</param>
+    /// <param name="supersedes">
+    /// Whether the navigations that have not ended are given up, as when the user goes back while a page loads.
+    /// </param>
     /// <returns>The navigation, which has to be completed.</returns>
-    RouteNavigation StartNavigation(Navigator navigator, HistoryMode historyMode, NavigationMode mode);
+    RouteNavigation StartNavigation(Navigator navigator, HistoryMode historyMode, NavigationMode mode, bool supersedes = false);
 }
 
 /// <summary>
@@ -43,18 +46,31 @@ internal sealed class RouteNavigation
     private readonly RouteNotifier notifier;
     private readonly Navigator root;
     private readonly RouteNotifier.RootState state;
+    private readonly RouteNotifier.Overlap overlap;
 
-    internal RouteNavigation(RouteNotifier notifier, Navigator root, RouteNotifier.RootState state)
+    internal RouteNavigation(RouteNotifier notifier, Navigator root, RouteNotifier.RootState state, RouteNotifier.Overlap overlap)
     {
         this.notifier = notifier;
         this.root = root;
         this.state = state;
+        this.overlap = overlap;
     }
+
+    /// <summary>
+    /// Gets the token that is cancelled when the navigation is superseded: the user went back or forward in the history
+    /// before it ended. A superseded navigation creates no more pages, and records and announces nothing.
+    /// </summary>
+    public CancellationToken Superseded => overlap.Superseded.Token;
+
+    /// <summary>
+    /// Gets a value that tells whether the navigation was superseded.
+    /// </summary>
+    public bool IsSuperseded => Superseded.IsCancellationRequested;
 
     /// <summary>
     /// Makes the end of the navigations record the route that is shown, also when they would record nothing.
     /// </summary>
-    public void RecordShownRoute() => notifier.RecordShownRoute(state);
+    public void RecordShownRoute() => notifier.RecordShownRoute(state, overlap);
 
     /// <summary>
     /// Marks the end of the navigation. When it is the outermost one, the history is updated and the change is
@@ -62,16 +78,23 @@ internal sealed class RouteNavigation
     /// </summary>
     /// <param name="response">The outcome of the navigation.</param>
     /// <returns>A task that completes when the change was announced.</returns>
-    public ValueTask CompleteAsync(NavigationResponse response) => notifier.CompleteAsync(root, state, response);
+    public ValueTask CompleteAsync(NavigationResponse response) => notifier.CompleteAsync(root, state, overlap, response);
 }
 
 internal class RouteNotifier : IRouteNotifier, IRouteUpdater
 {
-    internal sealed class RootState
+    // The navigations of a window that overlap: the history is updated and the change announced when the last one ends
+    internal sealed class Overlap
     {
         public int Depth;
         public HistoryMode HistoryMode;
         public bool MustRecordShownRoute;
+        public readonly CancellationTokenSource Superseded = new();
+    }
+
+    internal sealed class RootState
+    {
+        public Overlap Current = new();
     }
 
     private readonly ILogger logger;
@@ -86,39 +109,51 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
         this.options = options;
     }
 
-    public RouteNavigation StartNavigation(Navigator navigator, HistoryMode historyMode, NavigationMode mode)
+    public RouteNavigation StartNavigation(Navigator navigator, HistoryMode historyMode, NavigationMode mode, bool supersedes = false)
     {
         var root = navigator.RootNavigator;
         var state = states.GetValue(root, _ => new RootState());
+        Overlap overlap;
+        Overlap? superseded = null;
         lock (state)
         {
+            if (supersedes && state.Current.Depth > 0)
+            {
+                superseded = state.Current;
+                state.Current = new Overlap();
+            }
+
             // Navigations can overlap: a page may start another one while it is created, and a command may start one
             // from any thread. The outermost one decides what happens to the history.
-            if (state.Depth++ == 0)
+            overlap = state.Current;
+            if (overlap.Depth++ == 0)
             {
-                state.HistoryMode = historyMode;
-                state.MustRecordShownRoute = false;
+                overlap.HistoryMode = historyMode;
+                overlap.MustRecordShownRoute = false;
             }
         }
 
-        return new RouteNavigation(this, root, state);
+        // Outside of the lock, because whoever follows the token runs now
+        superseded?.Superseded.Cancel();
+        return new RouteNavigation(this, root, state, overlap);
     }
 
-    internal void RecordShownRoute(RootState state)
+    internal void RecordShownRoute(RootState state, Overlap overlap)
     {
         lock (state)
         {
-            state.MustRecordShownRoute = true;
+            overlap.MustRecordShownRoute = true;
         }
     }
 
-    internal async ValueTask CompleteAsync(Navigator root, RootState state, NavigationResponse response)
+    internal async ValueTask CompleteAsync(Navigator root, RootState state, Overlap overlap, NavigationResponse response)
     {
         HistoryMode historyMode;
         lock (state)
         {
-            if (--state.Depth > 0) return;
-            historyMode = state is { HistoryMode: HistoryMode.Skip, MustRecordShownRoute: true } ? HistoryMode.Push : state.HistoryMode;
+            // Navigations that were superseded record and announce nothing
+            if (--overlap.Depth > 0 || overlap != state.Current) return;
+            historyMode = overlap is { HistoryMode: HistoryMode.Skip, MustRecordShownRoute: true } ? HistoryMode.Push : overlap.HistoryMode;
         }
 
         try

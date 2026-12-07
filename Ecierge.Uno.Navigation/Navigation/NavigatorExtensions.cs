@@ -293,6 +293,10 @@ public static class NavigatorExtensions
     /// When the navigation succeeds, the whole route that is shown is recorded in the history of the window, as
     /// <paramref name="historyMode"/> says.
     /// </para>
+    /// <para>
+    /// Going back or forward before the navigation ends gives it up: it creates no more pages, and the response is a
+    /// <see cref="NavigationSupersededResponse"/>.
+    /// </para>
     /// </remarks>
     /// <param name="navigator">The navigator that navigates the first segment.</param>
     /// <param name="initiator">The object that starts the navigation.</param>
@@ -318,7 +322,7 @@ public static class NavigatorExtensions
             // Inside the try, so that a listener that fails does not leave the navigation open: an open navigation
             // keeps the history and the announcements of every route after it waiting for it
             navigator.RaiseNavigationStarted(() => route);
-            response = await NavigateSegmentsAsync(navigator, initiator, route, historyMode, mode);
+            response = await NavigateSegmentsAsync(navigation, navigator, initiator, route, historyMode, mode);
             return response;
         }
         catch (Exception ex)
@@ -367,6 +371,7 @@ public static class NavigatorExtensions
     }
 
     private static async ValueTask<NavigationResponse> NavigateSegmentsAsync(
+        RouteNavigation navigation,
         Navigator navigator,
         object initiator,
         Routing.Route route,
@@ -378,6 +383,7 @@ public static class NavigatorExtensions
         route = route.WithEntityHandles(navigator.ServiceProvider);
 
         var requested = RequestedRouteFromRoot(navigator, route);
+        NavigationSupersededResponse Superseded() => new(requested, navigator) { Mode = mode };
         NavigationFailedResponse Failed(Routing.Route routeSoFar, IReadOnlyList<string>? errors = null, Exception? error = null, bool denied = false)
         {
             // Repeating the navigation shows only what is not shown yet; the entity loads again if it failed
@@ -415,9 +421,14 @@ public static class NavigatorExtensions
                 catch (Exception ex)
 #pragma warning restore CA1031 // Do not catch general exception types
                 {
+                    // The load of a page that the user left is not reported
+                    if (navigation.IsSuperseded) return Superseded();
                     return Failed(route.Take(Math.Max(stepIndex, 0)), error: ex);
                 }
             }
+
+            // The user went back or forward meanwhile, so no more pages are created
+            if (navigation.IsSuperseded) return Superseded();
 
             switch (segment)
             {
@@ -447,6 +458,7 @@ public static class NavigatorExtensions
 
             if (!result.Success)
             {
+                if (navigation.IsSuperseded) return Superseded();
                 var effectiveRoute = route.TrimTill(segment);
                 var parentRoute = currentNavigator.Parent?.Route ?? new Routing.Route();
                 Routing.Route fullRoute;
@@ -468,7 +480,9 @@ public static class NavigatorExtensions
                 currentNavigator = currentNavigator.ChildNavigator;
         }
 
-        return new NavigationSuccessfulResponse(currentNavigator.ActualRoute, navigator) { Mode = mode };
+        return navigation.IsSuperseded
+            ? Superseded()
+            : new NavigationSuccessfulResponse(currentNavigator.ActualRoute, navigator) { Mode = mode };
     }
 
     /// <summary>
@@ -553,7 +567,7 @@ public static class NavigatorExtensions
 
         // Closing the dialogs and showing the rest are one navigation, also when only dialogs close: the change is
         // announced once, after both
-        return await root.RunAsNavigationAsync(historyMode, mode, async _ =>
+        return await root.RunAsNavigationAsync(historyMode, mode, async navigation =>
         {
             // A region that is emptied shows the target, which no page of a navigation is asked about
             if (extra is not null)
@@ -572,6 +586,9 @@ public static class NavigatorExtensions
             {
                 await dialog.CloseNavigator();
             }
+
+            // The user went back or forward while the rules were asked or the dialogs closed
+            if (navigation.IsSuperseded) return new NavigationSupersededResponse(target, root) { Mode = mode };
 
             if (tail.IsEmpty)
             {
@@ -605,15 +622,17 @@ public static class NavigatorExtensions
     /// <param name="historyMode">What the navigation does to the history.</param>
     /// <param name="mode">How the navigation was started.</param>
     /// <param name="steps">The steps, which get the navigation and give its response.</param>
+    /// <param name="supersedes">Whether the navigations that have not ended are given up.</param>
     /// <returns>The response of the steps.</returns>
     internal static async ValueTask<NavigationResponse> RunAsNavigationAsync(
         this Navigator navigator,
         HistoryMode historyMode,
         NavigationMode mode,
-        Func<RouteNavigation, ValueTask<NavigationResponse>> steps)
+        Func<RouteNavigation, ValueTask<NavigationResponse>> steps,
+        bool supersedes = false)
     {
         var root = navigator.RootNavigator;
-        var navigation = root.ServiceProvider.GetRequiredService<IRouteUpdater>().StartNavigation(root, historyMode, mode);
+        var navigation = root.ServiceProvider.GetRequiredService<IRouteUpdater>().StartNavigation(root, historyMode, mode, supersedes);
         NavigationResponse? response = null;
         Exception? error = null;
         try
@@ -656,7 +675,7 @@ public static class NavigatorExtensions
     /// <summary>
     /// Moves in the history of the window and shows the page of the entry that it reaches. The position moves only
     /// after the page was shown, so a failure leaves the history where it was, and the change of the route is announced
-    /// once, after the position moved.
+    /// once, after the position moved. The navigations that are still under way are given up.
     /// </summary>
     /// <param name="navigator">Any navigator of the window.</param>
     /// <param name="initiator">The object that starts the navigation.</param>
@@ -683,6 +702,9 @@ public static class NavigatorExtensions
         return await root.RunAsNavigationAsync(HistoryMode.Skip, mode, async navigation =>
         {
             var response = await root.NavigateToAsync(initiator, entry.Route, HistoryMode.Skip, mode);
+            // A later move gave this one up, so the position is its business
+            if (navigation.IsSuperseded) return new NavigationSupersededResponse(entry.Route, root) { Mode = mode };
+
             if (response.Success)
             {
                 // The entry can be dropped while its page is shown, so the page is recorded as a new one then
@@ -695,7 +717,7 @@ public static class NavigatorExtensions
             }
 
             return response;
-        });
+        }, supersedes: true);
     }
 
     private static ValueTask<NavigationResponse> RetryEntryAsync(this Navigator root, object initiator, long id, NavigationMode mode)

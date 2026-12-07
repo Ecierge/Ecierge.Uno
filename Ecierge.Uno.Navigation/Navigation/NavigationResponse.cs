@@ -97,6 +97,19 @@ public record NavigationDeniedResponse(Routing.Route Route, Navigator Navigator,
 }
 
 /// <summary>
+/// The navigation was given up because the user went back or forward in the history before it ended. It is not a
+/// failure: <see cref="INavigationStatus.NavigationFailed"/> is not raised, nothing is recorded in the history and
+/// there is nothing to retry.
+/// </summary>
+/// <param name="Route">The route that was requested.</param>
+/// <param name="Navigator">The navigator that the navigation was started on.</param>
+public record NavigationSupersededResponse(Routing.Route Route, Navigator Navigator) : NavigationResponse(Route, Navigator)
+{
+    /// <inheritdoc/>
+    public override bool Success => false;
+}
+
+/// <summary>
 /// The route was navigated.
 /// </summary>
 /// <param name="Route">The route that is current now.</param>
