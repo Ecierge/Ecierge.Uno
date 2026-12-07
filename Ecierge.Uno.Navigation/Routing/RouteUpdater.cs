@@ -87,8 +87,6 @@ internal sealed class RouteNavigation
     /// <summary>Gets the segment of the region that the navigation was started in, for the log.</summary>
     internal string Description { get; }
 
-    /// <summary>Gets or sets whether the navigation decides for the ones that overlap it: it started first.</summary>
-    internal bool Decides { get; set; }
 
     /// <summary>Gets or sets whether the navigation has ended; guarded by the lock of the state.</summary>
     internal bool IsCompleted { get; set; }
@@ -140,8 +138,11 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
         /// <summary>The navigations that have started and not ended, oldest first; guarded by the lock of the state.</summary>
         public readonly List<RouteNavigation> Open = new();
 
-        /// <summary>What the navigation that opened the group of overlapping navigations does to the history.</summary>
-        public HistoryMode HistoryMode;
+        /// <summary>
+        /// The navigation that decides what the overlapping navigations do to the history: the one that started first,
+        /// also after it has ended, or the oldest of the others once it is abandoned as stale.
+        /// </summary>
+        public RouteNavigation? Owner;
 
         public bool HasDecisionFailed;
         public bool MustRecordShownRoute;
@@ -202,8 +203,7 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
             navigation = new RouteNavigation(this, root, state, overlap, historyMode, started, navigator.Region.Segment.Name);
             if (overlap.Open.Count == 0)
             {
-                navigation.Decides = true;
-                overlap.HistoryMode = historyMode;
+                overlap.Owner = navigation;
                 overlap.HasDecisionFailed = false;
                 overlap.MustRecordShownRoute = false;
             }
@@ -248,6 +248,12 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
                 navigation.Description,
                 open);
         }
+
+        // A navigation that is no longer waited for does not decide for the others
+        if (overlap.Owner is { IsAbandoned: true } && overlap.Open.Count > 0)
+        {
+            overlap.Owner = overlap.Open[0];
+        }
     }
 
     internal void RecordShownRoute(RootState state, Overlap overlap)
@@ -286,7 +292,7 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
             if (!navigation.IsAbandoned)
             {
                 overlap.Open.Remove(navigation);
-                if (navigation.Decides && !response.Success) overlap.HasDecisionFailed = true;
+                if (overlap.Owner == navigation && !response.Success) overlap.HasDecisionFailed = true;
             }
 
             if (response.Success) overlap.Success = (response, navigation.HistoryMode);
@@ -295,7 +301,7 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
 
             // Nobody waited for an abandoned navigation, so it has the last word for itself. A navigation that failed
             // decides nothing for the others either, such as a reset whose handler of the failure goes elsewhere
-            var historyMode = navigation.IsAbandoned || overlap.HasDecisionFailed ? navigation.HistoryMode : overlap.HistoryMode;
+            var historyMode = navigation.IsAbandoned || overlap.HasDecisionFailed ? navigation.HistoryMode : overlap.Owner!.HistoryMode;
             // A page that was shown meanwhile is not lost when the one that ends last failed
             if (!response.Success && overlap.Success is { } success)
             {

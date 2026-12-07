@@ -131,6 +131,22 @@ public class StaleNavigationTests
     }
 
     [TestMethod]
+    public async Task The_history_must_not_follow_a_stale_navigation_while_a_younger_one_is_open()
+    {
+        var time = new ManualTimeProvider();
+        using var host = CreateHost(time);
+        _ = host.Services.GetRequiredService<IRouteUpdater>().StartNavigation(host.Root, HistoryMode.Skip, NavigationMode.New);
+        time.Advance(StaleAfter - TimeSpan.FromSeconds(1));
+        var younger = Start(host);
+        time.Advance(TimeSpan.FromSeconds(2));
+
+        await host.Root.NavigateRouteAsync(this, "Login");
+        await younger.CompleteAsync(Success(host));
+
+        Assert.AreSequenceEqual(new[] { "Login" }, Paths(host), "Expected the oldest navigation that is still waited for to decide what happens to the history.");
+    }
+
+    [TestMethod]
     public async Task An_end_that_is_reported_twice_must_count_as_one_end()
     {
         var time = new ManualTimeProvider();
