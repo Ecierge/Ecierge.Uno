@@ -155,6 +155,77 @@ public class BrowserHistoryNavigationTests
     }
 
     [TestMethod]
+    public async Task The_back_button_of_the_browser_while_a_page_loads_must_give_that_navigation_up()
+    {
+        var (host, slow) = TestRoutes.CreateHostWithSlowBuilding();
+        using var _h = host;
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(host, browser);
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        await host.Root.NavigateRouteAsync(this, "Login");
+        var pending = host.Root.NavigateRouteAsync(this, "Building/b2/Menu").AsTask();
+
+        browser.UserGoes(-1);
+        await sync.HandlePopAsync(browser.TakeNextPop());
+        slow.SetResult(new Building("b2", "Hall"));
+        var response = await pending;
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation that was left to be given up.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page of the browser button to stay.");
+        Assert.AreSequenceEqual(new[] { "/Building/b1/Menu", "/Login" }, browser.Paths, "Expected the page that was left not to be written to the browser.");
+        Assert.AreEqual(0, browser.Index, "Expected the browser to stay where the user moved it.");
+        Assert.AreEqual(0, host.Root.Journal.CurrentIndex, "Expected the journal to follow the browser.");
+    }
+
+    [TestMethod]
+    public async Task The_back_button_of_the_application_while_a_move_of_the_browser_loads_must_return_the_browser_first()
+    {
+        var (host, slow) = TestRoutes.CreateHostWithSlowBuilding();
+        using var _h = host;
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(host, browser);
+        // An entry whose building is not loaded yet, so that going back to it takes time
+        host.Root.Journal.Record(host.Root.ParseRoute("Building/b2/Menu"), HistoryMode.Push);
+        await host.Root.NavigateRouteAsync(this, "Login");
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        browser.UserGoes(-2);
+        var move = sync.HandlePopAsync(browser.TakeNextPop());
+
+        var back = await host.Root.GoBackAsync(this);
+        browser.DeliverPops();
+        slow.SetResult(new Building("b2", "Hall"));
+        await move;
+
+        Assert.IsTrue(back.Success, "Expected the move of the application to show its page.");
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the page before the one the journal was at.");
+        Assert.AreEqual(1, host.Root.Journal.CurrentIndex, "Expected the journal at the page that is shown.");
+        Assert.AreEqual(1, browser.Index, "Expected the browser to return and then follow the move of the application.");
+    }
+
+    [TestMethod]
+    public async Task The_back_button_of_the_application_while_an_unknown_address_loads_must_start_the_history_anew()
+    {
+        var (host, slow) = TestRoutes.CreateHostWithSlowBuilding();
+        using var _h = host;
+        var browser = new FakeBrowserHistory(("/Building/b2/Menu", null));
+        using var sync = Start(host, browser);
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        await host.Root.NavigateRouteAsync(this, "Login");
+        browser.UserGoes(-2);
+        var move = sync.HandlePopAsync(browser.TakeNextPop());
+
+        var back = await host.Root.GoBackAsync(this);
+        browser.DeliverPops();
+        slow.SetResult(new Building("b2", "Hall"));
+        await move;
+
+        Assert.IsTrue(back.Success, "Expected the move of the application to show its page.");
+        Assert.AreSequenceEqual(new[] { "Login", "Building/b1/Menu" }, host.Root.Journal.Entries.Select(entry => entry.Path), "Expected the history to start anew from the page that was shown, with the page of the move after it.");
+        Assert.AreSequenceEqual(new[] { "/Login", "/Building/b1/Menu" }, browser.Paths, "Expected the browser to hold the same pages from the unknown entry on.");
+        Assert.AreEqual(1, browser.Index, "Expected the browser at the page that is shown.");
+    }
+
+    [TestMethod]
     public async Task A_dialog_must_be_in_the_address_and_the_back_button_of_the_browser_must_close_it()
     {
         var (host, layout, browser, sync) = await OpenMenuThenAssets();
