@@ -299,7 +299,7 @@ public abstract class Navigator
         // if no nested navigation happened
         ChildNavigator = null;
         RequestedRoute = request.Route;
-        request.Route.ApplyScopedInstanceServices(ServiceProvider);
+        var restoreScopedInstances = request.Route.ApplyScopedInstanceServices(ServiceProvider);
 
         NavigationResult result;
         try
@@ -311,6 +311,7 @@ public abstract class Navigator
             // The navigator keeps the state that it had, so the next navigation does not start from a half done one
             RestoreChildNavigator(oldChildNavigator);
             RequestedRoute = oldRequestedRoute;
+            restoreScopedInstances();
             throw;
         }
 
@@ -318,6 +319,7 @@ public abstract class Navigator
         {
             RestoreChildNavigator(oldChildNavigator);
             RequestedRoute = oldRequestedRoute;
+            restoreScopedInstances();
             oldChildNavigator?.Route.ApplyScopedInstanceServices(ServiceProvider);
         }
         if (result.Success)
@@ -335,6 +337,7 @@ public abstract class Navigator
         else
         {
             RestoreChildNavigator(oldChildNavigator);
+            restoreScopedInstances();
         }
         return result;
     }
