@@ -247,9 +247,8 @@ public sealed partial class NavigationBreadcrumbBar : Control
                 watched[handle] = observed = null;
             }
 
-            if (handle.IsLoaded) continue;
-
-            // The page of the entity loads it anyway; the bar waits for the same load
+            // The page of the entity loads it anyway; the bar waits for the same load. A load that has already ended is
+            // observed too: it may have ended after the names were read, and nothing else announces that
             var load = handle.LoadTask;
             if (ReferenceEquals(observed, load)) continue;
 
