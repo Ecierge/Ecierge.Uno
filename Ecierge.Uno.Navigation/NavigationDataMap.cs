@@ -109,7 +109,7 @@ public interface INavigationDataMap : INavigationDataMapEntityTypeInfo
     /// </summary>
     /// <remarks>
     /// Text is read as the value of the entity, also by a map whose entity is a string; a caller that has such an
-    /// entity gives it to <see cref="NavigationDataMap{TEntity}.CreateEntity(TEntity)"/>.
+    /// entity gives it to <see cref="NavigationDataMap{TEntity}.CreateLoadedEntity(TEntity)"/>.
     /// </remarks>
     /// <param name="value">The entity, the task, the text or the handle.</param>
     /// <param name="primitive">
@@ -361,7 +361,15 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
     /// </summary>
     /// <param name="entity">The entity.</param>
     /// <returns>The handle, which reloads the entity from its value.</returns>
-    public NavigationEntity<TEntity> CreateEntity(TEntity entity) => new(ToPrimitive(entity), entity, LoadEntityAsync);
+    public NavigationEntity<TEntity> CreateEntity(TEntity entity) => CreateLoadedEntity(entity);
+
+    /// <summary>
+    /// Creates the handle of an entity that is loaded. A map whose entity is a string needs this name: a call of
+    /// <c>CreateEntity</c> with a string goes to <see cref="CreateEntity(string)"/>, which reads the text as a value.
+    /// </summary>
+    /// <param name="entity">The entity.</param>
+    /// <returns>The handle, which reloads the entity from its value.</returns>
+    public NavigationEntity<TEntity> CreateLoadedEntity(TEntity entity) => new(ToPrimitive(entity), entity, LoadEntityAsync);
 
     /// <summary>
     /// Creates the handle of an entity that is being loaded by a task.
