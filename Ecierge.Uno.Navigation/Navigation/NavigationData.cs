@@ -215,13 +215,74 @@ internal static class RouteExtensions
             if (step.DataSegment.DataMap is not { } mapType) continue;
             var map = (INavigationDataMap)serviceProvider.GetRequiredService(mapType);
             var name = step.DataSegment.Name;
-            var entity = step.Data is { } task && GetTaskResultType(task) == map.EntityType && !HoldsHandleOf(data, name, step.Primitive)
-                ? map.CreateEntity(task, step.Primitive, data)
-                : map.GetOrCreateEntity(data, name, step.Primitive);
+            var seen = data.AsSeenBy(step.DataSegment);
+            var entity = step.Data is { } task && GetTaskResultType(task) == map.EntityType && !HoldsHandleOf(seen, name, step.Primitive)
+                ? map.CreateEntity(task, step.Primitive, seen.Remove(name))
+                : map.GetOrCreateEntity(seen, name, step.Primitive);
             data = data.SetItem(name, entity);
         }
 
         return ReferenceEquals(data, route.Data) ? route : route with { Data = data };
+    }
+
+    /// <summary>
+    /// Gives the data of a route as the handle of a data segment may see it: without the values of the segments below,
+    /// which belong to the value that is being given, and with the value alone in place of a handle that was made
+    /// under other parents, because that handle loads the entity of those parents.
+    /// </summary>
+    /// <param name="data">The data of the route.</param>
+    /// <param name="segment">The data segment.</param>
+    /// <returns>The data.</returns>
+    public static INavigationData AsSeenBy(this INavigationData data, DataSegment segment)
+    {
+        var parents = DataSegmentsAbove(segment).ToList();
+        // A name that is used again below does not take the value of a parent with it
+        data = data.RemoveRange(DataNamesBelow(segment.Nested)
+            .Except(parents.Select(parent => parent.Name).Append(segment.Name), StringComparer.InvariantCultureIgnoreCase)
+            .ToList());
+
+        return data.TryGetValue(segment.Name, out var value) && value is INavigationEntity held && !IsMadeUnder(held, data, parents)
+            ? data.SetItem(segment.Name, held.Primitive)
+            : data;
+    }
+
+    // A handle that was made without the data of a route loads by its value alone, so it fits anywhere
+    private static bool IsMadeUnder(INavigationEntity handle, INavigationData data, IEnumerable<DataSegment> parents)
+     => handle is not IRouteBoundEntity { Context: { } made }
+        || parents.All(parent =>
+            !made.TryGetValue(parent.Name, out var before)
+            || !data.TryGetValue(parent.Name, out var now)
+            || ValueOf(before) is not { } was
+            || ValueOf(now) is not { } becomes
+            || string.Equals(was, becomes, StringComparison.OrdinalIgnoreCase));
+
+    private static string? ValueOf(object value) => value switch
+    {
+        INavigationEntity handle => handle.Primitive,
+        string text => text,
+        _ => null
+    };
+
+    private static IEnumerable<DataSegment> DataSegmentsAbove(DataSegment segment)
+    {
+        for (var parent = segment.ParentSegment; parent is not null; parent = parent.ParentSegment)
+        {
+            if (parent is DataSegment data) yield return data;
+        }
+    }
+
+    private static IEnumerable<string> DataNamesBelow(ImmutableArray<NameSegment> segments)
+    {
+        foreach (var segment in segments)
+        {
+            if (segment.DataSegment is { } own)
+            {
+                yield return own.Name;
+                foreach (var name in DataNamesBelow(own.Nested)) yield return name;
+            }
+
+            foreach (var name in DataNamesBelow(segment.Nested)) yield return name;
+        }
     }
 
     private static bool HoldsHandleOf(INavigationData data, string name, string primitive)

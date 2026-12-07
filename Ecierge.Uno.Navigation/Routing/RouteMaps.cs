@@ -111,9 +111,8 @@ namespace Ecierge.Uno.Navigation
                     var dataMap = (INavigationDataMap)serviceProvider.GetRequiredService(
                         dataSegment.DataMap ?? throw new InvalidOperationException($"The data segment '{dataSegment.Name}' has no data map."));
                     var entity = data is INavigationData navData
-                        ? dataMap.GetEntity(navData, dataSegment.Name)
-                        // The route that the entity is part of is the one of the navigator that builds it
-                        : dataMap.CreateEntity(data, data: serviceProvider.GetInstance<INavigationData>());
+                        ? dataMap.GetEntity(navData.AsSeenBy(dataSegment), dataSegment.Name)
+                        : dataMap.CreateEntity(data, data: RouteDataAround(serviceProvider)?.AsSeenBy(dataSegment).Remove(dataSegment.Name));
                     navigationData = navigationData.SetItem(dataSegment.Name, entity);
                     list.Add(new DataSegmentInstance(dataSegment, entity.Primitive, null));
                     AddDefaults(dataSegment);
@@ -140,6 +139,28 @@ namespace Ecierge.Uno.Navigation
                 navigationData = withDefaults;
             }
             return new Routing.Route(list.ToImmutableArray(), navigationData);
+        }
+
+        // The route that an entity is part of is the one of the navigator that builds it and of the navigators around
+        // it, so a view without a view model gives the values too. The data that the view model of the page was created
+        // with adds what no route holds yet; the nearest value of a name wins
+        private static INavigationData? RouteDataAround(IServiceProvider serviceProvider)
+        {
+            var sources = new List<INavigationData?>();
+            for (var navigator = serviceProvider.GetInstance<Navigator>(); navigator is not null; navigator = navigator.Parent)
+            {
+                sources.Add(navigator.Route.Data);
+            }
+
+            sources.Add(serviceProvider.GetInstance<INavigationData>());
+
+            INavigationData around = NavigationData.Empty;
+            foreach (var (name, value) in sources.OfType<INavigationData>().SelectMany(data => data))
+            {
+                if (!around.ContainsKey(name)) around = around.Add(name, value);
+            }
+
+            return around.Count > 0 ? around : null;
         }
 
         /// <summary>
@@ -172,7 +193,7 @@ namespace Ecierge.Uno.Navigation
 
                     var map = (INavigationDataMap)serviceProvider.GetRequiredService(
                         dataSegment.DataMap ?? throw new InvalidOperationException($"The data segment '{dataSegment.Name}' has no data map."));
-                    var entity = map.GetEntity(data, dataSegment.Name);
+                    var entity = map.GetEntity(data.AsSeenBy(dataSegment), dataSegment.Name);
                     data = data.SetItem(dataSegment.Name, entity);
                     steps.Add(new DataSegmentInstance(dataSegment, entity.Primitive, null));
                     segment = dataSegment;

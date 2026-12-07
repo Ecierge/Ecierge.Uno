@@ -409,7 +409,7 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
     /// <param name="data">The data of the route that the entity is part of.</param>
     /// <returns>The handle.</returns>
     public NavigationEntity<TEntity> CreateEntity(string primitive, INavigationData data)
-     => new(primitive, value => LoadEntityAsync(value, data));
+     => new(primitive, value => LoadEntityAsync(value, data)) { Context = data };
 
     /// <summary>
     /// Creates the handle of an entity that is loaded, which reloads it by the loader that gets the data of the route.
@@ -418,7 +418,7 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
     /// <param name="data">The data of the route that the entity is part of.</param>
     /// <returns>The handle.</returns>
     public NavigationEntity<TEntity> CreateEntity(TEntity entity, INavigationData data)
-     => new(ToPrimitive(entity), entity, value => LoadEntityAsync(value, data));
+     => new(ToPrimitive(entity), entity, value => LoadEntityAsync(value, data)) { Context = data };
 
     /// <summary>
     /// Creates the handle of an entity that is being loaded by a task, which loads it again by the loader that gets
@@ -429,7 +429,7 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
     /// <param name="data">The data of the route that the entity is part of.</param>
     /// <returns>The handle.</returns>
     public NavigationEntity<TEntity> CreateEntity(Task<TEntity> task, string primitive, INavigationData data)
-     => new(primitive, task, value => LoadEntityAsync(value, data));
+     => new(primitive, task, value => LoadEntityAsync(value, data)) { Context = data };
 
     INavigationEntity INavigationDataMap.CreateEntity(string primitive) => CreateEntity(primitive);
 
@@ -464,15 +464,16 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
                 case string:
                     break;
                 case TEntity entity when SamePrimitive(ToPrimitive(entity), primitive):
-                    return CreateEntity(entity, data);
+                    return CreateEntity(entity, data.Remove(name));
                 case Task<TEntity> { IsCompletedSuccessfully: true } task when SamePrimitive(ToPrimitive(task.Result), primitive):
-                    return CreateEntity(task.Result, data);
+                    return CreateEntity(task.Result, data.Remove(name));
             }
         }
 
         // The handle remembers the data of the route, so that whenever it loads again it finds an entity that lives
-        // inside a parent from the value alone
-        return CreateEntity(primitive, data);
+        // inside a parent from the value alone. The value that it replaces is left out: a handle that held the one
+        // before it would keep every entity that the region ever showed
+        return CreateEntity(primitive, data.Remove(name));
     }
 
     INavigationEntity INavigationDataMap.GetOrCreateEntity(INavigationData data, string name, string primitive)
@@ -487,9 +488,9 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
         return obj switch
         {
             NavigationEntity<TEntity> handle => handle,
-            string primitive => CreateEntity(primitive, data),
-            TEntity entity => CreateEntity(entity, data),
-            Task<TEntity> { IsCompletedSuccessfully: true } task => CreateEntity(task.Result, data),
+            string primitive => CreateEntity(primitive, data.Remove(name)),
+            TEntity entity => CreateEntity(entity, data.Remove(name)),
+            Task<TEntity> { IsCompletedSuccessfully: true } task => CreateEntity(task.Result, data.Remove(name)),
             _ => throw new NotSupportedException($"Value of type {obj?.GetType().ToString() ?? "null"} is not supported for {name}.")
         };
     }
