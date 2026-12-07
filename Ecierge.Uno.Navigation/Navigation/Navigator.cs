@@ -413,6 +413,7 @@ public abstract class Navigator
                     TryClearContent();
                     ForgetShownStep();
                 });
+                restoreScopedInstances();
                 return new NavigationResult(ex.Message);
             }
         }
