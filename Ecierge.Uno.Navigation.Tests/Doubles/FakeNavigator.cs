@@ -234,6 +234,8 @@ internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
     {
         if (!Dispatcher.HasThreadAccess) throw new InvalidOperationException("The view is read off the thread of the user interface.");
 
+        if (plan.NeverLoads(Region.Segment)) throw new TimeoutException($"The view of '{Region.Segment.Name}' was not loaded.");
+
         if (plan.ChildNavigatorType(Region.Segment) is { } navigatorType)
         {
             Scope.CreateScope(this, Region.Segment, navigatorType);
