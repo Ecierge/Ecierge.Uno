@@ -301,17 +301,37 @@ public sealed class NavigationJournal
     /// <returns><see langword="true"/> if the journal has the entry.</returns>
     public bool TryMoveTo(long id)
     {
-        JournalChangedEventArgs? args;
+        if (!TryMoveQuietlyTo(id, out var change)) return false;
+
+        Announce(change);
+        return true;
+    }
+
+    // Moves as TryMoveTo does and leaves the announcement to the caller, which may hold a lock of its own meanwhile
+    internal bool TryMoveQuietlyTo(long id, out JournalChangedEventArgs? change)
+    {
         lock (gate)
         {
             // Found and moved to under one lock, so that an entry that is dropped meanwhile cannot shift the position
             var index = entries.FindIndex(entry => entry.Id == id);
-            if (index < 0) return false;
-            args = SetPosition(index);
+            change = index < 0 ? null : SetPosition(index);
+            return index >= 0;
         }
+    }
 
-        if (args is not null) Changed?.Invoke(this, args);
-        return true;
+    internal void Announce(JournalChangedEventArgs? change)
+    {
+        if (change is not null) Changed?.Invoke(this, change);
+    }
+
+    // The entry that is a number of entries away from the current one, found together with the position
+    internal JournalEntry? EntryAt(int delta)
+    {
+        lock (gate)
+        {
+            var index = currentIndex + delta;
+            return index >= 0 && index < entries.Count ? entries[index] : null;
+        }
     }
 
     // Called with the gate held; gives what to announce, or null if the position stays

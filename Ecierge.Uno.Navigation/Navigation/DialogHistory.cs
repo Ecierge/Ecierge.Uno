@@ -37,8 +37,9 @@ internal static class DialogHistory
     // The dialog is detached from its parent when this is called, so the route that is shown is the one of the page.
     // The history moves back when the entry before the dialog is that page, as when the dialog was opened over it. A
     // dialog that was opened together with its page, in one navigation, has no entry of the page before it, so the
-    // entry of the dialog is replaced by the page.
-    private static void UpdateHistory(Navigator dialogNavigator)
+    // entry of the dialog is replaced by the page. A dialog that was shown over no page leaves nothing to show, so its
+    // entry goes when it is the only one.
+    internal static void UpdateHistory(Navigator dialogNavigator)
     {
         var options = dialogNavigator.ServiceProvider.GetService<IOptions<NavigationOptions>>()?.Value;
         if (options is null || !options.DialogsInHistory) return;
@@ -57,6 +58,10 @@ internal static class DialogHistory
         else if (!shown.Segments.IsEmpty)
         {
             journal.Record(shown, HistoryMode.Replace);
+        }
+        else if (journal.Entries.Count == 1)
+        {
+            journal.Clear();
         }
     }
 }

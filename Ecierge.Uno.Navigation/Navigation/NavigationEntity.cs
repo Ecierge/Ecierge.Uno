@@ -1,6 +1,7 @@
 namespace Ecierge.Uno.Navigation;
 
 using System;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading.Tasks;
 
@@ -68,6 +69,10 @@ public interface INavigationEntity
     /// failure has loaded the entity, so that the pages that show the entity can read it again. A retry that fails is
     /// not announced.
     /// </summary>
+    /// <remarks>
+    /// Nobody awaits the announcement of a retry, so an exception of a listener is written to the trace there, and the
+    /// other listeners are still told.
+    /// </remarks>
     event EventHandler? Changed;
 }
 
@@ -221,7 +226,22 @@ public sealed class NavigationEntity<TEntity> : INavigationEntity
             if (task != attempt) return;
         }
 
-        Changed?.Invoke(this, EventArgs.Empty);
+        if (Changed is not { } changed) return;
+
+        // Nobody can catch what leaves this method, and the application would end
+        foreach (var listener in Delegate.EnumerateInvocationList(changed))
+        {
+            try
+            {
+                listener(this, EventArgs.Empty);
+            }
+#pragma warning disable CA1031 // Do not catch general exception types
+            catch (Exception ex)
+#pragma warning restore CA1031 // Do not catch general exception types
+            {
+                Trace.TraceError("A listener of the change of {0} failed: {1}", this, ex);
+            }
+        }
     }
 
     Task INavigationEntity.LoadAsync() => GetAsync();
