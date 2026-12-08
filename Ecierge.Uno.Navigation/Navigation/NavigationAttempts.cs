@@ -47,7 +47,13 @@ internal sealed class NavigationAttempts
     private Attempt? opening;
 
     /// <summary>
-    /// Gets the number of the navigation whose page the region shows.
+    /// Takes back a page whose view was not loaded; kept while a newer navigation, which would replace it, is under
+    /// way.
+    /// </summary>
+    private Action? withdrawal;
+
+    /// <summary>
+    /// Gets the number of the navigation whose page the region records as shown.
     /// </summary>
     public long Shown
     {
@@ -116,6 +122,36 @@ internal sealed class NavigationAttempts
     }
 
     /// <summary>
+    /// Asks to take back a page whose view was not loaded. Nothing is asked if a newer navigation has shown its page or
+    /// emptied the region since; what is due is given by <see cref="TakeWithdrawal"/>.
+    /// </summary>
+    /// <param name="shown">The value of <see cref="Shown"/> when the page was recorded.</param>
+    /// <param name="withdraw">Takes the page back.</param>
+    public void Withdraw(long shown, Action withdraw)
+    {
+        lock (gate)
+        {
+            if (shown == succeeded) withdrawal = withdraw;
+        }
+    }
+
+    /// <summary>
+    /// Gets what has to be taken back now. Nothing is due while a navigation that may replace the page is under way.
+    /// </summary>
+    /// <returns>What takes the page back, only once, or <see langword="null"/>.</returns>
+    public Action? TakeWithdrawal()
+    {
+        lock (gate)
+        {
+            if (pending.Count > 0) return null;
+
+            var due = withdrawal;
+            withdrawal = null;
+            return due;
+        }
+    }
+
+    /// <summary>
     /// Marks the start of a navigation.
     /// </summary>
     /// <param name="undo">Puts back what the navigator had before the navigation.</param>
@@ -143,7 +179,11 @@ internal sealed class NavigationAttempts
         Attempt replaced;
         lock (gate)
         {
-            succeeded = Math.Max(succeeded, attempt.Number);
+            if (attempt.Number > succeeded)
+            {
+                succeeded = attempt.Number;
+                withdrawal = null;
+            }
             pending.RemoveAll(other => other.Number <= attempt.Number);
             replaced = page;
             page = attempt;
@@ -209,6 +249,7 @@ internal sealed class NavigationAttempts
         {
             succeeded = ++started;
             pending.Clear();
+            withdrawal = null;
             var replaced = page;
             page = new(succeeded, static () => { });
             return replaced;

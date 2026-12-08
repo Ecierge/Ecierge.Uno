@@ -357,6 +357,7 @@ public abstract class Navigator
         {
             // The navigator keeps the state that it had, so the next navigation does not start from a half done one
             attempts.Abandon(attempt)?.Invoke();
+            await TakeBackUnloadedPageAsync();
             throw;
         }
 
@@ -368,6 +369,9 @@ public abstract class Navigator
         }
         if (result.Success)
         {
+            // The page that the region records now, which a newer navigation may replace while the view loads
+            var shown = attempts.Shown;
+
             // If it is data requests save new request with data load task
             request = result.Request;
             // The route and the name of the segment on the control change together, on the thread of the user
@@ -397,19 +401,21 @@ public abstract class Navigator
             {
                 // The view was not loaded, so the regions inside it do not exist and this region would show the rest of
                 // the route in its place. The step is forgotten, so that the next navigation shows it again, also a
-                // repeat of this one
-                await Dispatcher.EnqueueAsync(() =>
+                // repeat of this one; a newer navigation that has taken the region over keeps what it shows
+                attempts.Withdraw(shown, () =>
                 {
                     TryClearContent();
                     ForgetShownStep();
+                    restoreScopedInstances();
                 });
-                restoreScopedInstances();
+                await TakeBackUnloadedPageAsync();
                 return new NavigationResult(ex.Message);
             }
         }
         else
         {
             attempts.Abandon(attempt)?.Invoke();
+            await TakeBackUnloadedPageAsync();
         }
         return result;
     }
@@ -513,6 +519,14 @@ public abstract class Navigator
         Target?.SetNestedSegmentName(request.NameSegment.Name);
         SetRoute(request);
         return true;
+    }
+
+    /// <summary>
+    /// Removes a page whose view was not loaded, once no navigation that may replace it is under way.
+    /// </summary>
+    private async ValueTask TakeBackUnloadedPageAsync()
+    {
+        if (attempts.TakeWithdrawal() is { } withdraw) await Dispatcher.EnqueueAsync(withdraw);
     }
 
     /// <summary>
