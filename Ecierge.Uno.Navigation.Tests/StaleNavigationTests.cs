@@ -94,6 +94,21 @@ public class StaleNavigationTests
     }
 
     [TestMethod]
+    public async Task A_stale_reset_that_fails_late_must_not_clear_the_history_of_the_routes_after_it()
+    {
+        var time = new ManualTimeProvider();
+        using var host = CreateHost(time);
+        var slow = host.Services.GetRequiredService<IRouteUpdater>().StartNavigation(host.Root, HistoryMode.Reset, NavigationMode.New);
+        time.Advance(StaleAfter + TimeSpan.FromSeconds(1));
+        await host.Root.NavigateRouteAsync(this, "Login");
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+
+        await slow.CompleteAsync(new NavigationFailedResponse(host.Root.ActualRoute, host.Root));
+
+        Assert.AreSequenceEqual(new[] { "Login", "Building/b1/Menu" }, Paths(host), "Expected a reset that failed to record nothing.");
+    }
+
+    [TestMethod]
     public async Task A_stale_navigation_that_ends_late_must_not_be_announced_while_another_navigation_is_open()
     {
         var time = new ManualTimeProvider();
