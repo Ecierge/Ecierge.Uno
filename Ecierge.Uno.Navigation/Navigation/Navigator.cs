@@ -21,6 +21,7 @@ public abstract class Navigator
 {
     private readonly Lazy<ILogger> logger;
     private readonly WeakReference<Navigator?> child = new(null);
+    private readonly NavigationAttempts attempts = new();
 
     /// <summary>
     /// Creates a navigator. A navigator is created by the <see cref="NavigationScope"/> of its region, which provides
@@ -251,7 +252,9 @@ public abstract class Navigator
                 route = parentRoute.Add(segment, primitive, data, request.Route.Data);
                 break;
             case DialogSegmentNavigationRequest dialogRequest:
-                route = parentRoute.Add(dialogRequest.Segment);
+                route = dialogRequest.DataStep is { } value
+                    ? parentRoute.Add(value.DataSegment, value.Primitive, value.Data, request.Route.Data)
+                    : parentRoute.Add(dialogRequest.Segment);
                 break;
             default:
                 throw new NotSupportedException("Unsupported request type");
@@ -290,6 +293,9 @@ public abstract class Navigator
             return NavigationResult.Denied(navigationRuleResult.Reasons);
         }
 
+        // The user can go back or forward while the rules are asked; no page of the navigation that was left is created
+        if (request.Superseded.IsCancellationRequested) return SupersededResult();
+
         if (request is DialogSegmentNavigationRequest dialogRequest && !dialogRequest.Handle)
             return await NavigateDialogAsync(dialogRequest);
 
@@ -300,30 +306,41 @@ public abstract class Navigator
         ChildNavigator = null;
         RequestedRoute = request.Route;
         var restoreScopedInstances = request.Route.ApplyScopedInstanceServices(ServiceProvider);
+        var attempt = attempts.Begin(() =>
+        {
+            RestoreChildNavigator(oldChildNavigator);
+            RequestedRoute = oldRequestedRoute;
+            restoreScopedInstances();
+        });
 
         NavigationResult result;
         try
         {
-            result = await Dispatcher.EnqueueAsync(() => NavigateCoreAsync(request));
+            // Asked again on the thread of the user interface, which the creation of the page may have waited for
+            var queued = request;
+            result = await Dispatcher.EnqueueAsync(() => queued.Superseded.IsCancellationRequested
+                ? new ValueTask<NavigationResult>(SupersededResult())
+                : NavigateCoreAsync(queued));
         }
         catch
         {
             // The navigator keeps the state that it had, so the next navigation does not start from a half done one
-            RestoreChildNavigator(oldChildNavigator);
-            RequestedRoute = oldRequestedRoute;
-            restoreScopedInstances();
+            attempts.Abandon(attempt)?.Invoke();
             throw;
         }
 
-        if (result.IsSkipped)
+        // A page that is shown already changes nothing, so what was prepared for it is put back
+        if (result.IsSkipped && attempts.Abandon(attempt) is { } undo)
         {
-            RestoreChildNavigator(oldChildNavigator);
-            RequestedRoute = oldRequestedRoute;
-            restoreScopedInstances();
+            undo();
             oldChildNavigator?.Route.ApplyScopedInstanceServices(ServiceProvider);
         }
         if (result.Success)
         {
+            // A navigation that was left, and whose page a newer one has replaced, records nothing in the region
+            if (!result.IsSkipped && !attempts.Succeed(attempt) && request.Superseded.IsCancellationRequested)
+                return result;
+
             // If it is data requests save new request with data load task
             request = result.Request;
             if (Target is { } target)
@@ -336,11 +353,12 @@ public abstract class Navigator
         }
         else
         {
-            RestoreChildNavigator(oldChildNavigator);
-            restoreScopedInstances();
+            attempts.Abandon(attempt)?.Invoke();
         }
         return result;
     }
+
+    private static NavigationResult SupersededResult() => new("The navigation was superseded");
 
     // Gives the child navigator back with the route that it shows. Setting ChildNavigator instead would give it the route
     // of this navigator, which loses the pages below it from the route and from the history
@@ -370,6 +388,8 @@ public abstract class Navigator
     {
         if (!TryClearContent()) return false;
 
+        // A navigation that is under way has nothing to put back into a region that was emptied
+        attempts.Overtake();
         ChildNavigator = null;
         Route = Parent?.Route ?? Routing.Route.Empty;
         RequestedRoute = Routing.Route.Empty;
