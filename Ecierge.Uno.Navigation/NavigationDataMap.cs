@@ -67,7 +67,7 @@ public interface INavigationDataMap : INavigationDataMapEntityTypeInfo
     /// Retrieves the entity from the navigation data by name if it is there and loaded: the entity itself, the result
     /// of a task that succeeded, or the entity of a handle that is loaded.
     /// </summary>
-    /// <returns>true if the loaded entity was found, false otherwise.</returns>
+    /// <returns>true if the loaded entity was found, false otherwise, also when the value is of another type.</returns>
     /// <exception cref="ArgumentNullException">
     /// Thrown when <paramref name="data"/> is null.
     /// </exception>
@@ -207,6 +207,15 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
 
     bool INavigationDataMap.TryGetEntity(INavigationData data, string name, out object? value)
     {
+        data = data ?? throw new ArgumentNullException(nameof(data));
+        // A value of another type is not the entity, so a parameter that is optional keeps its default
+        if (data.TryGetValue(name, out var held)
+            && held is not (null or NavigationEntity<TEntity> or string or TEntity or Task<TEntity>))
+        {
+            value = null;
+            return false;
+        }
+
         if (TryGetEntity(data, name, out TEntity? entity) && entity is not null)
         {
             value = entity;
