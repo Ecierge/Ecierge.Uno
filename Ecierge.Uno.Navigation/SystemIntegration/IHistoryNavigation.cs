@@ -2,6 +2,9 @@ namespace Ecierge.Uno.Navigation;
 
 using System.Threading.Tasks;
 
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+
 /// <summary>
 /// What the history of a browser asks of the application when the user moves in it.
 /// </summary>
@@ -37,6 +40,25 @@ internal interface IHistoryNavigation
     /// </param>
     /// <returns><see langword="true"/> if the page is shown.</returns>
     ValueTask<bool> ShowPathAsync(string routePath, Action onSuperseded);
+
+    /// <summary>
+    /// Gets the route of what is shown, as the journal records it.
+    /// </summary>
+    Routing.Route ShownRoute { get; }
+
+    /// <summary>
+    /// Shows a page of the journal again after a move that failed and may have replaced a part of it. The journal is
+    /// not changed.
+    /// </summary>
+    /// <param name="route">The route of the page.</param>
+    /// <returns><see langword="true"/> if the page is shown.</returns>
+    ValueTask<bool> RestoreAsync(Routing.Route route);
+
+    /// <summary>
+    /// Gives up the navigations that are under way, because the user moved to an address that shows no page.
+    /// </summary>
+    /// <returns>A task that completes when they are given up.</returns>
+    ValueTask GiveUpAsync();
 }
 
 /// <summary>
@@ -55,7 +77,11 @@ internal sealed class RootHistoryNavigation(Navigator root) : IHistoryNavigation
 
     public async ValueTask<bool> ShowPathAsync(string routePath, Action onSuperseded)
     {
-        if (!root.TryResolveRoute(routePath, null, out var resolved, out _)) return false;
+        if (!root.TryResolveRoute(routePath, null, out var resolved, out _))
+        {
+            await GiveUpAsync();
+            return false;
+        }
 
         // The entries of the journal stand for the entries of the browser at known distances, which the entry of an
         // unknown address breaks, so the journal starts again with the page of the address. The reset is a navigation of
@@ -67,6 +93,21 @@ internal sealed class RootHistoryNavigation(Navigator root) : IHistoryNavigation
             navigation => ShowAsync(navigation, route, HistoryMode.Reset, NavigationMode.New, onSuperseded),
             supersedes: true)).Success;
     }
+
+    public Routing.Route ShownRoute
+     => root.ServiceProvider.GetRequiredService<IOptions<NavigationOptions>>().Value.DialogsInHistory
+        ? root.ActualRoute
+        : root.ActualRoute.WithoutDialog();
+
+    public async ValueTask<bool> RestoreAsync(Routing.Route route)
+     => (await root.NavigateToAsync(this, route, HistoryMode.Skip, NavigationMode.Refresh)).Success;
+
+    public async ValueTask GiveUpAsync()
+     => await root.RunAsNavigationAsync(
+            HistoryMode.Skip,
+            NavigationMode.New,
+            _ => new(new NavigationSuccessfulResponse(root.ActualRoute, root)),
+            supersedes: true);
 
     private async ValueTask<NavigationResponse> ShowAsync(
         RouteNavigation navigation,

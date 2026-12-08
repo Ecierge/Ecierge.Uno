@@ -59,10 +59,10 @@ In XAML, `NavigateBackAction` and `NavigateForwardAction` go back and forward, a
 
 ## Browser history (WebAssembly)
 
-On WebAssembly the history of the browser follows the journal in both directions, and the address bar shows the route under the base path.
+On WebAssembly the history of the browser follows the journal in both directions, and the address bar shows the route under the base path. A value that is `.` or `..` is written as `*.` or `*..` there, because an address drops a segment of dots.
 
 - A page that is added to the journal is added to the history of the browser. The first page takes the place of the entry the page was loaded with.
-- Back and Forward of the browser show the page of the entry through the navigators, and the journal follows once the page is shown. A page that cannot be shown returns the browser to the current entry. Like Back and Forward of the application they give up the navigations under way; when the application moves while a page of a browser move still opens, the browser returns to the current entry first.
+- Back and Forward of the browser show the page of the entry through the navigators, and the journal follows once the page is shown. A page that cannot be shown returns the browser to the current entry and shows its page again; if that fails too, the history records what is shown. A newer move of the browser does not wait for the page of the older one. Like Back and Forward of the application they give up the navigations under way; when the application moves while a page of a browser move still opens, the browser returns to the current entry first.
 - An entry the application did not make, such as the entry of an earlier run after a reload, is opened from its address, and the history of the application starts anew from it, because the browser stands at a position that the entries of the application cannot be measured from any more.
 - The state of an entry is the object `{ ecierge: token }`, so it does not clash with the dummy entry that Uno keeps for the back button of the system. The library never makes that button visible on WebAssembly.
 - The host of the page has to serve the application for every path. Console does this with the rewrite rule of its static web app.
