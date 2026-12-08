@@ -62,7 +62,11 @@ public class NavigationDataMapTests
                             Name,
                             d[typeof(Building)],
                             true,
-                            new NameSegment("Room", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)]))))
+                            new NameSegment("Room", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])),
+                            new NameSegment(
+                                "Reports",
+                                v[typeof(PageView)],
+                                nested: [new NameSegment("Report", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])) { IsDefault = true }])))
                 ]);
             },
             services =>
@@ -107,6 +111,23 @@ public class NavigationDataMapTests
         var room = await ((NavigationEntity<Room>)route.Data[RoomName]).GetAsync();
 
         Assert.AreEqual("b1", room.BuildingId, "Expected the room to be looked for in the building that is shown.");
+    }
+
+    [TestMethod]
+    [DataRow("Room")]
+    [DataRow("Reports")]
+    public async Task A_handle_made_from_navigation_data_must_get_the_parents_that_are_shown(string page)
+    {
+        using var host = CreateRoomHost([]);
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1", null, out var building, out _), "Expected the route to be read.");
+        await host.Root.NavigateRouteAsync(this, building.Route);
+        var segment = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["Building"].DataSegment![page];
+
+        var route = segment.BuildDefaultRoute(host.Root.LeafNavigator.ServiceProvider, NavigationData.Empty.Add(RoomName, "r1"));
+        var room = await ((NavigationEntity<Room>)route.Data[RoomName]).GetAsync();
+
+        Assert.AreEqual("b1", room.BuildingId, "Expected the room to be looked for in the building that is shown.");
+        Assert.IsFalse(route.Data.ContainsKey(Name), "Expected the route to hold only what was given.");
     }
 
     [TestMethod]
