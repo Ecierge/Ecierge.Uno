@@ -336,6 +336,7 @@ public abstract class Navigator
         {
             // The navigator keeps the state that it had, so the next navigation does not start from a half done one
             attempts.Abandon(attempt)?.Invoke();
+            await TakeBackUnloadedPageAsync();
             throw;
         }
 
@@ -351,6 +352,9 @@ public abstract class Navigator
             if (!result.IsSkipped && !attempts.Succeed(attempt) && request.Superseded.IsCancellationRequested)
                 return result;
 
+            // The page that the region records now, which a newer navigation may replace while the view loads
+            var shown = attempts.Shown;
+
             // If it is data requests save new request with data load task
             request = result.Request;
             if (Target is { } target)
@@ -359,16 +363,40 @@ public abstract class Navigator
                 await Dispatcher.EnqueueAsync(() => target.SetNestedSegmentName(segmentName));
             }
             SetRoute(request);
-            await WaitForVisualTree();
+            try
+            {
+                await WaitForVisualTree();
+            }
+            catch (TimeoutException ex)
+            {
+                // The view was not loaded, so the regions inside it do not exist and this region would show the rest of
+                // the route in its place. The step is forgotten, so that the next navigation shows it again, also a
+                // repeat of this one; a newer navigation that has taken the region over keeps what it shows
+                attempts.Withdraw(shown, () =>
+                {
+                    TryClearContent();
+                    ForgetShownStep();
+                    restoreScopedInstances();
+                });
+                await TakeBackUnloadedPageAsync();
+                return new NavigationResult(ex.Message);
+            }
         }
         else
         {
             attempts.Abandon(attempt)?.Invoke();
+            await TakeBackUnloadedPageAsync();
         }
         return result;
     }
 
     private static NavigationResult SupersededResult() => new("The navigation was superseded");
+
+    // Removes a page whose view was not loaded, once no navigation that may replace it is under way
+    private async ValueTask TakeBackUnloadedPageAsync()
+    {
+        if (attempts.TakeWithdrawal() is { } withdraw) await Dispatcher.EnqueueAsync(withdraw);
+    }
 
     // Gives the child navigator back with the route that it shows. Setting ChildNavigator instead would give it the route
     // of this navigator, which loses the pages below it from the route and from the history
@@ -379,12 +407,26 @@ public abstract class Navigator
         ChildNavigatorChanged?.Invoke(this, new NavigatorChangedEventArgs(current, navigator));
     }
 
-    private ValueTask<NavigationResult> NavigateDialogAsync(DialogSegmentNavigationRequest request)
+    private async ValueTask<NavigationResult> NavigateDialogAsync(DialogSegmentNavigationRequest request)
     {
         var dialogScope = Scope.CreateDialogScope(request.Segment, this);
         var navigator = dialogScope.Region.Navigator;
         request.Handle = true;
-        return navigator.NavigateAsync(request);
+        var isShown = false;
+        try
+        {
+            var result = await navigator.NavigateAsync(request);
+            isShown = result.Success;
+            return result;
+        }
+        finally
+        {
+            // A dialog that is not shown must not stay attached, or it would count as a part of what is shown
+            if (!isShown && navigator is IDialogNavigator dialog)
+            {
+                await Dispatcher.EnqueueAsync(() => new ValueTask(dialog.CloseNavigator()));
+            }
+        }
     }
 
     /// <summary>
@@ -400,11 +442,17 @@ public abstract class Navigator
 
         // A navigation that is under way has nothing to put back into a region that was emptied
         attempts.Overtake();
+        ForgetShownStep();
+        return true;
+    }
+
+    // The region no longer counts as showing anything below the regions that contain it
+    private void ForgetShownStep()
+    {
         ChildNavigator = null;
         Route = Parent?.Route ?? Routing.Route.Empty;
         RequestedRoute = Routing.Route.Empty;
         Target?.ClearNestedSegmentName();
-        return true;
     }
 
     /// <summary>
@@ -441,5 +489,8 @@ public abstract class Navigator
     /// Waits until the content that was just shown is loaded. The default does not wait.
     /// </summary>
     /// <returns>A task that completes when the content is loaded.</returns>
+    /// <exception cref="TimeoutException">
+    /// The content is not loaded in time, which fails the navigation before the segments below it.
+    /// </exception>
     protected virtual ValueTask WaitForVisualTree() => ValueTask.CompletedTask;
 }

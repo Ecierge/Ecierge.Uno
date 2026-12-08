@@ -37,6 +37,17 @@ internal sealed class FakeRegionPlan
     public Func<FakeNavigator, bool> CanClear { get; set; } = _ => false;
 
     /// <summary>
+    /// Gets or sets which views are never loaded, as a view that the platform could not show.
+    /// </summary>
+    public Func<NameSegment, bool> NeverLoads { get; set; } = _ => false;
+
+    /// <summary>
+    /// Gets or sets a function that may give the task that the load of a view takes; a task that fails with a
+    /// <see cref="TimeoutException"/> is a view that was not loaded in time.
+    /// </summary>
+    public Func<NameSegment, Task?>? Loading { get; set; }
+
+    /// <summary>
     /// Gets the requests of all the navigators in the order in which they were navigated.
     /// </summary>
     public List<(FakeNavigator Navigator, NavigationRequest Request)> Navigated { get; } = new();
@@ -97,16 +108,20 @@ internal class FakeNavigator : Navigator
         return true;
     }
 
-    protected override ValueTask WaitForVisualTree()
+    protected override async ValueTask WaitForVisualTree()
     {
+        if (Route.LastNamedSegment?.NameSegment is { } shown)
+        {
+            if (Plan.Loading?.Invoke(shown) is { } loading) await loading;
+            if (Plan.NeverLoads(shown)) throw new TimeoutException($"The view of '{shown.Name}' was not loaded.");
+        }
+
         if (!lastResultWasSkipped
             && Route.LastNamedSegment?.NameSegment is { } segment
             && Plan.ChildNavigatorType(segment) is { } navigatorType)
         {
             Scope.CreateScope(this, segment, navigatorType);
         }
-
-        return ValueTask.CompletedTask;
     }
 }
 
@@ -152,7 +167,12 @@ internal sealed class FakeSelectorNavigator(IServiceProvider serviceProvider) : 
 /// </summary>
 internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
 {
-    public FakeDialogNavigator(IServiceProvider serviceProvider) : base(serviceProvider) { }
+    private readonly FakeRegionPlan plan;
+
+    public FakeDialogNavigator(IServiceProvider serviceProvider) : base(serviceProvider)
+    {
+        plan = serviceProvider.GetRequiredService<FakeRegionPlan>();
+    }
 
     public bool IsOpen { get; private set; }
 
@@ -163,6 +183,11 @@ internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
         IsOpen = true;
         return new(new NavigationResult(request));
     }
+
+    protected override ValueTask WaitForVisualTree()
+        => plan.NeverLoads(Region.Segment)
+            ? throw new TimeoutException($"The view of '{Region.Segment.Name}' was not loaded.")
+            : ValueTask.CompletedTask;
 
     public Task CloseNavigator()
     {

@@ -109,6 +109,91 @@ public class NavigatorOrchestrationTests
     }
 
     [TestMethod]
+    public async Task A_view_that_is_not_loaded_must_fail_the_navigation_before_the_segments_below_it()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        host.Plan.NeverLoads = segment => segment.Name == "Details";
+
+        var response = await host.Root.NavigateRouteAsync(this, "Building/b1/Details/Floors");
+
+        var failed = response as NavigationFailedResponse;
+        Assert.IsNotNull(failed, "Expected the navigation to fail.");
+        Assert.ContainsSingle(failed.Errors, "Expected the reason to be told.");
+        Assert.DoesNotContain(request => request.Request.NameSegment.Name == "Floors", host.Plan.Navigated, "Expected the segment below not to be shown in place of the page.");
+        Assert.IsEmpty(host.Root.Journal.Entries, "Expected the history not to keep a page that was not shown.");
+    }
+
+    [TestMethod]
+    public async Task A_view_that_is_not_loaded_in_time_must_not_remove_the_page_that_replaced_it()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        var load = new TaskCompletionSource();
+        host.Plan.Loading = segment => segment.Name == "Login" ? load.Task : null;
+        var overtaken = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+
+        load.SetException(new TimeoutException("The view of 'Login' was not loaded."));
+        var response = await overtaken;
+
+        Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the view that was not loaded to fail its navigation.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page of the newer navigation to stay.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.Journal.Current?.Path, "Expected the history to keep the page that is shown.");
+    }
+
+    [TestMethod]
+    public async Task A_view_that_is_not_loaded_in_time_must_be_forgotten_when_the_newer_navigation_does_not_happen()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        var load = new TaskCompletionSource();
+        var creation = new TaskCompletionSource();
+        host.Plan.Loading = segment => segment.Name == "Login" ? load.Task : null;
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == TestRoutes.Building ? creation.Task : null;
+        host.Plan.Intercept = (_, request) => request.NameSegment.Name == TestRoutes.Building ? new NavigationResult("No building") : null;
+        var overtaken = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+        var refused = host.Root.NavigateRouteAsync(this, "Building/b1/Menu").AsTask();
+
+        load.SetException(new TimeoutException("The view of 'Login' was not loaded."));
+        await overtaken;
+        creation.SetResult();
+        await refused;
+
+        Assert.AreEqual(string.Empty, host.Root.ActualRoute.ToPath(), "Expected the page whose view was not loaded not to count as shown.");
+    }
+
+    [TestMethod]
+    public async Task A_view_that_is_not_loaded_must_keep_the_entity_of_the_scope()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());
+        var provider = host.RootScope.ServiceProvider;
+        var shown = new Building("b1", "Hall");
+        provider.SetScopedInstance(shown);
+        host.Plan.NeverLoads = segment => segment.Name == TestRoutes.Building;
+
+        await host.Root.NavigateRouteAsync(this, "Building/b2/Menu");
+
+        Assert.AreSame(shown, provider.GetInstance<Building>(), "Expected the page that stays to keep its building.");
+    }
+
+    [TestMethod]
+    [DataRow("Details", DisplayName = "A page whose region did not attach")]
+    [DataRow("Floors", DisplayName = "The last page")]
+    public async Task A_page_that_was_not_loaded_must_be_shown_when_the_navigation_is_repeated(string neverLoaded)
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        host.Plan.NeverLoads = segment => segment.Name == neverLoaded;
+        var failed = await host.Root.NavigateRouteAsync(this, "Building/b1/Details/Floors") as NavigationFailedResponse;
+        Assert.IsNotNull(failed?.Retry, "Expected the navigation to fail and to offer a repeat.");
+        host.Plan.NeverLoads = _ => false;
+        host.Plan.Navigated.Clear();
+
+        var response = await failed.Retry();
+
+        Assert.IsTrue(response.Success, "Expected the repeated navigation to succeed.");
+        Assert.Contains(request => request.Request.NameSegment.Name == neverLoaded, host.Plan.Navigated, "Expected the page that was not loaded to be shown again.");
+        Assert.AreEqual("Building/b1/Details/Floors", host.Root.ActualRoute.ToPath(), "Expected the whole route to be shown.");
+    }
+
+    [TestMethod]
     public async Task A_skipped_navigation_must_keep_the_route_of_the_child_region()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer());
