@@ -52,6 +52,10 @@ using Microsoft.UI.Xaml.Media;
 /// The bar may be anywhere in the window, also outside the navigation regions, for example in the shell: it follows
 /// the root navigator of the window.
 /// </para>
+/// <para>
+/// A route is announced when its navigation has ended. While a navigation waits for an entity the bar already shows
+/// the levels of the pages that are created.
+/// </para>
 /// </remarks>
 [TemplatePart(Name = BreadcrumbBarPartName, Type = typeof(BreadcrumbBar))]
 [TemplateVisualState(GroupName = VisibilityStatesGroupName, Name = ShownStateName)]
@@ -69,6 +73,7 @@ public sealed partial class NavigationBreadcrumbBar : Control
     private BreadcrumbTrail trail = BreadcrumbTrail.Empty;
     private Navigator? root;
     private IRouteNotifier? notifier;
+    private INavigationStatus? status;
     private IStringLocalizer? localizer;
     private BreadcrumbNames? names;
     private ILogger? logger;
@@ -160,6 +165,8 @@ public sealed partial class NavigationBreadcrumbBar : Control
         names = new BreadcrumbNames(services);
         notifier = services.GetService<IRouteNotifier>();
         if (notifier is not null) notifier.RouteChanged += OnRouteChanged;
+        status = navigator.NavigationStatus;
+        status.EntityLoading += OnEntityLoading;
         Rebuild();
     }
 
@@ -168,6 +175,8 @@ public sealed partial class NavigationBreadcrumbBar : Control
         StopWaitingForRootNavigator();
         if (notifier is not null) notifier.RouteChanged -= OnRouteChanged;
         notifier = null;
+        if (status is not null) status.EntityLoading -= OnEntityLoading;
+        status = null;
         foreach (var handle in watched.Keys)
         {
             handle.Changed -= OnEntityChanged;
@@ -188,6 +197,20 @@ public sealed partial class NavigationBreadcrumbBar : Control
         // The notifier serves all the windows of the application
         if (root is null || !ReferenceEquals(e.Region, root.Region)) return;
 
+        RebuildOnUIThread();
+    }
+
+    // The pages above the entity are shown while the navigation waits for it, and the route is not announced yet
+    private void OnEntityLoading(object? sender, NavigationEntityLoadingEventArgs e)
+    {
+        // The status serves all the windows of the application
+        if (root is null || !ReferenceEquals(e.Navigator.RootNavigator, root)) return;
+
+        RebuildOnUIThread();
+    }
+
+    private void RebuildOnUIThread()
+    {
         if (DispatcherQueue.HasThreadAccess) Rebuild();
         else DispatcherQueue.TryEnqueue(Rebuild);
     }
