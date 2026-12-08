@@ -413,9 +413,15 @@ public static class NavigatorExtensions
                 if (entity.IsLoaded) continue;
                 try
                 {
-                    var loading = entity.LoadAsync();
-                    navigator.RaiseEntityLoading(entity, loading);
-                    await loading;
+                    Task loading;
+                    do
+                    {
+                        loading = entity.LoadAsync();
+                        navigator.RaiseEntityLoading(entity, loading);
+                        await loading;
+                    }
+                    // A reload that started meanwhile replaced the attempt, and the pages read the new one
+                    while (!navigation.IsSuperseded && !entity.IsLoaded && !ReferenceEquals(entity.LoadTask, loading));
                 }
 #pragma warning disable CA1031 // Do not catch general exception types
                 catch (Exception ex)
@@ -430,30 +436,47 @@ public static class NavigatorExtensions
             // The user went back or forward meanwhile, so no more pages are created
             if (navigation.IsSuperseded) return Superseded();
 
-            switch (segment)
+            try
             {
-                case NameSegmentInstance nameSegmentInstance:
-                    result = await currentNavigator.NavigateAsync(new NameSegmentNavigationRequest(initiator, nameSegmentInstance.NameSegment, route));
-                    break;
-                case DataSegmentInstance dataSegmentInstance:
-                    // The route holds the handle of the entity, so the navigator creates the page with the shared handle
-                    result = await currentNavigator.NavigateAsync(new PrimitiveDataSegmentNavigationRequest(initiator, dataSegmentInstance.DataSegment, dataSegmentInstance.Primitive, route));
-                    if (result.Success)
-                        route = route with { Data = result.Request.Route.Data };
-                    break;
-                case DialogSegmentInstance dialogSegmentInstance:
-                    var parentSegment =
-                        i > 0 ?
-                        navigatableSegments[i - 1].Segment :
-                        navigator.Region.Segment;
-                    result = await currentNavigator.NavigateAsync(new DialogSegmentNavigationRequest(initiator, dialogSegmentInstance.DialogSegment, parentSegment, route));
-                    // The dialog is attached below the last navigator, and the next navigator must be inside the
-                    // dialog instead of the navigator of the dialog
-                    if (result.Success)
-                        currentNavigator = currentNavigator.LeafNavigator;
-                    break;
-                default:
-                    throw new NotSupportedException("Unknown segment type.");
+                switch (segment)
+                {
+                    case NameSegmentInstance nameSegmentInstance:
+                        result = await currentNavigator.NavigateAsync(
+                            new NameSegmentNavigationRequest(initiator, nameSegmentInstance.NameSegment, route) { Superseded = navigation.Superseded });
+                        break;
+                    case DataSegmentInstance dataSegmentInstance:
+                        // The route holds the handle of the entity, so the navigator creates the page with the shared handle
+                        result = await currentNavigator.NavigateAsync(
+                            new PrimitiveDataSegmentNavigationRequest(initiator, dataSegmentInstance.DataSegment, dataSegmentInstance.Primitive, route) { Superseded = navigation.Superseded });
+                        if (result.Success)
+                            route = route with { Data = result.Request.Route.Data };
+                        break;
+                    case DialogSegmentInstance dialogSegmentInstance:
+                        var parentSegment =
+                            i > 0 ?
+                            navigatableSegments[i - 1].Segment :
+                            navigator.Region.Segment;
+                        result = await currentNavigator.NavigateAsync(
+                            new DialogSegmentNavigationRequest(initiator, dialogSegmentInstance.DialogSegment, parentSegment, route)
+                            {
+                                Superseded = navigation.Superseded,
+                                DataStep = stepIndex + 1 < route.Segments.Length ? route.Segments[stepIndex + 1] as DataSegmentInstance : null
+                            });
+                        // The dialog is attached below the last navigator, and the next navigator must be inside the
+                        // dialog instead of the navigator of the dialog
+                        if (result.Success)
+                            currentNavigator = currentNavigator.LeafNavigator;
+                        break;
+                    default:
+                        throw new NotSupportedException("Unknown segment type.");
+                }
+            }
+#pragma warning disable CA1031 // Do not catch general exception types
+            catch (Exception) when (navigation.IsSuperseded)
+#pragma warning restore CA1031 // Do not catch general exception types
+            {
+                // The failure of a page that the user left is not reported
+                return Superseded();
             }
 
             if (!result.Success)
@@ -476,8 +499,18 @@ public static class NavigatorExtensions
 
             // Child navigator is created after UI is created and attached to a visual tree
             await currentNavigator.WaitForVisualTreeAsync();
-            if (currentNavigator.ChildNavigator is not null)
-                currentNavigator = currentNavigator.ChildNavigator;
+            if (currentNavigator.ChildNavigator is { } childNavigator)
+            {
+                currentNavigator = childNavigator;
+            }
+            else if (i + 1 < navigatableSegments.Length && navigatableSegments[i + 1] is not DialogSegmentInstance)
+            {
+                // The next page would replace this one in its region
+                if (navigation.IsSuperseded) return Superseded();
+                return Failed(
+                    currentNavigator.ActualRoute,
+                    [$"The page '{currentNavigator.ActualRoute.ToPath()}' has no region to show '{navigatableSegments[i + 1].Segment.Name}'"]);
+            }
         }
 
         return navigation.IsSuperseded
