@@ -131,6 +131,19 @@ public class NavigationDataMapTests
     }
 
     [TestMethod]
+    public async Task A_link_below_the_shown_pages_must_load_with_their_handles()
+    {
+        using var host = CreateRoomHost([]);
+        await host.Root.NavigateRouteAsync(this, "Building/b1");
+        var shown = host.Root.ActualRoute.Data[Name];
+
+        await host.Root.NavigateToLinkAsync(this, new Uri("https://console.example.com/Building/b1/Room/r1"));
+        var room = (IRouteBoundEntity)host.Root.ActualRoute.Data[RoomName];
+
+        Assert.AreSame(shown, room.Context![Name], "Expected the loader of the room to get the building that is shown, not one of its own.");
+    }
+
+    [TestMethod]
     public void A_handle_must_not_keep_the_handle_that_it_replaces()
     {
         var map = new RoomMap([]);
