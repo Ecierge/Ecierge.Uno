@@ -42,7 +42,8 @@ internal sealed class FakeRegionPlan
     public Func<NameSegment, bool> NeverLoads { get; set; } = _ => false;
 
     /// <summary>
-    /// Gets or sets a function that may give the task that the load of a view takes.
+    /// Gets or sets a function that may give the task that the load of a view takes; a task that fails with a
+    /// <see cref="TimeoutException"/> is a view that was not loaded in time.
     /// </summary>
     public Func<NameSegment, Task?>? Loading { get; set; }
 
