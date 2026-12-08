@@ -16,7 +16,10 @@ using Windows.UI.Core;
 /// </summary>
 internal static class WindowIntegration
 {
-    private static readonly ConditionalWeakTable<Window, BackButtonSubscription> BackButtons = new();
+    // How to remove what connects a window with the system around it. The sources of the system are one for the whole
+    // process, so a handler that stays when a window gets another root navigator, or is closed, would keep that
+    // navigation alive and drive it
+    private static readonly ConditionalWeakTable<Window, List<Action>> Connections = new();
 
     /// <summary>
     /// Connects the window. It runs before the first navigation, so that the first page is already recorded in the
@@ -28,10 +31,32 @@ internal static class WindowIntegration
         var services = root.ServiceProvider;
         var options = services.GetRequiredService<IOptions<NavigationOptions>>().Value;
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("Ecierge.Uno.Navigation.SystemIntegration");
-        AttachBackButton(root, options, logger);
+        var removals = Reconnect(services.GetInstance<Window>());
+        AttachBackButton(root, options, logger, removals);
     }
 
-    private static void AttachBackButton(Navigator root, NavigationOptions options, ILogger logger)
+    // Removes what connected the window before, and gives the place for the removals of the new connections
+    private static List<Action> Reconnect(Window? window)
+    {
+        var removals = new List<Action>();
+        if (window is null) return removals;
+
+        if (Connections.TryGetValue(window, out var previous)) Disconnect(previous);
+        else window.Closed += (_, _) =>
+        {
+            if (Connections.TryGetValue(window, out var current)) Disconnect(current);
+        };
+        Connections.AddOrUpdate(window, removals);
+        return removals;
+    }
+
+    private static void Disconnect(List<Action> removals)
+    {
+        foreach (var remove in removals) remove();
+        removals.Clear();
+    }
+
+    private static void AttachBackButton(Navigator root, NavigationOptions options, ILogger logger, List<Action> removals)
     {
         // The browser has its own back button, and the history of the browser is the business of its own service
         if (OperatingSystem.IsBrowser()) return;
@@ -71,18 +96,9 @@ internal static class WindowIntegration
 #pragma warning restore CA1031 // Do not catch general exception types
         }
 
-        // The manager of the system is one for the whole process, so the handler of a window whose root navigator is
-        // replaced, or that is closed, is removed: it would keep that navigation alive and go back in it
-        var window = root.ServiceProvider.GetInstance<Window>();
-        if (window is not null && BackButtons.TryGetValue(window, out var previous)) previous.Dispose();
-
 #pragma warning disable CA2000 // Dispose objects before losing scope
         var subscription = new BackButtonSubscription(root.Journal, root.Dispatcher, Listen);
 #pragma warning restore CA2000 // Dispose objects before losing scope
-        if (window is not null)
-        {
-            BackButtons.AddOrUpdate(window, subscription);
-            window.Closed += (_, _) => subscription.Dispose();
-        }
+        removals.Add(subscription.Dispose);
     }
 }
