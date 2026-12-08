@@ -60,6 +60,51 @@ public class ByNameNavigationViewItemSelector : ItemSelector<NavigationView>
 }
 
 /// <summary>
+/// Connects the back button of a <see cref="NavigationView"/> with the history of the window.
+/// </summary>
+internal static class NavigationViewBackButton
+{
+    /// <summary>
+    /// The button goes back in the history of the window and is enabled while there is a page to go back to.
+    /// </summary>
+    /// <param name="navigator">The navigator of the region of the view.</param>
+    /// <param name="target">The view.</param>
+    public static void Attach(Navigator navigator, NavigationView target)
+    {
+        var journal = navigator.Journal;
+        var dispatcher = navigator.Dispatcher;
+        // The journal lives as long as the window, and the view only as long as its shell, so the journal must not keep it
+        var view = new WeakReference<NavigationView>(target);
+        target.IsBackEnabled = journal.CanGoBack;
+
+        void OnJournalChanged(object? sender, JournalChangedEventArgs e)
+        {
+            if (!view.TryGetTarget(out _))
+            {
+                journal.Changed -= OnJournalChanged;
+                return;
+            }
+
+            dispatcher.TryEnqueue(NavigationDispatcherPriority.Normal, () =>
+            {
+                if (view.TryGetTarget(out var current)) current.IsBackEnabled = journal.CanGoBack;
+            });
+        }
+
+        journal.Changed += OnJournalChanged;
+        // Subscribed in another method: a lambda here would share its closure with OnJournalChanged and so let the
+        // journal keep the navigator, and with it the view
+        GoBackOnRequest(navigator, target);
+    }
+
+    private static void GoBackOnRequest(Navigator navigator, NavigationView target)
+     => target.BackRequested += async (sender, _) =>
+        {
+            if (navigator.Journal.CanGoBack) await navigator.GoBackAsync(sender);
+        };
+}
+
+/// <summary>
 /// Navigates to the segment of the item that the user selects in a <see cref="NavigationView"/>, and selects the
 /// item of the segment that is navigated to.
 /// </summary>
@@ -87,7 +132,7 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
     {
         Type itemSelectorType = NavigationRegion.GetItemSelectorType(Target) ?? typeof(ByNameNavigationViewItemSelector);
         itemSelector = (ItemSelector<NavigationView>)ServiceProvider.GetRequiredService(itemSelectorType);
-        AttachBackButton();
+        NavigationViewBackButton.Attach(this, Target);
         Target.SelectionChanged += async (s, e) =>
         {
             // A selection that a navigation makes is shown by that navigation, so it must not start another one
@@ -146,40 +191,6 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
         Target.SelectedItem = null;
         return true;
     }
-
-    // The back button of the view goes back in the history of the window and is enabled while there is a page to go back to
-    private void AttachBackButton()
-    {
-        var journal = Journal;
-        var dispatcher = Dispatcher;
-        // The journal lives as long as the window, and the view only as long as its shell, so the journal must not keep it
-        var view = new WeakReference<NavigationView>(Target);
-        Target.IsBackEnabled = journal.CanGoBack;
-
-        void OnJournalChanged(object? sender, JournalChangedEventArgs e)
-        {
-            if (!view.TryGetTarget(out _))
-            {
-                journal.Changed -= OnJournalChanged;
-                return;
-            }
-
-            dispatcher.TryEnqueue(NavigationDispatcherPriority.Normal, () =>
-            {
-                if (view.TryGetTarget(out var target)) target.IsBackEnabled = journal.CanGoBack;
-            });
-        }
-
-        journal.Changed += OnJournalChanged;
-        // A method and not a lambda: a lambda here would share its closure with OnJournalChanged and so let the journal
-        // keep the navigator, and with it the view
-        Target.BackRequested += OnBackRequested;
-    }
-
-    private async void OnBackRequested(NavigationView sender, NavigationViewBackRequestedEventArgs args)
-    {
-        if (Journal.CanGoBack) await this.GoBackAsync(sender);
-    }
 }
 
 /// <summary>
@@ -207,6 +218,7 @@ public class NavigationViewContentNavigator : ContentControlNavigatorBase<Naviga
     {
         Type itemSelectorType = NavigationRegion.GetItemSelectorType(Target) ?? typeof(ByNameNavigationViewItemSelector);
         itemSelector = (ItemSelector<NavigationView>)ServiceProvider.GetRequiredService(itemSelectorType);
+        NavigationViewBackButton.Attach(this, Target);
     }
 
     /// <inheritdoc/>

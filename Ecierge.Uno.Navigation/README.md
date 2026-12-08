@@ -47,12 +47,19 @@ Every window has one `NavigationJournal`, a list of the whole routes from the ro
 - The history keeps `NavigationOptions.JournalCapacity` entries.
 - An open dialog is an entry of the history by default, so Back closes it. Closing it with its own buttons moves the history back when the page below it is the entry before it, as when the dialog was opened over that page. A dialog that was opened together with its page, in one navigation, has its entry replaced by the page: the position stays and Forward does not open the dialog again. `NavigationOptions.DialogsInHistory = false` keeps the page below the dialog in the history instead. Closing a dialog with its buttons raises `RouteChanged` either way.
 
+In XAML, `NavigateBackAction` and `NavigateForwardAction` go back and forward, and the attached properties `Navigation.CanGoBack` and `Navigation.CanGoForward` of the content of the window can enable a button. A `NavigationView` goes back from its own back button, whichever of `NavigationViewNavigator` and `NavigationViewContentNavigator` serves it; the button is enabled while the journal has an entry to go back to, and the view shows it when its `IsBackButtonVisible` says so.
+
+## Back button of the system
+
+On Android and iOS the back button of the system goes back in the journal while there is an entry to go back to, and leaves the application otherwise. `NavigationOptions.UseNativeBackButton` turns it on or off explicitly. It is never used on WebAssembly.
+
 ## Options
 
 |Option|Default|Meaning|
 |:--|:--|:--|
 |`DialogsInHistory`|`true`|An open dialog is an entry of the history|
 |`JournalCapacity`|`100`|The number of entries the history keeps|
+|`UseNativeBackButton`|`true` on Android and iOS|The back button of the system goes back in the journal|
 
 The options are bound from the `NavigationOptions` section of the configuration, and the callback of `AddNavigation` adjusts them after that.
 
