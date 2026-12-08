@@ -15,7 +15,11 @@ public partial class MainViewModel : ObservableObject
     private Navigator navigator;
 
 #pragma warning disable MVVMTK0045 // Using [ObservableProperty] on fields is not AOT compatible for WinRT
+    // The buttons that open the second page and the page content control need a name: it is the id of the entity in the route
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(GoToSecond))]
+    [NotifyCanExecuteChangedFor(nameof(GoToPageContentControl))]
+    [NotifyPropertyChangedFor(nameof(HasName))]
     private string? name;
 
     [ObservableProperty]
@@ -49,8 +53,8 @@ public partial class MainViewModel : ObservableObject
         Title = "Main";
         Title += $" - {localizer["ApplicationName"]}";
         Title += $" - {appInfo?.Value?.Environment}";
-        GoToSecond = new AsyncRelayCommand(GoToSecondView);
-        GoToPageContentControl = new AsyncRelayCommand(GoToPageContentControlView);
+        GoToSecond = new AsyncRelayCommand(GoToSecondView, () => HasName);
+        GoToPageContentControl = new AsyncRelayCommand(GoToPageContentControlView, () => HasName);
         UnlockSensitiveData = new AsyncRelayCommand(UnlockSensitiveDataAsync);
         LockSensitiveData = new RelayCommand(LockSensitiveDataNow);
 
@@ -72,8 +76,11 @@ public partial class MainViewModel : ObservableObject
     }
     public string? Title { get; }
 
-    public ICommand GoToSecond { get; }
-    public ICommand GoToPageContentControl { get; }
+    public bool HasName => !string.IsNullOrWhiteSpace(Name);
+
+    public IAsyncRelayCommand GoToSecond { get; }
+
+    public IAsyncRelayCommand GoToPageContentControl { get; }
 
     /// <summary>
     /// Unlocks the sensitive data of the demo; a delay of a second stands for the verification of the user, for example by Windows Hello.
@@ -118,13 +125,11 @@ public partial class MainViewModel : ObservableObject
 
     private async Task GoToSecondView()
     {
-        if (string.IsNullOrWhiteSpace(Name)) return;
-        await navigator.NavigateLocalSegmentAsync(this, "Second", new Entity(Name));
+        await navigator.NavigateLocalSegmentAsync(this, "Second", Entity.FromName(Name!));
     }
     private async Task GoToPageContentControlView()
     {
-        if (string.IsNullOrWhiteSpace(Name)) return;
-        await navigator.NavigateLocalSegmentAsync(this, "PageContentControl", new Entity(Name));
+        await navigator.NavigateLocalSegmentAsync(this, "PageContentControl", Entity.FromName(Name!));
     }
 
 }
