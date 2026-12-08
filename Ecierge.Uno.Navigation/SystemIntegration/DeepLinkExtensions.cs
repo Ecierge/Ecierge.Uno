@@ -43,7 +43,8 @@ public static class DeepLinkExtensions
         if (!root.TryResolveRoute(path, null, out var resolved, out var error))
             return new NavigationFailedResponse(root.ActualRoute, root) { Error = error, Errors = [error.Message] };
 
-        return await root.NavigateToAsync(initiator, WithShownHandles(resolved.Route, root.ActualRoute), historyMode);
+        var route = WithShownHandles(resolved.Route, root.ActualRoute, root.ServiceProvider);
+        return await root.NavigateToAsync(initiator, route, historyMode);
     }
 
     /// <summary>
@@ -51,13 +52,25 @@ public static class DeepLinkExtensions
     /// handles that those pages hold: a handle of its own would load the entity again, and could fail without a
     /// network.
     /// </summary>
-    private static Routing.Route WithShownHandles(Routing.Route route, Routing.Route shown)
+    private static Routing.Route WithShownHandles(Routing.Route route, Routing.Route shown, IServiceProvider serviceProvider)
     {
+        var shared = route.CommonPrefixLength(shown);
         var data = route.Data;
-        foreach (var step in route.Segments.Take(route.CommonPrefixLength(shown)).OfType<DataSegmentInstance>())
+        for (var index = 0; index < route.Segments.Length; index++)
         {
-            var name = step.DataSegment.Name;
-            if (shown.Data.TryGetValue(name, out var held)) data = data.SetItem(name, held);
+            if (route.Segments[index] is not DataSegmentInstance { DataSegment: var segment } step) continue;
+
+            if (index < shared)
+            {
+                if (shown.Data.TryGetValue(segment.Name, out var held)) data = data.SetItem(segment.Name, held);
+            }
+            else if (segment.DataMap is { } mapType)
+            {
+                // The handle that reading the link made holds the handles above it that were replaced just now
+                var map = (INavigationDataMap)serviceProvider.GetRequiredService(mapType);
+                var seen = data.Remove(segment.Name).AsSeenBy(segment, serviceProvider);
+                data = data.SetItem(segment.Name, map.GetOrCreateEntity(seen, segment.Name, step.Primitive));
+            }
         }
 
         return route with { Data = data };
