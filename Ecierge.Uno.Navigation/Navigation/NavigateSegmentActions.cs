@@ -69,6 +69,24 @@ public abstract partial class NavigateSegmentActionBase : DependencyObject
 
 public partial class NavigateLocalSegmentAction : NavigateSegmentActionBase, IAction
 {
+    /// <summary>
+    /// Navigates to the segment through the navigator of the region of the target element, or of the region above it
+    /// when the segment is not nested in that region.
+    /// </summary>
+    /// <exception cref="NavigationRegionMissingException">
+    /// The target element, or the sender, is not in a navigation region.
+    /// </exception>
+    /// <exception cref="Routing.NestedSegmentMissingException">
+    /// The region has no nested segment named <see cref="NavigateSegmentActionBase.SegmentName"/>.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// The segment, or a default segment below it, needs data that <see cref="NavigateSegmentActionBase.SegmentData"/>
+    /// does not give; with no data at all it is an <see cref="ArgumentNullException"/>.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A data map does not support the data.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A data segment has no data map, or a segment has more than one default segment.
+    /// </exception>
     public object? Execute(object sender, object parameter)
     {
         var target = TargetElement ?? sender;
@@ -88,6 +106,25 @@ public partial class NavigateLocalSegmentAction : NavigateSegmentActionBase, IAc
 
 public partial class NavigateNestedSegmentAction : NavigateSegmentActionBase, IAction
 {
+    /// <summary>
+    /// Navigates to a segment that is nested in the segment of the region inside the region of the target element, or
+    /// of the sender when no target is set.
+    /// </summary>
+    /// <exception cref="NavigationRegionMissingException">
+    /// The target element, or the sender, is not in a navigation region.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The content of the region has no region inside it, a data segment has no data map, or a segment has more than
+    /// one default segment.
+    /// </exception>
+    /// <exception cref="Routing.NestedSegmentMissingException">
+    /// The region inside has no nested segment named <see cref="NavigateSegmentActionBase.SegmentName"/>.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// The segment, or a default segment below it, needs data that <see cref="NavigateSegmentActionBase.SegmentData"/>
+    /// does not give; with no data at all it is an <see cref="ArgumentNullException"/>.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A data map does not support the data.</exception>
     public object? Execute(object sender, object parameter)
     {
         var target = TargetElement ?? sender;
@@ -103,6 +140,23 @@ public partial class NavigateNestedSegmentAction : NavigateSegmentActionBase, IA
 
 public partial class NavigateDialogSegmentAction : NavigateSegmentActionBase, IAction
 {
+    /// <summary>
+    /// Opens the dialog of the segment over the page of the target element, or of the sender when no target is set.
+    /// </summary>
+    /// <exception cref="NavigationRegionMissingException">
+    /// The target element, or the sender, is not in a navigation region.
+    /// </exception>
+    /// <exception cref="Routing.NestedSegmentMissingException">
+    /// No region has a dialog named <see cref="NavigateSegmentActionBase.SegmentName"/>.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// The dialog, or a default segment below it, needs data that <see cref="NavigateSegmentActionBase.SegmentData"/>
+    /// does not give; with no data at all it is an <see cref="ArgumentNullException"/>.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A data map does not support the data.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A data segment has no data map, or a segment has more than one default segment.
+    /// </exception>
     public object? Execute(object sender, object parameter)
     {
         var target = TargetElement ?? sender;

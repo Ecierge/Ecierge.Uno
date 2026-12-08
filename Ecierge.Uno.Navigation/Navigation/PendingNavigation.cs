@@ -18,6 +18,9 @@ public interface IPendingNavigation
     /// Sets the route that waits, replacing the one that waited before.
     /// </summary>
     /// <param name="path">The text of the route.</param>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="path"/> is <see langword="null"/>, empty or consists only of white space.
+    /// </exception>
     void Set(string path);
 
     /// <summary>
@@ -43,6 +46,7 @@ internal sealed class PendingNavigation : IPendingNavigation
         }
     }
 
+    /// <inheritdoc />
     public void Set(string path)
     {
         if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("A route that waits has a text.", nameof(path));
