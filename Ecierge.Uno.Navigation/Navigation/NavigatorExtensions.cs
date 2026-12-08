@@ -258,8 +258,8 @@ public static class NavigatorExtensions
     /// </exception>
     /// <exception cref="NestedSegmentMissingException">No region has a dialog of a name that the text gives.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The text starts in a region that has no parent or child region to start in, or has more than one dialog; or a
-    /// data segment has no data map.
+    /// The text starts in a region that has no parent or child region to start in, or has more than one dialog; a data
+    /// segment has no data map; or a dialog has no view, or no navigator is registered for its view.
     /// </exception>
     /// <exception cref="NotSupportedException">A data map does not support a value that the data holds.</exception>
     public static async ValueTask<NavigationResponse> NavigateRouteAsync(
@@ -327,6 +327,10 @@ public static class NavigatorExtensions
     /// <exception cref="ArgumentNullException">
     /// <paramref name="navigator"/> or <paramref name="route"/> is <see langword="null"/>.
     /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// A dialog of the route has no view, or no navigator is registered for its view.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A segment of the route is of a kind that is not known.</exception>
     public static async ValueTask<NavigationResponse> NavigateRouteAsync(
         [NotNull] this Navigator navigator,
         object initiator,
@@ -574,6 +578,10 @@ public static class NavigatorExtensions
     /// <exception cref="ArgumentNullException">
     /// <paramref name="navigator"/> or <paramref name="target"/> is <see langword="null"/>.
     /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// A dialog of the route has no view, or no navigator is registered for its view.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A segment of the route is of a kind that is not known.</exception>
     public static async ValueTask<NavigationResponse> NavigateToAsync(
         [NotNull] this Navigator navigator,
         object initiator,

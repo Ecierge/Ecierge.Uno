@@ -287,8 +287,8 @@ namespace Ecierge.Uno.Navigation.Helpers
 
         /// <summary>Merges two segments of the same name into one that has the nested segments of both.</summary>
         /// <exception cref="InvalidOperationException">
-        /// One of the segments is a dialog, the names differ, only one of the segments has data, the view maps differ,
-        /// or both have data and their data maps differ.
+        /// One of the segments is a dialog, the names differ, only one of the segments has data, both have view maps
+        /// that differ, or both have data and their data maps differ.
         /// </exception>
         public static NameSegment Merge(NameSegment a, NameSegment b)
         {

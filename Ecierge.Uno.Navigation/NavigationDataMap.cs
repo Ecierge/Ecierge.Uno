@@ -116,6 +116,11 @@ public interface INavigationDataMap : INavigationDataMapEntityTypeInfo
     /// </param>
     /// <param name="data">The data of the route that the entity is part of, which the loader gets when the handle loads the entity again.</param>
     /// <returns>The handle.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="value"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="value"/> is a task that has not completed successfully and <paramref name="primitive"/> is not
+    /// given.
+    /// </exception>
     /// <exception cref="NotSupportedException">The value is none of the supported kinds.</exception>
     INavigationEntity CreateEntity(object value, string? primitive = null, INavigationData? data = null);
 

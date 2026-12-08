@@ -282,6 +282,10 @@ public abstract class Navigator
     /// <param name="request">The request to navigate to</param>
     /// <returns>The navigation response (awaitable)</returns>
     /// <exception cref="ArgumentNullException"><paramref name="request"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The request is for a dialog that has no view, or for whose view no navigator is registered. It is thrown, not
+    /// returned as a failed result.
+    /// </exception>
     public async ValueTask<NavigationResult> NavigateAsync(NavigationRequest request)
     {
         request = request ?? throw new ArgumentNullException(nameof(request));
