@@ -3,6 +3,11 @@ namespace Ecierge.Uno.Navigation.Tests;
 using Ecierge.Uno.Navigation;
 using Ecierge.Uno.Navigation.Tests.Doubles;
 
+using Microsoft.Extensions.DependencyInjection;
+
+// Inside Ecierge.Uno, a plain Uno.* name would resolve to the Ecierge.Uno namespace
+using global::Uno.Extensions.Equality;
+
 /// <summary>
 /// How a data map turns what a route holds under the name of a data segment into the handle of the entity, and how it
 /// shares one handle between the pages of the segment.
@@ -17,6 +22,190 @@ public class NavigationDataMapTests
     private BuildingMap Map => new(server);
 
     private static INavigationData DataWith(object value) => NavigationData.Empty.Add(Name, value);
+
+    private const string RoomName = "RoomInfo";
+
+    [ImplicitKeys(IsEnabled = false)]
+    private sealed record Room(string BuildingId, string Id);
+
+    /// <summary>A room is found by its id inside the building that the route names before it.</summary>
+    private sealed class RoomMap(List<string> requests) : NavigationDataMap<Room>
+    {
+        public override Task<Room> LoadEntityAsync(string primitive)
+         => throw new InvalidOperationException("A room is found inside a building, so its value alone is not enough.");
+
+        public override Task<Room> LoadEntityAsync(string primitive, INavigationData data)
+        {
+            data.TryGetValue(Name, out var building);
+            var buildingId = ((INavigationEntity)building!).Primitive;
+            requests.Add($"{buildingId}/{primitive}");
+            return Task.FromResult(new Room(buildingId, primitive));
+        }
+
+        protected override string ToPrimitive(Room entity) => entity.Id;
+    }
+
+    private INavigationData RouteOfBuilding(string buildingId) => DataWith(Map.CreateEntity(buildingId));
+
+    private NavigationTestHost CreateRoomHost(List<string> requests)
+     => NavigationTestHost.Create(
+            (views, data, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                data.Register<BuildingMap>();
+                data.Register<RoomMap>();
+                routes.Register((v, d) => [
+                    new NameSegment(
+                        "Building",
+                        v[typeof(PageView)],
+                        new DataSegment(
+                            Name,
+                            d[typeof(Building)],
+                            true,
+                            new NameSegment("Room", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])),
+                            new NameSegment(
+                                "Reports",
+                                v[typeof(PageView)],
+                                nested: [new NameSegment("Report", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])) { IsDefault = true }])))
+                ]);
+            },
+            services =>
+            {
+                services.AddSingleton(server);
+                services.AddSingleton(requests);
+            });
+
+    [TestMethod]
+    public async Task A_handle_must_not_be_reused_inside_another_parent()
+    {
+        using var host = CreateRoomHost([]);
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/Room/r1", null, out var first, out _), "Expected the route to be read.");
+
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b2/Room/r1", first.Route.Data, out var second, out _), "Expected the route to be read.");
+        var room = (NavigationEntity<Room>)second.Route.Data[RoomName];
+
+        Assert.AreNotSame(first.Route.Data[RoomName], room, "Expected a handle of its own.");
+        Assert.AreEqual("b2", (await room.GetAsync()).BuildingId, "Expected the room of the building that the route names.");
+    }
+
+    [TestMethod]
+    public void A_handle_must_be_shared_while_its_parent_is_the_same()
+    {
+        using var host = CreateRoomHost([]);
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/Room/r1", null, out var first, out _), "Expected the route to be read.");
+
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/B1/Room/r1", first.Route.Data, out var second, out _), "Expected the route to be read.");
+
+        Assert.AreSame(first.Route.Data[RoomName], second.Route.Data[RoomName], "Expected the handle of the room to be shared.");
+    }
+
+    [TestMethod]
+    public async Task A_handle_of_a_nested_navigation_must_get_the_parents_that_a_view_without_a_view_model_shows()
+    {
+        using var host = CreateRoomHost([]);
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1", null, out var building, out _), "Expected the route to be read.");
+        await host.Root.NavigateRouteAsync(this, building.Route);
+        var roomSegment = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["Building"].DataSegment!["Room"];
+
+        var route = roomSegment.BuildDefaultRoute(host.Root.LeafNavigator.ServiceProvider, "r1");
+        var room = await ((NavigationEntity<Room>)route.Data[RoomName]).GetAsync();
+
+        Assert.AreEqual("b1", room.BuildingId, "Expected the room to be looked for in the building that is shown.");
+    }
+
+    [TestMethod]
+    [DataRow("Room")]
+    [DataRow("Reports")]
+    public async Task A_handle_made_from_navigation_data_must_get_the_parents_that_are_shown(string page)
+    {
+        using var host = CreateRoomHost([]);
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1", null, out var building, out _), "Expected the route to be read.");
+        await host.Root.NavigateRouteAsync(this, building.Route);
+        var segment = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["Building"].DataSegment![page];
+
+        var route = segment.BuildDefaultRoute(host.Root.LeafNavigator.ServiceProvider, NavigationData.Empty.Add(RoomName, "r1"));
+        var room = await ((NavigationEntity<Room>)route.Data[RoomName]).GetAsync();
+
+        Assert.AreEqual("b1", room.BuildingId, "Expected the room to be looked for in the building that is shown.");
+        Assert.IsFalse(route.Data.ContainsKey(Name), "Expected the route to hold only what was given.");
+    }
+
+    [TestMethod]
+    public void A_handle_must_not_keep_the_handle_that_it_replaces()
+    {
+        var map = new RoomMap([]);
+        var first = map.GetOrCreateEntity(RouteOfBuilding("b1"), RoomName, "r1");
+
+        var second = map.GetOrCreateEntity(RouteOfBuilding("b1").Add(RoomName, first), RoomName, "r2");
+
+        Assert.IsFalse(((IRouteBoundEntity)second).Context!.ContainsKey(RoomName), "Expected the handle not to keep the one before it.");
+    }
+
+    [TestMethod]
+    public async Task A_handle_must_load_with_the_data_of_the_route_it_was_made_in()
+    {
+        var requests = new List<string>();
+        var map = new RoomMap(requests);
+
+        var handle = map.GetOrCreateEntity(RouteOfBuilding("b1"), RoomName, "r1");
+        var room = await handle.GetAsync();
+
+        Assert.AreSequenceEqual(new[] { "b1/r1" }, requests, "Expected the room to be looked for in the building that the route names.");
+        Assert.AreEqual("b1", room.BuildingId, "Expected the loader to have found the building of the route.");
+    }
+
+    [TestMethod]
+    public async Task A_handle_of_an_entity_must_reload_with_the_data_of_the_route_it_was_made_in()
+    {
+        var requests = new List<string>();
+        var map = new RoomMap(requests);
+        var data = RouteOfBuilding("b2").Add(RoomName, new Room("b2", "r5"));
+
+        var handle = map.GetOrCreateEntity(data, RoomName, "r5");
+        Assert.IsTrue(handle.IsLoaded, "Expected the room that the route holds to be loaded without a request.");
+        await handle.ReloadAsync();
+
+        Assert.AreSequenceEqual(new[] { "b2/r5" }, requests, "Expected the reload to look in the building of the route.");
+    }
+
+    [TestMethod]
+    public async Task LoadEntityAsync_by_name_must_pass_the_data_of_the_route()
+    {
+        var requests = new List<string>();
+        var map = (INavigationDataMap)new RoomMap(requests);
+        var data = RouteOfBuilding("b3").Add(RoomName, "r7");
+
+        await map.LoadEntityAsync(data, RoomName);
+
+        Assert.AreSequenceEqual(new[] { "b3/r7" }, requests, "Expected the value of the segment to be loaded inside the building of the route.");
+    }
+
+    [TestMethod]
+    public async Task A_handle_of_a_task_must_reload_with_the_data_of_the_route_it_was_made_in()
+    {
+        var requests = new List<string>();
+        var map = (INavigationDataMap)new RoomMap(requests);
+        var data = RouteOfBuilding("b4");
+        var room = Task.FromResult(new Room("b4", "r2"));
+
+        var withValue = map.CreateEntity(room, "r2", data);
+        var withoutValue = map.CreateEntity(room, data: data);
+        await withValue.ReloadAsync();
+        await withoutValue.ReloadAsync();
+
+        Assert.AreSequenceEqual(new[] { "b4/r2", "b4/r2" }, requests, "Expected both reloads to look in the building of the route.");
+    }
+
+    [TestMethod]
+    public async Task The_loader_with_data_must_load_by_the_value_when_a_map_does_not_override_it()
+    {
+        var map = Map;
+
+        var building = await map.LoadEntityAsync("b9", NavigationData.Empty);
+
+        Assert.AreEqual("b9", building.Id, "Expected a map that needs no data to load by the value.");
+        Assert.AreSequenceEqual(new[] { "b9" }, server.Requests, "Expected one request for the value.");
+    }
 
     [TestMethod]
     public void GetOrCreateEntity_must_reuse_the_handle_of_the_same_value()
@@ -199,6 +388,18 @@ public class NavigationDataMapTests
         var handle = map.CreateLoadedEntity("Hall b1");
 
         Assert.AreEqual("b1", handle.Primitive, "Expected the value that the map writes for the entity.");
+        Assert.IsTrue(handle.IsLoaded, "Expected the entity not to be loaded again.");
+    }
+
+    [TestMethod]
+    public void A_loaded_entity_of_a_string_map_must_keep_the_data_of_its_route()
+    {
+        var map = new HallNameMap();
+        var data = NavigationData.Empty.SetItem("Parent", "p1");
+
+        var handle = map.CreateLoadedEntity("Hall b1", data);
+
+        Assert.AreSame(data, handle.Context, "Expected the handle to belong to the route that it was made for.");
         Assert.IsTrue(handle.IsLoaded, "Expected the entity not to be loaded again.");
     }
 

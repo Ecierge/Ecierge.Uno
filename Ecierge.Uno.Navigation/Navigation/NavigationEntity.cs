@@ -76,15 +76,26 @@ public interface INavigationEntity
     event EventHandler? Changed;
 }
 
+// A handle that remembers the data of the route that it loads its entity with
+internal interface IRouteBoundEntity
+{
+    INavigationData? Context { get; }
+}
+
 /// <summary>
 /// The handle of the entity that a data segment of a route stands for.
 /// </summary>
 /// <typeparam name="TEntity">The type of the entity.</typeparam>
-public sealed class NavigationEntity<TEntity> : INavigationEntity
+public sealed class NavigationEntity<TEntity> : INavigationEntity, IRouteBoundEntity
 {
     private readonly Func<string, Task<TEntity>> loader;
     private readonly object gate = new();
     private Task<TEntity>? task;
+
+    // Set by the data map that gives the loader the data of the route
+    internal INavigationData? Context { get; init; }
+
+    INavigationData? IRouteBoundEntity.Context => Context;
 
     /// <summary>
     /// Creates a handle of an entity that is not loaded yet.

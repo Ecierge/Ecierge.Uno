@@ -339,7 +339,7 @@ public sealed class NavigationScope : IServiceScope, IAsyncDisposable
                     // The handle that the pages above already share is reused for the same value; the load starts
                     // here, when the first page that needs the entity is created
                     var dataMap = (INavigationDataMap)ServiceProvider.GetRequiredService(dataMapType);
-                    var entity = dataMap.GetOrCreateEntity(navData, dataRequest.Segment.Name, dataRequest.RouteDataPrimitive);
+                    var entity = dataMap.GetOrCreateEntity(navData.AsSeenBy(dataRequest.Segment), dataRequest.Segment.Name, dataRequest.RouteDataPrimitive);
                     navData = AddOrUpdateValue(navData, dataRequest.Segment.Name, entity);
                     request = dataRequest.WithDataEntity(entity.LoadTask, navData);
                 }
@@ -359,7 +359,8 @@ public sealed class NavigationScope : IServiceScope, IAsyncDisposable
                     var dataMap = (INavigationDataMap)ServiceProvider.GetRequiredService(taskMapType);
                     try
                     {
-                        var entity = dataMap.CreateEntity(dataRequest.RouteDataTask, dataRequest.RouteDataPrimitive);
+                        var context = navData.AsSeenBy(dataRequest.Segment).Remove(dataRequest.Segment.Name);
+                        var entity = dataMap.CreateEntity(dataRequest.RouteDataTask, dataRequest.RouteDataPrimitive, context);
                         navData = AddOrUpdateValue(navData, dataRequest.Segment.Name, entity);
                         break;
                     }

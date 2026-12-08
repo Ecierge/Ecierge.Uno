@@ -160,7 +160,7 @@ public static class NavigatorExtensions
                     {
                         // The handle that the routes above already hold is shared when the value is the same
                         var map = (INavigationDataMap)navigator.ServiceProvider.GetRequiredService(mapType);
-                        data = data.SetItem(value.Name, map.GetOrCreateEntity(data, value.Name, primitive));
+                        data = data.SetItem(value.Name, map.GetOrCreateEntity(data.AsSeenBy(value), value.Name, primitive));
                     }
 
                     instances.Add(new DataSegmentInstance(value, primitive, null));
