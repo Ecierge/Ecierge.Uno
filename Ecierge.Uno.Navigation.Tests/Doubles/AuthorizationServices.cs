@@ -26,6 +26,18 @@ internal sealed class PredicateAuthorizationService(Func<Routing.Route, bool> is
 }
 
 /// <summary>
+/// Holds the check of the routes that the gate gives a task for, and answers with the result of the task; allows the
+/// others at once.
+/// </summary>
+internal sealed class GatedAuthorizationService(Func<Routing.Route, Task<bool>?> gate) : IAuthorizationService
+{
+    public async ValueTask<NavigationRuleResult> CanNavigateAsync(Routing.Route route)
+     => gate(route) is { } held && !await held ? NavigationRuleResult.Deny("Not allowed") : NavigationRuleResult.Allow();
+
+    public ValueTask<bool> HasPermissionAsync(string permissionName) => ValueTask.FromResult(true);
+}
+
+/// <summary>
 /// Throws on every check, like a rule checker that crashes.
 /// </summary>
 internal sealed class CrashingAuthorizationService : IAuthorizationService

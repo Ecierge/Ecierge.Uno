@@ -25,6 +25,12 @@ internal sealed class FakeRegionPlan
     public Func<FakeNavigator, NavigationRequest, NavigationResult?>? Intercept { get; set; }
 
     /// <summary>
+    /// Gets or sets a function that may hold the creation of a page back until its task ends; a task that fails fails
+    /// the creation.
+    /// </summary>
+    public Func<FakeNavigator, NavigationRequest, Task?>? Hold { get; set; }
+
+    /// <summary>
     /// Gets or sets which navigators can empty their regions. By default none can, as the navigators of the library
     /// that do not override <see cref="Navigator.TryClearContent"/>.
     /// </summary>
@@ -56,10 +62,11 @@ internal class FakeNavigator : Navigator
     /// <summary>Gets the name of the segment that the navigator navigated to last.</summary>
     public string? NavigatedName { get; private set; }
 
-    protected override ValueTask<NavigationResult> NavigateCoreAsync(NavigationRequest request)
+    protected override async ValueTask<NavigationResult> NavigateCoreAsync(NavigationRequest request)
     {
         Requests.Add(request);
         Plan.Navigated.Add((this, request));
+        if (Plan.Hold?.Invoke(this, request) is { } hold) await hold;
 
         // The view model of the page that owns the entity starts loading it, as the real navigator does
         if (request is PrimitiveDataSegmentNavigationRequest dataRequest
@@ -75,7 +82,7 @@ internal class FakeNavigator : Navigator
             NavigatedName = request.NameSegment.Name;
         }
 
-        return new(result);
+        return result;
     }
 
     /// <summary>Gets how many times the region was emptied.</summary>
