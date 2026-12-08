@@ -42,6 +42,12 @@ internal sealed class FakeRegionPlan
     public Func<NameSegment, bool> NeverLoads { get; set; } = _ => false;
 
     /// <summary>
+    /// Gets or sets a function that may give the task that the load of a view takes; a task that fails with a
+    /// <see cref="TimeoutException"/> is a view that was not loaded in time.
+    /// </summary>
+    public Func<NameSegment, Task?>? Loading { get; set; }
+
+    /// <summary>
     /// Gets the requests of all the navigators in the order in which they were navigated.
     /// </summary>
     public List<(FakeNavigator Navigator, NavigationRequest Request)> Navigated { get; } = new();
@@ -102,10 +108,13 @@ internal class FakeNavigator : Navigator
         return true;
     }
 
-    protected override ValueTask WaitForVisualTree()
+    protected override async ValueTask WaitForVisualTree()
     {
-        if (Route.LastNamedSegment?.NameSegment is { } shown && Plan.NeverLoads(shown))
-            throw new TimeoutException($"The view of '{shown.Name}' was not loaded.");
+        if (Route.LastNamedSegment?.NameSegment is { } shown)
+        {
+            if (Plan.Loading?.Invoke(shown) is { } loading) await loading;
+            if (Plan.NeverLoads(shown)) throw new TimeoutException($"The view of '{shown.Name}' was not loaded.");
+        }
 
         if (!lastResultWasSkipped
             && Route.LastNamedSegment?.NameSegment is { } segment
@@ -113,8 +122,6 @@ internal class FakeNavigator : Navigator
         {
             Scope.CreateScope(this, segment, navigatorType);
         }
-
-        return ValueTask.CompletedTask;
     }
 }
 

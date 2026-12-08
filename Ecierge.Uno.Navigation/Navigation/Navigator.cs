@@ -336,6 +336,7 @@ public abstract class Navigator
         {
             // The navigator keeps the state that it had, so the next navigation does not start from a half done one
             attempts.Abandon(attempt)?.Invoke();
+            await TakeBackUnloadedPageAsync();
             throw;
         }
 
@@ -350,6 +351,9 @@ public abstract class Navigator
             // A navigation that was left, and whose page a newer one has replaced, records nothing in the region
             if (!result.IsSkipped && !attempts.Succeed(attempt) && request.Superseded.IsCancellationRequested)
                 return result;
+
+            // The page that the region records now, which a newer navigation may replace while the view loads
+            var shown = attempts.Shown;
 
             // If it is data requests save new request with data load task
             request = result.Request;
@@ -367,24 +371,32 @@ public abstract class Navigator
             {
                 // The view was not loaded, so the regions inside it do not exist and this region would show the rest of
                 // the route in its place. The step is forgotten, so that the next navigation shows it again, also a
-                // repeat of this one
-                await Dispatcher.EnqueueAsync(() =>
+                // repeat of this one; a newer navigation that has taken the region over keeps what it shows
+                attempts.Withdraw(shown, () =>
                 {
                     TryClearContent();
                     ForgetShownStep();
+                    restoreScopedInstances();
                 });
-                restoreScopedInstances();
+                await TakeBackUnloadedPageAsync();
                 return new NavigationResult(ex.Message);
             }
         }
         else
         {
             attempts.Abandon(attempt)?.Invoke();
+            await TakeBackUnloadedPageAsync();
         }
         return result;
     }
 
     private static NavigationResult SupersededResult() => new("The navigation was superseded");
+
+    // Removes a page whose view was not loaded, once no navigation that may replace it is under way
+    private async ValueTask TakeBackUnloadedPageAsync()
+    {
+        if (attempts.TakeWithdrawal() is { } withdraw) await Dispatcher.EnqueueAsync(withdraw);
+    }
 
     // Gives the child navigator back with the route that it shows. Setting ChildNavigator instead would give it the route
     // of this navigator, which loses the pages below it from the route and from the history

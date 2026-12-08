@@ -124,6 +124,43 @@ public class NavigatorOrchestrationTests
     }
 
     [TestMethod]
+    public async Task A_view_that_is_not_loaded_in_time_must_not_remove_the_page_that_replaced_it()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        var load = new TaskCompletionSource();
+        host.Plan.Loading = segment => segment.Name == "Login" ? load.Task : null;
+        var overtaken = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+
+        load.SetException(new TimeoutException("The view of 'Login' was not loaded."));
+        var response = await overtaken;
+
+        Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the view that was not loaded to fail its navigation.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page of the newer navigation to stay.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.Journal.Current?.Path, "Expected the history to keep the page that is shown.");
+    }
+
+    [TestMethod]
+    public async Task A_view_that_is_not_loaded_in_time_must_be_forgotten_when_the_newer_navigation_does_not_happen()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        var load = new TaskCompletionSource();
+        var creation = new TaskCompletionSource();
+        host.Plan.Loading = segment => segment.Name == "Login" ? load.Task : null;
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == TestRoutes.Building ? creation.Task : null;
+        host.Plan.Intercept = (_, request) => request.NameSegment.Name == TestRoutes.Building ? new NavigationResult("No building") : null;
+        var overtaken = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+        var refused = host.Root.NavigateRouteAsync(this, "Building/b1/Menu").AsTask();
+
+        load.SetException(new TimeoutException("The view of 'Login' was not loaded."));
+        await overtaken;
+        creation.SetResult();
+        await refused;
+
+        Assert.AreEqual(string.Empty, host.Root.ActualRoute.ToPath(), "Expected the page whose view was not loaded not to count as shown.");
+    }
+
+    [TestMethod]
     public async Task A_view_that_is_not_loaded_must_keep_the_entity_of_the_scope()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());
