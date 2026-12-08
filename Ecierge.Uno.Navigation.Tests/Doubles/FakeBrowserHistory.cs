@@ -112,12 +112,35 @@ internal sealed class FakeHistoryNavigation : IHistoryNavigation
     /// <summary>Gets or sets a task that a page waits for before it is shown, to hold a navigation back.</summary>
     public Func<Task>? Delay { get; set; }
 
+    /// <summary>Gets the routes of the pages that were shown again after a move that failed.</summary>
+    public List<string> Restored { get; } = new();
+
+    /// <summary>Gets or sets a value that tells whether a page can be shown again.</summary>
+    public bool CanRestore { get; set; } = true;
+
+    /// <inheritdoc />
+    public Routing.Route ShownRoute { get; set; } = Routing.Route.Empty;
+
+    // Cancelled when a newer page is asked for, as the navigators give up the one under way
+    private CancellationTokenSource underWay = new();
+
+    private CancellationToken Supersede()
+    {
+        var previous = underWay;
+        underWay = new();
+        var token = underWay.Token;
+        previous.Cancel();
+        return token;
+    }
+
     /// <inheritdoc />
     public async ValueTask<bool> ShowEntryAsync(JournalEntry entry, NavigationMode mode, Func<bool> onShown, Action onSuperseded)
     {
         Shown.Add($"{mode} {entry.Path}");
+        var superseded = Supersede();
+        using var registration = superseded.Register(onSuperseded);
         if (Delay is { } delay) await delay();
-        if (!CanShowEntry(entry)) return false;
+        if (superseded.IsCancellationRequested || !CanShowEntry(entry)) return false;
 
         onShown();
         return true;
@@ -127,7 +150,23 @@ internal sealed class FakeHistoryNavigation : IHistoryNavigation
     public async ValueTask<bool> ShowPathAsync(string routePath, Action onSuperseded)
     {
         Shown.Add("path " + routePath);
+        var superseded = Supersede();
+        using var registration = superseded.Register(onSuperseded);
         if (Delay is { } delay) await delay();
-        return CanShowPath(routePath);
+        return !superseded.IsCancellationRequested && CanShowPath(routePath);
+    }
+
+    /// <inheritdoc />
+    public ValueTask<bool> RestoreAsync(Routing.Route route)
+    {
+        Restored.Add(route.ToPath());
+        return ValueTask.FromResult(CanRestore);
+    }
+
+    /// <inheritdoc />
+    public ValueTask GiveUpAsync()
+    {
+        Supersede();
+        return ValueTask.CompletedTask;
     }
 }
