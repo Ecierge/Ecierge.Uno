@@ -8,6 +8,12 @@ public abstract partial record NavigationRequest(object Sender, Routing.Route Ro
     public Guid Id { get; } = Guid.NewGuid();
 
     /// <summary>
+    /// Gets the token that is cancelled when the navigation that the request is a step of was superseded. The default
+    /// is never cancelled.
+    /// </summary>
+    internal CancellationToken Superseded { get; init; }
+
+    /// <summary>
     /// Gets the named segment that the request navigates to. For a data segment it is the segment that owns the data.
     /// </summary>
     public abstract NameSegment NameSegment { get; }
@@ -50,7 +56,7 @@ public record PrimitiveDataSegmentNavigationRequest(
     public TaskDataSegmentNavigationRequest WithDataEntity(Task routeDataTask, INavigationData navigationData)
     {
         var route = Route with { Data = navigationData };
-        return new TaskDataSegmentNavigationRequest(Sender, Segment, RouteDataPrimitive, routeDataTask, route);
+        return new TaskDataSegmentNavigationRequest(Sender, Segment, RouteDataPrimitive, routeDataTask, route) { Superseded = Superseded };
     }
 }
 
@@ -72,6 +78,12 @@ public record TaskDataSegmentNavigationRequest(
 public record DialogSegmentNavigationRequest : NavigationRequest
 {
     internal bool Handle { get; set; } = false;
+
+    /// <summary>
+    /// Gets the step of the data of the dialog, or <see langword="null"/> if the dialog has none.
+    /// </summary>
+    internal Routing.DataSegmentInstance? DataStep { get; init; }
+
     public DialogSegment Segment { get; init; }
     public RouteSegment ParentSegment { get; init; }
 

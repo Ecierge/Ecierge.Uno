@@ -3,8 +3,6 @@ namespace Ecierge.Uno.Navigation.Routing;
 using System.Collections.Immutable;
 using System.Diagnostics;
 
-using MoreLinq;
-
 /// <summary>
 /// One step of a route that was navigated or is about to be navigated.
 /// </summary>
@@ -326,7 +324,9 @@ public record Route
     /// <exception cref="InvalidOperationException">The segment is not nested in the last segment of the route.</exception>
     public Route Add(DataSegment segment, string primitive, Task? data = null, INavigationData? navigationData = null)
     {
-        bool isNested = Segments.LastOrDefault()?.Segment.Nested.Contains(segment.ParentNameSegment) ?? true;
+        // A dialog can be shown over any page, so it need not be nested
+        bool isNested = segment.ParentNameSegment is DialogSegment
+            || (Segments.LastOrDefault()?.Segment.Nested.Contains(segment.ParentNameSegment) ?? true);
         if (!isNested) throw new InvalidOperationException("Segment is not nested.");
 
         var segments = Segments.AddRange(
@@ -398,26 +398,36 @@ public record Route
         {
             NameSegmentInstance n => n,
             DialogSegmentInstance d => new NameSegmentInstance(d.DialogSegment),
-            DataSegmentInstance when Segments.Length > 1 => Segments[Segments.Length - 2] as NameSegmentInstance,
+            DataSegmentInstance when Segments.Length > 1 => Segments[Segments.Length - 2] switch
+            {
+                NameSegmentInstance owner => owner,
+                DialogSegmentInstance owner => new NameSegmentInstance(owner.DialogSegment),
+                _ => null
+            },
             _ => null
         };
 
     /// <summary>
-    /// Gets the steps that a navigator is asked to navigate to: a named segment followed by its data segment is one step.
+    /// Gets the steps that a navigator is asked to navigate to: a segment followed by its data segment is one step.
+    /// The step of the data stands for a named segment, and the step of a dialog stands for its data, because a dialog
+    /// is shown by a navigator of its own.
     /// </summary>
     internal ImmutableArray<RouteSegmentInstance> GetNavigatableSegments()
     {
         if (Segments.Length < 2) return Segments;
 
-        var last = Segments.Last();
-        return
-            Segments.Pairwise((current, next) =>
+        var steps = ImmutableArray.CreateBuilder<RouteSegmentInstance>(Segments.Length);
+        for (var i = 0; i < Segments.Length; i++)
+        {
+            var isStoodFor = Segments[i] switch
             {
-                if (next is DataSegmentInstance) return default!;
-                else return current!;
-            })
-            .Where(s => s is not null)
-            .Append(last)
-            .ToImmutableArray();
+                DataSegmentInstance => i > 0 && Segments[i - 1] is DialogSegmentInstance,
+                DialogSegmentInstance => false,
+                _ => i + 1 < Segments.Length && Segments[i + 1] is DataSegmentInstance
+            };
+            if (!isStoodFor) steps.Add(Segments[i]);
+        }
+
+        return steps.ToImmutable();
     }
 }
