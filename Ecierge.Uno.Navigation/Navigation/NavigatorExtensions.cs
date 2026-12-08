@@ -581,7 +581,7 @@ public static class NavigatorExtensions
             : target.Segments[lengthBefore..];
 
         // A dialog that is open must not stay over the pages that change
-        var dialogs = chain.Skip(changed).OfType<IDialogNavigator>().Reverse().ToList();
+        var dialogs = chain.Skip(changed).Where(current => current is IDialogNavigator).Reverse().ToList();
 
         // When the target ends above what is shown, the first region below its pages still shows another page
         var extra = tail.IsEmpty && changed < chain.Count && chain[changed] is not IDialogNavigator
@@ -589,8 +589,8 @@ public static class NavigatorExtensions
                 ? chain[changed]
                 : null;
 
-        // The route is shown already, so nothing changes and nothing is announced
-        if (tail.IsEmpty && dialogs.Count == 0 && extra is null)
+        // The route is shown already, so nothing changes and nothing is announced; a reset still clears the history
+        if (tail.IsEmpty && dialogs.Count == 0 && extra is null && historyMode != HistoryMode.Reset)
             return new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode };
 
         // When every navigator shows its step, or the navigator that has to change is a dialog that was closed, the
@@ -602,8 +602,9 @@ public static class NavigatorExtensions
         // announced once, after both
         return await root.RunAsNavigationAsync(historyMode, mode, async navigation =>
         {
-            // A region that is emptied shows the target, which no page of a navigation is asked about
-            if (extra is not null)
+            // A region that is emptied shows the target, which no page of a navigation is asked about. A dialog that is
+            // closed is gone also when the page behind it is refused, so the rules are asked before it closes
+            if (extra is not null || (dialogs.Count > 0 && !tail.IsEmpty))
             {
                 var rules = await root.IsAllowedToNavigateAsync(target);
                 if (!rules.IsAllowed)
@@ -615,35 +616,55 @@ public static class NavigatorExtensions
                     };
             }
 
-            foreach (var dialog in dialogs)
-            {
-                await dialog.CloseNavigator();
-            }
-
-            // The user went back or forward while the rules were asked or the dialogs closed
+            // The user went back or forward while the rules were asked
             if (navigation.IsSuperseded) return new NavigationSupersededResponse(target, root) { Mode = mode };
 
-            if (tail.IsEmpty)
+            foreach (var dialog in dialogs)
             {
-                // A page that the target does not have must not stay, or the history would show another page than the screen
-                if (extra is not null && !await extra.Dispatcher.EnqueueAsync(() => extra.TryClear()))
+                await ((IDialogNavigator)dialog).CloseNavigator();
+            }
+
+            async ValueTask<NavigationResponse> ShowRestAsync()
+            {
+                // The user went back or forward while the dialogs closed
+                if (navigation.IsSuperseded) return new NavigationSupersededResponse(target, root) { Mode = mode };
+
+                if (tail.IsEmpty)
+                {
+                    // A page that the target does not have must not stay, or the history would show another page than the screen
+                    if (extra is not null && !await extra.Dispatcher.EnqueueAsync(() => extra.TryClear()))
+                        return new NavigationFailedResponse(root.ActualRoute, root)
+                        {
+                            Mode = mode,
+                            Errors = [$"The region that shows '{extra.Route.ToPath()}' cannot be emptied to show '{target.ToPath()}'"]
+                        };
+
+                    return new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode };
+                }
+
+                if (hasNoRegion && !tail[0].IsDialog)
                     return new NavigationFailedResponse(root.ActualRoute, root)
                     {
                         Mode = mode,
-                        Errors = [$"The region that shows '{extra.Route.ToPath()}' cannot be emptied to show '{target.ToPath()}'"]
+                        Errors = [$"The page '{start.Route.ToPath()}' has no region to show '{tail[0].Segment.Name}'"]
                     };
 
-                return new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode };
+                return await start.NavigateRouteAsync(initiator, new Routing.Route(tail, target.Data), historyMode, mode);
             }
 
-            if (hasNoRegion && !tail[0].IsDialog)
-                return new NavigationFailedResponse(root.ActualRoute, root)
+            NavigationResponse? response = null;
+            try
+            {
+                return response = await ShowRestAsync();
+            }
+            finally
+            {
+                // A navigation that failed after a dialog was closed must not leave the history at the dialog
+                if (response is not { Success: true } && !navigation.IsSuperseded)
                 {
-                    Mode = mode,
-                    Errors = [$"The page '{start.Route.ToPath()}' has no region to show '{tail[0].Segment.Name}'"]
-                };
-
-            return await start.NavigateRouteAsync(initiator, new Routing.Route(tail, target.Data), historyMode, mode);
+                    foreach (var dialog in dialogs) DialogHistory.UpdateHistory(dialog);
+                }
+            }
         });
     }
 
@@ -718,13 +739,12 @@ public static class NavigatorExtensions
     {
         var root = (navigator ?? throw new ArgumentNullException(nameof(navigator))).RootNavigator;
         var mode = delta < 0 ? NavigationMode.Back : NavigationMode.Forward;
-        var journal = root.Journal;
-        var entries = journal.Entries;
-        var index = journal.CurrentIndex + delta;
-        if (delta == 0 || index < 0 || index >= entries.Count)
+        // The move starts from a history that has the pages that are shown already
+        await root.ServiceProvider.GetRequiredService<IRouteUpdater>().PublishPendingAsync(root);
+        if (delta == 0 || root.Journal.EntryAt(delta) is not { } entry)
             return new NavigationFailedResponse(root.ActualRoute, root) { Mode = mode, Errors = ["The history has no entry to go to"] };
 
-        return await root.GoToEntryAsync(initiator, entries[index], mode);
+        return await root.GoToEntryAsync(initiator, entry, mode);
     }
 
     // Shows the page of the entry and moves the position of the history to it
@@ -740,8 +760,15 @@ public static class NavigatorExtensions
 
             if (response.Success)
             {
+                // Checked and moved in one step, so that a later move cannot start between them
+                JournalChangedEventArgs? moved = null;
+                var isFound = false;
+                if (!navigation.TryCommit(() => isFound = root.Journal.TryMoveQuietlyTo(entry.Id, out moved)))
+                    return new NavigationSupersededResponse(entry.Route, root) { Mode = mode };
+
+                root.Journal.Announce(moved);
                 // The entry can be dropped while its page is shown, so the page is recorded as a new one then
-                if (!root.Journal.TryMoveTo(entry.Id)) navigation.RecordShownRoute();
+                if (!isFound) navigation.RecordShownRoute();
             }
             else if (response is NavigationFailedResponse failed)
             {
