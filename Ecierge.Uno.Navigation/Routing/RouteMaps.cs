@@ -104,6 +104,8 @@ namespace Ecierge.Uno.Navigation
                 }
             };
             INavigationData navigationData = data as INavigationData ?? NavigationData.Empty;
+            // The loader of an entity also needs the values of the pages around; the route holds only what was given
+            var around = RouteDataAround(serviceProvider);
             if (DataSegment is { } dataSegment)
             {
                 // The data is the value of the segment, or the data of a whole route that has a value for the segment
@@ -117,12 +119,12 @@ namespace Ecierge.Uno.Navigation
                             dataSegment.Name,
                             dataSegment.DataMap is { } mapType
                                 ? ((INavigationDataMap)serviceProvider.GetRequiredService(mapType))
-                                    .CreateEntity(data, data: RouteDataAround(serviceProvider)?.AsSeenBy(dataSegment).Remove(dataSegment.Name))
+                                    .CreateEntity(data, data: around?.AsSeenBy(dataSegment).Remove(dataSegment.Name))
                                 : data
                         );
                     }
 
-                    navigationData = AppendValue(dataSegment, serviceProvider, list, navigationData);
+                    navigationData = AppendValue(dataSegment, serviceProvider, list, navigationData, around);
                     AddDefaults(dataSegment);
                 }
                 else if (dataSegment.IsMandatory)
@@ -141,7 +143,7 @@ namespace Ecierge.Uno.Navigation
             void AddDefaults(RouteSegment segment)
             {
                 var (withDefaults, missing) = AppendDefaultSegments(
-                    segment, parent => parent.Nested.SingleOrDefault(s => s.IsDefault), serviceProvider, list, navigationData
+                    segment, parent => parent.Nested.SingleOrDefault(s => s.IsDefault), serviceProvider, list, navigationData, around
                 );
                 if (missing is not null)
                     throw new ArgumentException($"The data holds no value for the mandatory data segment '{missing.DataSegment!.Name}' of the default segment '{missing.Name}'.", nameof(data));
@@ -149,6 +151,12 @@ namespace Ecierge.Uno.Navigation
             }
             return new Routing.Route(list.ToImmutableArray(), navigationData);
         }
+
+        /// <summary>
+        /// The data over the data around it: a name that both have keeps the value of the first.
+        /// </summary>
+        private static INavigationData Over(INavigationData data, INavigationData? around)
+         => around?.Union(data) ?? data;
 
         /// <summary>
         /// The route that an entity is part of is the one of the navigator that builds it and of the navigators around
@@ -184,6 +192,9 @@ namespace Ecierge.Uno.Navigation
         /// <param name="serviceProvider">The services, which give the data maps.</param>
         /// <param name="steps">The steps of the route, to which the values and the default segments are added.</param>
         /// <param name="data">The data of the route.</param>
+        /// <param name="around">
+        /// The data of the pages around, which the loaders get besides the data of the route and which is not added to it.
+        /// </param>
         /// <returns>
         /// The data of the route with the handles of the entities of the added values, and the segment whose mandatory
         /// data the route does not hold, if there is one.
@@ -193,7 +204,8 @@ namespace Ecierge.Uno.Navigation
             Func<RouteSegment, NameSegment?> defaultOf,
             IServiceProvider serviceProvider,
             List<RouteSegmentInstance> steps,
-            INavigationData data
+            INavigationData data,
+            INavigationData? around = null
         )
         {
             while (true)
@@ -203,7 +215,7 @@ namespace Ecierge.Uno.Navigation
                     if (!data.ContainsKey(dataSegment.Name))
                         return (data, dataSegment.IsMandatory ? owner : null);
 
-                    data = AppendValue(dataSegment, serviceProvider, steps, data);
+                    data = AppendValue(dataSegment, serviceProvider, steps, data, around);
                     segment = dataSegment;
                 }
                 else if (defaultOf(segment) is { } defaultSegment)
@@ -225,6 +237,9 @@ namespace Ecierge.Uno.Navigation
         /// <param name="serviceProvider">The services, which give the data map of the segment.</param>
         /// <param name="steps">The steps of the route, to which the value is added.</param>
         /// <param name="data">The data of the route.</param>
+        /// <param name="around">
+        /// The data of the pages around, which the loader gets besides the data of the route and which is not added to it.
+        /// </param>
         /// <returns>
         /// The data of the route. It holds the handle of the entity, which is loaded when somebody needs the entity, or
         /// the text as it is when the segment has no data map.
@@ -236,7 +251,8 @@ namespace Ecierge.Uno.Navigation
             DataSegment dataSegment,
             IServiceProvider serviceProvider,
             List<RouteSegmentInstance> steps,
-            INavigationData data
+            INavigationData data,
+            INavigationData? around = null
         )
         {
             if (dataSegment.DataMap is not { } mapType)
@@ -248,7 +264,7 @@ namespace Ecierge.Uno.Navigation
             }
 
             var map = (INavigationDataMap)serviceProvider.GetRequiredService(mapType);
-            var entity = map.GetEntity(data.AsSeenBy(dataSegment), dataSegment.Name);
+            var entity = map.GetEntity(Over(data, around).AsSeenBy(dataSegment), dataSegment.Name);
             steps.Add(new DataSegmentInstance(dataSegment, entity.Primitive, null));
             return data.SetItem(dataSegment.Name, entity);
         }

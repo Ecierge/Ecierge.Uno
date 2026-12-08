@@ -75,7 +75,11 @@ public class NavigationDataMapTests
                             Name,
                             d[typeof(Building)],
                             true,
-                            new NameSegment("Room", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)]))))
+                            new NameSegment("Room", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])),
+                            new NameSegment(
+                                "Reports",
+                                v[typeof(PageView)],
+                                nested: [new NameSegment("Report", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])) { IsDefault = true }])))
                 ]);
             },
             services =>
