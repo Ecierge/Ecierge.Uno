@@ -15,10 +15,28 @@ internal sealed class ImmediateDispatcher : INavigationDispatcher
         return true;
     }
 
+    /// <summary>
+    /// Gets or sets a task that the next action waits for, like work that waits in the queue of the thread of the user
+    /// interface.
+    /// </summary>
+    public Task? HoldNextAction { get; set; }
+
     public ValueTask EnqueueAsync(Action action, NavigationDispatcherPriority priority = NavigationDispatcherPriority.Normal)
     {
+        if (HoldNextAction is { } hold)
+        {
+            HoldNextAction = null;
+            return new(RunAfter(hold, action));
+        }
+
         action();
         return ValueTask.CompletedTask;
+    }
+
+    private static async Task RunAfter(Task hold, Action action)
+    {
+        await hold;
+        action();
     }
 
     public ValueTask<T> EnqueueAsync<T>(Func<T> function, NavigationDispatcherPriority priority = NavigationDispatcherPriority.Normal)
