@@ -35,7 +35,13 @@ internal sealed class BrowserHistorySync : IDisposable
     private readonly NavigationOptions options;
     private readonly IHistoryNavigation navigation;
     private readonly ILogger logger;
-    private readonly SemaphoreSlim pops = new(1, 1);
+
+    /// <summary>
+    /// The number of the last move of the user: an older one has nothing to say about the browser any more.
+    /// </summary>
+    private int userMoves;
+    private int pagesUnderWay;
+    private bool isDisposed;
 
     /// <summary>
     /// The browser already shows an entry when the application starts, and the first page takes its place.
@@ -90,11 +96,11 @@ internal sealed class BrowserHistorySync : IDisposable
     /// </summary>
     public void Dispose()
     {
+        isDisposed = true;
         journal.Changed -= OnJournalChanged;
         history.PopState -= OnPopState;
         awaitedToken = null;
         delayedWrites.Clear();
-        pops.Dispose();
     }
 
     private string TokenOf(JournalEntry entry)
@@ -135,6 +141,9 @@ internal sealed class BrowserHistorySync : IDisposable
 
     private void Write(Action write)
     {
+        // A page that was loading when the synchronization ended must not move the browser of the next one
+        if (isDisposed) return;
+
         if (awaitedToken is null) write();
         else delayedWrites.Enqueue(write);
     }
@@ -203,7 +212,8 @@ internal sealed class BrowserHistorySync : IDisposable
     }
 
     /// <summary>
-    /// Follows the browser to the entry it moved to. Moves that arrive while a page is being shown wait for it.
+    /// Follows the browser to the entry it moved to. A move that arrives while a page is being shown gives that page
+    /// up: the browser is at the place of the newer move, so only that move is answered.
     /// </summary>
     /// <param name="e">The entry.</param>
     /// <returns>A task that completes when the application has followed.</returns>
@@ -212,75 +222,104 @@ internal sealed class BrowserHistorySync : IDisposable
         // The answer is not a move of the user, and what waits for it does not wait for a page that is being shown
         if (TryTakeAnswer(e.Token)) return;
 
-        await pops.WaitAsync().ConfigureAwait(true);
-        try
+        var isKnown = TryFindEntry(e.Token, out var entry);
+        var delta = isKnown ? journal.IndexOf(entry.Id) - journal.CurrentIndex : 0;
+        // The echo of a move that the application made itself, unless a page of another entry is on its way
+        if (isKnown && delta == 0 && pagesUnderWay == 0) return;
+
+        var move = ++userMoves;
+        bool IsLatest() => move == userMoves && !isDisposed;
+        // Set when a move of the application gives up the move that is followed here
+        var isGivenUp = false;
+        if (isKnown)
         {
-            // Set when a move of the application gives up the move that is followed here
-            var isSuperseded = false;
-            if (TryFindEntry(e.Token, out var entry))
-            {
-                var delta = journal.IndexOf(entry.Id) - journal.CurrentIndex;
-                // The echo of a move that the application made itself, such as its own Back button
-                if (delta == 0) return;
-
-                // The journal follows inside the navigation that shows the page, so the change of the route is announced
-                // after the journal moved
-                var mode = delta < 0 ? NavigationMode.Back : NavigationMode.Forward;
-                var shown = await ShowAsync(
-                    () => navigation.ShowEntryAsync(
-                        entry,
-                        mode,
-                        () => TryFollow(entry),
-                        () =>
-                        {
-                            // A move of the application is measured from the entry that the journal has, so the browser
-                            // returns there before that move is written to it
-                            isSuperseded = true;
-                            if (journal.Current is { } current) Move(-delta, current);
-                        }
-                    ),
-                    entry.Path
-                ).ConfigureAwait(true);
-                if (!shown && !isSuperseded)
-                {
-                    // The page could not be shown, so the browser returns to the entry that the journal still has
-                    logger.LogWarning("The page {Path} could not be shown, so the browser returns to the current page", entry.Path);
-                    if (journal.Current is { } current) Move(-delta, current);
-                }
-
-                return;
-            }
-
-            // Not an entry of this journal: a reload, an address typed by hand, or an entry of an earlier run
-            if (DeepLinkMapper.ToRoutePath(e.Uri, options) is not { } routePath)
-            {
-                logger.LogDebug("The address {Uri} is not a page of the application", e.Uri);
-                RestoreAddress();
-                return;
-            }
-
-            // A move of the application cannot be measured from an unknown entry, so the journal starts again at once
-            var opened = await ShowAsync(
-                () => navigation.ShowPathAsync(
-                    routePath,
+            // The journal follows inside the navigation that shows the page, so the change of the route is announced
+            // after the journal moved
+            var mode = delta < 0 ? NavigationMode.Back : NavigationMode.Forward;
+            var shown = await ShowAsync(
+                () => navigation.ShowEntryAsync(
+                    entry,
+                    mode,
+                    () => TryFollow(entry),
                     () =>
                     {
-                        isSuperseded = true;
-                        RestoreAddress();
+                        // A newer move of the user left the browser where it wants to be. A move of the application is
+                        // measured from the entry that the journal has, so the browser returns there before that move
+                        // is written to it
+                        if (!IsLatest()) return;
+                        isGivenUp = true;
+                        Return(delta);
                     }
                 ),
-                routePath
+                entry.Path
             ).ConfigureAwait(true);
-            if (!opened && !isSuperseded)
+            if (!shown && !isGivenUp && IsLatest())
             {
-                logger.LogWarning("The page {Path} of the address could not be opened", routePath);
-                RestoreAddress();
+                // The page could not be shown, so the browser returns to the entry that the journal still has
+                logger.LogWarning("The page {Path} could not be shown, so the browser returns to the current page", entry.Path);
+                Return(delta);
+                if (journal.Current is { } current) await RestorePageAsync(current.Route, IsLatest).ConfigureAwait(true);
             }
+
+            return;
         }
-        finally
+
+        // Not an entry of this journal: a reload, an address typed by hand, or an entry of an earlier run
+        if (DeepLinkMapper.ToRoutePath(e.Uri, options) is not { } routePath)
         {
-            pops.Release();
+            logger.LogDebug("The address {Uri} is not a page of the application", e.Uri);
+            await navigation.GiveUpAsync().ConfigureAwait(true);
+            if (IsLatest()) await RestoreAsync(IsLatest).ConfigureAwait(true);
+            return;
         }
+
+        // A move of the application cannot be measured from an unknown entry, so the journal starts again at once
+        var opened = await ShowAsync(
+            () => navigation.ShowPathAsync(
+                routePath,
+                () =>
+                {
+                    if (!IsLatest()) return;
+                    isGivenUp = true;
+                    RestoreAddress();
+                }
+            ),
+            routePath
+        ).ConfigureAwait(true);
+        if (!opened && !isGivenUp && IsLatest())
+        {
+            logger.LogWarning("The page {Path} of the address could not be opened", routePath);
+            await RestoreAsync(IsLatest).ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>
+    /// Moves the browser back to the entry of the journal. A move by nothing would load the application again.
+    /// </summary>
+    private void Return(int delta)
+    {
+        if (delta != 0 && journal.Current is { } current) Move(-delta, current);
+    }
+
+    private async Task RestoreAsync(Func<bool> isLatest)
+    {
+        if (journal.Current is not { } current) return;
+
+        RestoreAddress();
+        await RestorePageAsync(current.Route, isLatest).ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// A move that failed halfway may have replaced a part of the page, so the page of the journal is shown again. When
+    /// that fails too, the history records what is shown instead, so that the address names it.
+    /// </summary>
+    private async Task RestorePageAsync(Routing.Route route, Func<bool> isLatest)
+    {
+        var isRestored = await ShowAsync(() => navigation.RestoreAsync(route), route.ToPath()).ConfigureAwait(true);
+        if (isRestored || !isLatest()) return;
+
+        var shown = navigation.ShownRoute;
+        if (!shown.Segments.IsEmpty) journal.Record(shown, HistoryMode.Replace);
     }
 
     /// <summary>
@@ -289,6 +328,7 @@ internal sealed class BrowserHistorySync : IDisposable
     /// </summary>
     private async Task<bool> ShowAsync(Func<ValueTask<bool>> show, string path)
     {
+        pagesUnderWay++;
 #pragma warning disable CA1031 // Do not catch general exception types
         try
         {
@@ -298,6 +338,10 @@ internal sealed class BrowserHistorySync : IDisposable
         {
             logger.LogError(ex, "The page {Path} failed while it was shown", path);
             return false;
+        }
+        finally
+        {
+            pagesUnderWay--;
         }
 #pragma warning restore CA1031 // Do not catch general exception types
     }
@@ -374,5 +418,5 @@ internal static class BrowserHistoryUrl
     private static string Escape(string segment)
      => segment.StartsWith('!')
         ? "!" + Uri.EscapeDataString(segment[1..])
-        : Uri.EscapeDataString(RoutePath.UnescapeValue(segment));
+        : DeepLinkMapper.EscapeSegment(RoutePath.UnescapeValue(segment));
 }

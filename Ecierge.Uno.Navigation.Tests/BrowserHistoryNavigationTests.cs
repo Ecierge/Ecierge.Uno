@@ -39,6 +39,25 @@ public class BrowserHistoryNavigationTests
     }
 
     [TestMethod]
+    public async Task A_page_that_fails_halfway_must_leave_the_page_that_the_browser_returns_to()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(host, browser);
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        await host.Root.NavigateRouteAsync(this, "Login");
+        host.Plan.Intercept = (_, request) => request.NameSegment.Name == "Menu" ? new NavigationResult("No menu") : null;
+
+        browser.UserGoes(-1);
+        await sync.HandlePopAsync(browser.TakeNextPop());
+        browser.DeliverPops();
+
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the page of the address to be shown again.");
+        Assert.AreEqual("/Login", browser.Paths[browser.Index], "Expected the browser to return to it.");
+        Assert.AreEqual("Login", host.Root.Journal.Current!.Path, "Expected the journal to stay.");
+    }
+
+    [TestMethod]
     public async Task The_back_button_of_the_browser_must_show_the_previous_page_and_keep_the_building_page()
     {
         var (host, layout, browser, sync) = await OpenMenuThenAssets();

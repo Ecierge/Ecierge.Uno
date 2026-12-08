@@ -61,7 +61,7 @@ In XAML, `NavigateBackAction` and `NavigateForwardAction` go back and forward, a
 
 ## Browser history (WebAssembly)
 
-On WebAssembly the history of the browser follows the journal in both directions, and the address bar shows the route under the base path.
+On WebAssembly the history of the browser follows the journal in both directions, and the address bar shows the route under the base path. A value that is `.` or `..` is written as `*.` or `*..` there, because an address drops a segment of dots.
 
 - A page that is added to the journal is added to the history of the browser. The first page takes the place of the entry the page was loaded with. An application that starts at the address of a dialog gets two entries: the page below the dialog takes the place of that entry, and the dialog is added after it, so Back closes the dialog instead of leaving the application.
 - Back and Forward of the browser show the page of the entry through the navigators, and the journal follows once the page is shown. A page that cannot be shown returns the browser to the current entry and shows its page again, unless nothing has changed, so that a dialog over it stays; if that fails too, the history records what is shown. A newer move of the browser does not wait for the page of the older one. Like Back and Forward of the application they give up the navigations under way. When the application moves or opens another page while a page of a browser move still opens, the page of the application stays: the browser returns to the current entry first, or, from an entry that the application did not make, the history starts anew with the current page in the place of that entry.
