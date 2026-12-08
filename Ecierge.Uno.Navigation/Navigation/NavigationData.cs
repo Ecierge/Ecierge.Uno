@@ -8,6 +8,8 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 
+using Ecierge.Uno.Navigation.Routing;
+
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -111,48 +113,143 @@ public class NavigationData : INavigationData
 
 internal static class RouteExtensions
 {
-    private static readonly Type taskType = typeof(Task);
-    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)]
     private static readonly Type genericTaskType = typeof(Task<>);
 
     /// <summary>
     /// Applies scoped instance services from the route's navigation data to the service provider.
     /// </summary>
+    /// <remarks>
+    /// Only an entity that is already loaded is added. A pending or a failed load is never waited for, because a
+    /// wait on the thread of the user interface may never end, and a failed load has no entity. The instances of the
+    /// types of the entities of the route that the scope held before are removed first, so that a page never gets
+    /// the entity of an earlier route while its own one is loading.
+    /// </remarks>
     /// <param name="route">The route to apply scoped instance services from its navigation data.</param>
-    // Task<T>.MakeGenericType and Result property access are safe: Task<T> places no DAM constraints on T,
-    // and Result is a well-known property that is always preserved.
-    [UnconditionalSuppressMessage("Trimming", "IL2055",
-        Justification = "Task<T> imposes no DynamicallyAccessedMembers constraints on T.")]
-    [UnconditionalSuppressMessage("Trimming", "IL2070",
-        Justification = "Task<T>.Result is a well-known property that the trimmer preserves; genericTaskType field is annotated with PublicProperties.")]
-    public static void ApplyScopedInstanceServices(this Routing.Route route, IServiceProvider serviceProvider)
+    /// <param name="serviceProvider">The services of the scope to add the instances to.</param>
+    /// <returns>
+    /// Puts back what the scope held before, for a navigation that did not happen: the pages that stay keep their
+    /// entities.
+    /// </returns>
+    public static Action ApplyScopedInstanceServices(this Routing.Route route, IServiceProvider serviceProvider)
     {
-        var navigationData = route.Data;
         var scopedInstanceOptions = serviceProvider.GetService<IOptions<ScopedInstanceRepositoryOptions>>()?.Value;
         if (scopedInstanceOptions is null)
-            return;
+            return static () => { };
 
-        if (navigationData is not null)
+        var instances = serviceProvider.GetRequiredService<IScopedInstanceRepository>().Instances;
+        var before = new Dictionary<Type, object?>();
+        void Remember(Type type)
         {
-            var typesToClone = scopedInstanceOptions.TypesToClone;
-            foreach (var value in navigationData.Values)
+            if (!before.ContainsKey(type)) before.Add(type, instances.TryGetValue(type, out var held) ? held : null);
+        }
+
+        var typesToClone = scopedInstanceOptions.TypesToClone;
+        foreach (var value in route.Data.Values)
+        {
+            var entityType = value switch
             {
-                Type serviceType = value.GetType();
-                bool isTask = serviceType.IsGenericType && serviceType.IsAssignableTo(taskType);
-                if (isTask && serviceType.GetGenericArguments() is [var argument])
-                    serviceType = argument;
-                if (typesToClone.Contains(serviceType))
-                {
-                    if (isTask)
-                    {
-                        var taskType = genericTaskType.MakeGenericType(serviceType);
-                        var taskValue = taskType.GetProperty("Result")!.GetValue(value, null)!;
-                        serviceProvider.SetScopedInstance(serviceType, taskValue);
-                    }
-                    else
-                        serviceProvider.SetScopedInstance(serviceType, value);
-                }
+                INavigationEntity handle => handle.EntityType,
+                Task task => GetTaskResultType(task),
+                _ => null
+            };
+            if (entityType is not null && typesToClone.Contains(entityType))
+            {
+                Remember(entityType);
+                serviceProvider.RemoveScopedInstance(entityType);
             }
         }
+
+        foreach (var value in route.Data.Values)
+        {
+            switch (value)
+            {
+                case INavigationEntity handle:
+                    if (typesToClone.Contains(handle.EntityType) && handle.TryGetLoadedEntity(out var entity))
+                        serviceProvider.SetScopedInstance(handle.EntityType, entity);
+                    break;
+                case Task task:
+                    if (task.IsCompletedSuccessfully
+                        && TryGetTaskResult(task, out var resultType, out var result)
+                        && typesToClone.Contains(resultType))
+                        serviceProvider.SetScopedInstance(resultType, result);
+                    break;
+                default:
+                    var serviceType = value.GetType();
+                    if (typesToClone.Contains(serviceType))
+                    {
+                        Remember(serviceType);
+                        serviceProvider.SetScopedInstance(serviceType, value);
+                    }
+
+                    break;
+            }
+        }
+
+        return () =>
+        {
+            foreach (var (type, held) in before)
+            {
+                if (held is null) instances.Remove(type);
+                else instances[type] = held;
+            }
+        };
+    }
+
+    /// <summary>
+    /// Makes sure that the data of the route holds the handle of the entity of every data segment of the route, shared
+    /// with the data that already holds one for the same value.
+    /// </summary>
+    /// <remarks>
+    /// A step that carries the task of its entity, as <see cref="Routing.Route.Add(DataSegment, string, Task, INavigationData)"/>
+    /// gives it, gets a handle that loads the entity with that task, unless the data holds a handle for the value already.
+    /// A task of another type is ignored.
+    /// </remarks>
+    /// <param name="route">The route.</param>
+    /// <param name="serviceProvider">The services that give the data maps.</param>
+    /// <returns>The route with the handles in its data.</returns>
+    public static Routing.Route WithEntityHandles(this Routing.Route route, IServiceProvider serviceProvider)
+    {
+        var data = route.Data;
+        foreach (var step in route.Segments.OfType<DataSegmentInstance>())
+        {
+            if (step.DataSegment.DataMap is not { } mapType) continue;
+            var map = (INavigationDataMap)serviceProvider.GetRequiredService(mapType);
+            var name = step.DataSegment.Name;
+            var entity = step.Data is { } task && GetTaskResultType(task) == map.EntityType && !HoldsHandleOf(data, name, step.Primitive)
+                ? map.CreateEntity(task, step.Primitive)
+                : map.GetOrCreateEntity(data, name, step.Primitive);
+            data = data.SetItem(name, entity);
+        }
+
+        return ReferenceEquals(data, route.Data) ? route : route with { Data = data };
+    }
+
+    private static bool HoldsHandleOf(INavigationData data, string name, string primitive)
+     => data.TryGetValue(name, out var value)
+        && value is INavigationEntity entity
+        && string.Equals(entity.Primitive, primitive, StringComparison.OrdinalIgnoreCase);
+
+    // An async method returns a task of a private subclass of Task<T>, so the base types are searched
+    private static Type? GetTaskType(Task task)
+    {
+        for (var type = task.GetType(); type is not null; type = type.BaseType)
+        {
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == genericTaskType) return type;
+        }
+
+        return null;
+    }
+
+    private static Type? GetTaskResultType(Task task) => GetTaskType(task)?.GetGenericArguments()[0];
+
+    // Task<T>.Result is a well-known property that the trimmer preserves; the task is completed, so reading it does not wait.
+    [UnconditionalSuppressMessage("Trimming", "IL2075",
+        Justification = "Task<T>.Result is a well-known property that the trimmer preserves.")]
+    private static bool TryGetTaskResult(Task task, [NotNullWhen(true)] out Type? resultType, [NotNullWhen(true)] out object? result)
+    {
+        var type = GetTaskType(task);
+        resultType = type?.GetGenericArguments()[0];
+        result = type?.GetProperty("Result")?.GetValue(task);
+        return resultType is not null && result is not null;
     }
 }

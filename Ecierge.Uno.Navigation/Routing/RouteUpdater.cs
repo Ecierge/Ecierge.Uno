@@ -1,72 +1,301 @@
 namespace Ecierge.Uno.Navigation;
 
-using Ecierge.Uno.Navigation.Regions;
+using System;
+using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 
 using Microsoft.Extensions.Logging;
-using Microsoft.UI.Xaml.Controls;
+using Microsoft.Extensions.Options;
 
-using System.Globalization;
-using System.Text;
-
+/// <summary>
+/// Announces that the route of a window changed. It is raised once for a whole navigation of a route, however many
+/// navigators took part in it, and after the history was updated. A navigation that was superseded is not announced.
+/// </summary>
 public interface IRouteNotifier
 {
+    /// <summary>
+    /// Raised when the navigation of a route has ended.
+    /// </summary>
     event EventHandler<RouteChangedEventArgs> RouteChanged;
 }
 
+/// <summary>
+/// Follows the navigations of routes, so that the history is updated and the change is announced once for the
+/// outermost of the navigations that overlap.
+/// </summary>
 internal interface IRouteUpdater
 {
-    void StartNavigation(Navigator navigator, Regions.NavigationRegion region, NavigationRequest request);
+    /// <summary>
+    /// Marks the start of the navigation of a route.
+    /// </summary>
+    /// <param name="navigator">The navigator that the navigation was started on.</param>
+    /// <param name="historyMode">What the navigation does to the history, when it is the outermost one.</param>
+    /// <param name="mode">How the navigation was started.</param>
+    /// <param name="supersedes">
+    /// Whether the navigations that have not ended are given up, as when the user goes back while a page loads.
+    /// </param>
+    /// <returns>The navigation, which has to be completed.</returns>
+    RouteNavigation StartNavigation(Navigator navigator, HistoryMode historyMode, NavigationMode mode, bool supersedes = false);
 
-    void EndNavigation(Navigator navigator, Regions.NavigationRegion region, NavigationRequest request, NavigationResponse? response);
+    /// <summary>
+    /// Records and announces the navigations that have ended and still wait for the thread of the user interface, so
+    /// that what reads the history afterwards sees the pages that are shown.
+    /// </summary>
+    /// <param name="navigator">Any navigator of the window.</param>
+    /// <returns>A task that completes when none waits.</returns>
+    ValueTask PublishPendingAsync(Navigator navigator);
+}
+
+/// <summary>
+/// A navigation of a route that is in progress.
+/// </summary>
+internal sealed class RouteNavigation
+{
+    private readonly RouteNotifier notifier;
+    private readonly Navigator root;
+    private readonly RouteNotifier.RootState state;
+    private readonly RouteNotifier.Overlap overlap;
+
+    internal RouteNavigation(
+        RouteNotifier notifier,
+        Navigator root,
+        RouteNotifier.RootState state,
+        RouteNotifier.Overlap overlap,
+        HistoryMode historyMode,
+        bool decides)
+    {
+        this.notifier = notifier;
+        this.root = root;
+        this.state = state;
+        this.overlap = overlap;
+        HistoryMode = historyMode;
+        Decides = decides;
+    }
+
+    /// <summary>Gets what the navigation does to the history when it decides.</summary>
+    internal HistoryMode HistoryMode { get; }
+
+    /// <summary>Gets whether the navigation decides for the ones that overlap it: it started first.</summary>
+    internal bool Decides { get; }
+
+    /// <summary>
+    /// Gets the token that is cancelled when the navigation is superseded: the user went back or forward in the history
+    /// before it ended. A superseded navigation creates no more pages, and records and announces nothing.
+    /// </summary>
+    public CancellationToken Superseded => overlap.Superseded.Token;
+
+    /// <summary>
+    /// Gets a value that tells whether the navigation was superseded.
+    /// </summary>
+    public bool IsSuperseded => Superseded.IsCancellationRequested;
+
+    /// <summary>
+    /// Makes the end of the navigations record the route that is shown, also when they would record nothing.
+    /// </summary>
+    public void RecordShownRoute() => notifier.RecordShownRoute(state, overlap);
+
+    /// <summary>
+    /// Makes a change that only a navigation that was not superseded may make. No move can supersede the navigation
+    /// while the change is made, so the change must not call code of others.
+    /// </summary>
+    /// <param name="change">The change.</param>
+    /// <returns><see langword="false"/> if the navigation was superseded and the change was not made.</returns>
+    public bool TryCommit(Action change) => notifier.TryCommit(state, overlap, change);
+
+    /// <summary>
+    /// Marks the end of the navigation. When it is the outermost one, the history is updated and the change is
+    /// announced on the thread of the user interface.
+    /// </summary>
+    /// <param name="response">The outcome of the navigation.</param>
+    /// <returns>A task that completes when the change was announced.</returns>
+    public ValueTask CompleteAsync(NavigationResponse response) => notifier.CompleteAsync(this, root, state, overlap, response);
 }
 
 internal class RouteNotifier : IRouteNotifier, IRouteUpdater
 {
+    // The navigations of a window that overlap: the history is updated and the change announced when the last one ends
+    internal sealed class Overlap
+    {
+        public int Depth;
+        public HistoryMode HistoryMode;
+        public bool HasDecisionFailed;
+        public bool MustRecordShownRoute;
+        public (NavigationResponse Response, HistoryMode HistoryMode)? Success;
+        public readonly CancellationTokenSource Superseded = new();
+    }
+
+    // What the end of the navigations records and announces, read when the last one ended
+    internal sealed record Publication(
+        Overlap Overlap,
+        NavigationResponse Response,
+        HistoryMode HistoryMode,
+        Routing.Route Route,
+        Navigator Leaf);
+
+    internal sealed class RootState
+    {
+        public Overlap Current = new();
+        public readonly Queue<Publication> Pending = new();
+    }
+
+    private readonly ILogger logger;
+    private readonly IOptions<NavigationOptions> options;
+    private readonly ConditionalWeakTable<Navigator, RootState> states = new();
+
     public event EventHandler<RouteChangedEventArgs>? RouteChanged;
 
-    private ILogger Logger { get; }
-
-    public RouteNotifier(ILogger<RouteNotifier> logger) => Logger = logger;
-
-    private readonly IDictionary<Guid, StringBuilder> navigationSegments = new Dictionary<Guid, StringBuilder>();
-    private readonly IDictionary<Guid, int> runningNavigations = new Dictionary<Guid, int>();
-
-    public void StartNavigation(Navigator navigator, Regions.NavigationRegion region, NavigationRequest request)
+    public RouteNotifier(ILogger<RouteNotifier> logger, IOptions<NavigationOptions> options)
     {
-        var id = request.Id;
-        if (!runningNavigations.TryGetValue(id, out var count) ||
-            count == 0)
+        this.logger = logger;
+        this.options = options;
+    }
+
+    public RouteNavigation StartNavigation(Navigator navigator, HistoryMode historyMode, NavigationMode mode, bool supersedes = false)
+    {
+        var root = navigator.RootNavigator;
+        var state = states.GetValue(root, _ => new RootState());
+        Overlap overlap;
+        Overlap? superseded = null;
+        bool decides;
+        lock (state)
         {
-            runningNavigations[id] = 1;
-            navigationSegments[id] = new StringBuilder().AppendLine(CultureInfo.InvariantCulture, $"[{id}] Navigation Start");
-            PerformanceTimer.Start(Logger, LogLevel.Trace, id);
+            // Also when none is under way: one that has ended may still wait to be recorded
+            if (supersedes)
+            {
+                superseded = state.Current;
+                state.Current = new Overlap();
+            }
+
+            // Navigations can overlap: a page may start another one while it is created, and a command may start one
+            // from any thread. The outermost one decides what happens to the history.
+            overlap = state.Current;
+            decides = overlap.Depth++ == 0;
+            if (decides)
+            {
+                overlap.HistoryMode = historyMode;
+                overlap.HasDecisionFailed = false;
+                overlap.MustRecordShownRoute = false;
+                overlap.Success = null;
+            }
         }
-        else
+
+        // Outside of the lock, because whoever follows the token runs now
+        superseded?.Superseded.Cancel();
+        return new RouteNavigation(this, root, state, overlap, historyMode, decides);
+    }
+
+    internal void RecordShownRoute(RootState state, Overlap overlap)
+    {
+        lock (state)
         {
-            runningNavigations[id] = runningNavigations[id] + 1;
-        }
-        if (Logger.IsEnabled(LogLevel.Trace))
-        {
-            //navigationSegments[id].AppendLine(CultureInfo.InvariantCulture, $"[{id} - {PerformanceTimer.Split(id).TotalMilliseconds}] {navigator.GetType().Name} - {region.Segment.Name ?? "unnamed"} - {request.Route} {(request.Route.IsInternal ? "(internal)" : "")}");
+            overlap.MustRecordShownRoute = true;
         }
     }
 
-    public void EndNavigation(Navigator navigator, Regions.NavigationRegion region, NavigationRequest request, NavigationResponse? response)
+    internal bool TryCommit(RootState state, Overlap overlap, Action change)
     {
-        var id = request.Id;
-        runningNavigations[id] = runningNavigations[id] - 1;
-
-        if (runningNavigations[id] == 0)
+        lock (state)
         {
-            var elapsed = PerformanceTimer.Stop(Logger, LogLevel.Trace, id);
-            if (Logger.IsEnabled(LogLevel.Trace))
-            {
-                navigationSegments[id].AppendLine(CultureInfo.InvariantCulture, $"[{id} - {elapsed.TotalMilliseconds}] Navigation End");
-                Logger.LogTraceMessage($"Post-navigation (summary):\n{navigationSegments[id]}");
-            }
-            navigationSegments.Remove(id);
-            RouteChanged?.Invoke(this, new RouteChangedEventArgs(region, null/*response?.Navigator*/));
+            if (overlap != state.Current) return false;
+            change();
+            return true;
         }
+    }
+
+    internal async ValueTask CompleteAsync(RouteNavigation navigation, Navigator root, RootState state, Overlap overlap, NavigationResponse response)
+    {
+        // Read now: the publication can wait for the thread of the user interface while another navigation changes
+        // the page
+        var leaf = root.LeafNavigator;
+        var route = leaf.Route;
+        lock (state)
+        {
+            if (navigation.Decides && !response.Success) overlap.HasDecisionFailed = true;
+            if (response.Success) overlap.Success = (response, navigation.HistoryMode);
+            // Navigations that were superseded record and announce nothing
+            if (--overlap.Depth > 0 || overlap != state.Current) return;
+
+            // A navigation that failed decides nothing for the others, such as a reset whose handler of the failure
+            // goes elsewhere: the one that ends last decides for itself then
+            var historyMode = overlap.HasDecisionFailed ? navigation.HistoryMode : overlap.HistoryMode;
+            // A page that was shown meanwhile is not lost when the one that ends last failed
+            if (!response.Success && overlap.Success is { } success)
+            {
+                response = success.Response;
+                if (overlap.HasDecisionFailed) historyMode = success.HistoryMode;
+            }
+
+            if (historyMode == HistoryMode.Skip && overlap.MustRecordShownRoute) historyMode = HistoryMode.Push;
+            state.Pending.Enqueue(new Publication(overlap, response, historyMode, route, leaf));
+        }
+
+        try
+        {
+            await root.Dispatcher.EnqueueAsync(() => PublishPending(root, state));
+        }
+        catch (Exception ex)
+        {
+            // Whoever listens to the change must not break the navigation that has already happened
+            logger.LogError(ex, "Failed to announce the change of the route");
+        }
+    }
+
+    public ValueTask PublishPendingAsync(Navigator navigator)
+    {
+        var root = navigator.RootNavigator;
+        if (!states.TryGetValue(root, out var state)) return default;
+        lock (state)
+        {
+            if (state.Pending.Count == 0) return default;
+        }
+
+        return root.Dispatcher.EnqueueAsync(() => PublishPending(root, state));
+    }
+
+    // Publishes the ones that wait, the oldest first. Whoever gets the thread of the user interface publishes them all,
+    // so the history keeps the order in which the navigations ended
+    private void PublishPending(Navigator root, RootState state)
+    {
+        while (true)
+        {
+            Publication? publication;
+            lock (state)
+            {
+                if (!state.Pending.TryDequeue(out publication)) return;
+                // A move in the history gave it up while it waited
+                if (publication.Overlap != state.Current) continue;
+            }
+
+            try
+            {
+                Publish(root, publication);
+            }
+            catch (Exception ex)
+            {
+                // Whoever listens to the change must not break the navigation that has already happened
+                logger.LogError(ex, "Failed to announce the change of the route");
+            }
+        }
+    }
+
+    private void Publish(Navigator root, Publication publication)
+    {
+        var response = publication.Response;
+        if (response.Success && publication.HistoryMode != HistoryMode.Skip)
+        {
+            var route = publication.Route;
+            if (!options.Value.DialogsInHistory) route = route.WithoutDialog();
+            if (!route.Segments.IsEmpty)
+            {
+                root.Journal.Record(route, publication.HistoryMode);
+            }
+        }
+
+        if (logger.IsEnabled(LogLevel.Trace))
+        {
+            logger.LogTrace("Route changed to {Route}, navigation {Success}", publication.Route.ToPath(), response.Success ? "succeeded" : "failed");
+        }
+
+        RouteChanged?.Invoke(this, new RouteChangedEventArgs(root.Region, publication.Leaf) { Response = response });
     }
 }
-
