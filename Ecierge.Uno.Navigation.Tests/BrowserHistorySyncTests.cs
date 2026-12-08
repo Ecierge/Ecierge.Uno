@@ -1,0 +1,470 @@
+namespace Ecierge.Uno.Navigation.Tests;
+
+using Ecierge.Uno.Navigation;
+using Ecierge.Uno.Navigation.Tests.Doubles;
+
+using Microsoft.Extensions.Logging.Abstractions;
+
+/// <summary>
+/// The browser history and the journal, kept in step: what the application records the browser records, and a move of
+/// the user in the browser shows the page of the entry.
+/// </summary>
+[TestClass, UnitTestCategory, NavigationTestCategory]
+public class BrowserHistorySyncTests
+{
+    public TestContext TestContext { get; set; } = null!;
+
+    private readonly NavigationJournal journal = new();
+    private readonly FakeHistoryNavigation navigation = new();
+
+    private static Routing.Route RouteOf(string name) => Routing.Route.Empty.Add(new NameSegment(name));
+
+    private BrowserHistorySync Start(FakeBrowserHistory browser, NavigationOptions? options = null)
+     => new(journal, browser, options ?? new NavigationOptions(), navigation, NullLogger.Instance);
+
+    private void Visit(params string[] names)
+    {
+        foreach (var name in names) journal.Record(RouteOf(name), HistoryMode.Push);
+    }
+
+    [TestMethod]
+    public void The_first_page_must_replace_the_entry_the_browser_started_with()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+
+        Visit("A");
+
+        Assert.AreSequenceEqual(new[] { "replace /A" }, browser.Log, "Expected the page the application starts with to take the place of the entry it was loaded at.");
+        Assert.AreSequenceEqual(new[] { "/A" }, browser.Paths, "Expected the browser to hold one entry.");
+    }
+
+    [TestMethod]
+    public void The_next_pages_must_be_added_to_the_browser_history()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+
+        Visit("A", "B", "C");
+
+        Assert.AreSequenceEqual(new[] { "/A", "/B", "/C" }, browser.Paths, "Expected an entry for every page, so that Back and Forward work.");
+        Assert.AreEqual(2, browser.Index, "Expected the browser to be at the last page.");
+    }
+
+    [TestMethod]
+    public void A_page_that_replaces_another_must_replace_its_entry()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+        Visit("Login");
+
+        journal.Record(RouteOf("Home"), HistoryMode.Replace);
+
+        Assert.AreSequenceEqual(new[] { "/Home" }, browser.Paths, "Expected Back not to lead to the login page.");
+    }
+
+    [TestMethod]
+    public void The_page_after_a_cleared_journal_must_take_the_place_of_the_current_entry()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+        Visit("A", "Login");
+
+        journal.Clear();
+        journal.Record(RouteOf("Home"), HistoryMode.Replace);
+
+        Assert.AreSequenceEqual(new[] { "/A", "/Home" }, browser.Paths, "Expected the browser, which cannot forget entries, to replace the current one.");
+    }
+
+    [TestMethod]
+    public void The_address_must_be_written_under_the_base_path_with_escaped_values()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser, new NavigationOptions { BasePath = "/console/" });
+        var data = new DataSegment("BuildingInfo", null, true);
+        _ = new NameSegment("Building", null, data);
+
+        journal.Record(Routing.Route.Empty.Add(data, "a b"), HistoryMode.Push);
+
+        Assert.AreSequenceEqual(new[] { "/console/Building/a%20b" }, browser.Paths, "Expected the address to be under the base path and the value to be escaped.");
+    }
+
+    [TestMethod]
+    public void A_move_of_the_journal_must_move_the_browser_and_ignore_the_echo()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+        Visit("A", "B");
+
+        journal.Move(-1);
+        browser.DeliverPops();
+
+        Assert.AreEqual(0, browser.Index, "Expected the browser to follow the in-app Back button.");
+        Assert.IsEmpty(navigation.Shown, "Expected the pop that the move caused not to show a page again.");
+        Assert.AreEqual(0, journal.CurrentIndex, "Expected the journal to stay where the application moved it.");
+    }
+
+    [TestMethod]
+    public void A_page_that_follows_a_move_must_be_written_after_the_browser_has_moved()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+        Visit("A", "B");
+
+        journal.Move(-1);
+        Visit("C");
+        Assert.AreSequenceEqual(new[] { "replace /A", "push /B", "go -1" }, browser.Log, "Expected the new page to wait for the browser.");
+        browser.DeliverPops();
+
+        Assert.AreSequenceEqual(new[] { "/A", "/C" }, browser.Paths, "Expected the new page after the entry that the application went back to.");
+        Assert.AreEqual(1, browser.Index, "Expected the browser to be at the new page.");
+        Assert.IsEmpty(navigation.Shown, "Expected the answer of the browser not to show a page.");
+    }
+
+    [TestMethod]
+    public async Task A_move_that_the_browser_does_not_answer_must_not_hold_the_writes_back_for_ever()
+    {
+        var browser = new FakeBrowserHistory { IgnoresMoves = true };
+        using var sync = new BrowserHistorySync(journal, browser, new NavigationOptions(), navigation, NullLogger.Instance)
+        {
+            MoveTimeout = TimeSpan.FromMilliseconds(20)
+        };
+        Visit("A", "B");
+
+        journal.Move(-1);
+        Visit("C");
+        for (var attempt = 0; attempt < 250 && browser.Log.Count < 4; attempt++) await Task.Delay(20, TestContext.CancellationToken);
+
+        Assert.AreEqual("push /C", browser.Log[^1], "Expected the page to be written when the browser did not answer.");
+    }
+
+    [TestMethod]
+    public void A_restored_address_must_start_the_journal_again_with_the_page_that_is_shown()
+    {
+        var browser = new FakeBrowserHistory(("/Building/b1/Assets", null));
+        using var sync = Start(browser);
+        Visit("A", "B");
+        navigation.CanShowPath = _ => false;
+
+        browser.UserGoes(-2);
+        browser.DeliverPops();
+
+        Assert.AreEqual("B", Assert.ContainsSingle(journal.Entries, "Expected one entry.").Path, "Expected the page that is shown.");
+        Assert.IsFalse(journal.CanGoBack, "Expected no entry that the browser cannot move to.");
+        Assert.AreEqual("/B", browser.Paths[browser.Index], "Expected the address of the page that is shown.");
+    }
+
+    [TestMethod]
+    public void A_user_going_back_in_the_browser_must_show_the_page_and_move_the_journal_without_writing_back()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+        Visit("A", "B", "C");
+        browser.Log.Clear();
+
+        browser.UserGoes(-1);
+        browser.DeliverPops();
+
+        Assert.AreSequenceEqual(new[] { "Back B" }, navigation.Shown, "Expected the page of the entry to be shown.");
+        Assert.AreEqual(1, journal.CurrentIndex, "Expected the journal to follow the browser.");
+        Assert.IsEmpty(browser.Log, "Expected the move of the journal not to be written back to the browser.");
+    }
+
+    [TestMethod]
+    public void A_user_going_forward_in_the_browser_must_show_the_page_of_the_entry()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+        Visit("A", "B", "C");
+        browser.UserGoes(-2);
+        browser.DeliverPops();
+        navigation.Shown.Clear();
+
+        browser.UserGoes(1);
+        browser.DeliverPops();
+
+        Assert.AreSequenceEqual(new[] { "Forward B" }, navigation.Shown, "Expected the forward page to be shown.");
+        Assert.AreEqual(1, journal.CurrentIndex, "Expected the journal to follow the browser.");
+    }
+
+    [TestMethod]
+    public void A_user_going_several_entries_back_must_show_the_page_of_the_entry_reached()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+        Visit("A", "B", "C");
+
+        browser.UserGoes(-2);
+        browser.DeliverPops();
+
+        Assert.AreSequenceEqual(new[] { "Back A" }, navigation.Shown, "Expected only the page that was reached to be shown.");
+        Assert.AreEqual(0, journal.CurrentIndex, "Expected the journal to follow the browser over both entries.");
+    }
+
+    [TestMethod]
+    public void A_page_that_cannot_be_shown_must_return_the_browser_to_the_current_entry()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+        Visit("A", "B", "C");
+        navigation.CanShowEntry = _ => false;
+
+        browser.UserGoes(-1);
+        browser.DeliverPops();
+        browser.DeliverPops();
+
+        Assert.AreEqual(2, journal.CurrentIndex, "Expected the journal to stay at the page that is shown.");
+        Assert.AreEqual(2, browser.Index, "Expected the browser to return to the page that is shown.");
+        Assert.ContainsSingle(navigation.Shown, "Expected the return not to be taken for a new move.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_throws_while_it_is_shown_must_return_the_browser_to_the_current_entry()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+        Visit("A", "B", "C");
+        navigation.CanShowEntry = _ => throw new InvalidOperationException("The view cannot be created");
+
+        browser.UserGoes(-1);
+        await sync.HandlePopAsync(browser.TakeNextPop());
+        browser.DeliverPops();
+
+        Assert.AreEqual(2, journal.CurrentIndex, "Expected the journal to stay at the page that is shown.");
+        Assert.AreEqual(2, browser.Index, "Expected the browser to return to the page that is shown, as when the page is refused.");
+        Assert.ContainsSingle(navigation.Shown, "Expected the return not to be taken for a new move.");
+    }
+
+    [TestMethod]
+    public async Task A_page_of_an_address_that_throws_while_it_is_opened_must_restore_the_address_of_the_current_page()
+    {
+        var browser = new FakeBrowserHistory(("/Building/b1/Assets", null));
+        using var sync = Start(browser);
+        Visit("A");
+        navigation.CanShowPath = _ => throw new InvalidOperationException("The view cannot be created");
+
+        browser.UserGoes(-1);
+        await sync.HandlePopAsync(browser.TakeNextPop());
+
+        Assert.AreEqual("/A", browser.Paths[browser.Index], "Expected the address bar not to show a page that failed.");
+        Assert.AreEqual(0, journal.CurrentIndex, "Expected the journal not to move.");
+    }
+
+    [TestMethod]
+    public void An_entry_the_application_did_not_make_must_be_opened_from_its_address()
+    {
+        var browser = new FakeBrowserHistory(("/Building/b1/Assets", null));
+        using var sync = Start(browser);
+        Visit("A");
+
+        browser.UserGoes(-1);
+        browser.DeliverPops();
+
+        Assert.AreSequenceEqual(new[] { "path Building/b1/Assets" }, navigation.Shown, "Expected the page of the address to be opened, as the journal knows nothing of the entry.");
+    }
+
+    [TestMethod]
+    public void An_entry_of_an_earlier_run_must_be_opened_from_its_address()
+    {
+        var browser = new FakeBrowserHistory(("/Building/b1/Menu", "an-earlier-run:3"));
+        using var sync = Start(browser);
+        Visit("A");
+
+        browser.UserGoes(-1);
+        browser.DeliverPops();
+
+        Assert.AreSequenceEqual(new[] { "path Building/b1/Menu" }, navigation.Shown, "Expected the entries of an earlier run to be told from the entries of this one.");
+    }
+
+    [TestMethod]
+    public void An_entry_that_left_the_journal_must_be_opened_from_its_address()
+    {
+        var browser = new FakeBrowserHistory();
+        var tiny = new NavigationJournal(2);
+        using var sync = new BrowserHistorySync(tiny, browser, new NavigationOptions(), navigation, NullLogger.Instance);
+        foreach (var name in new[] { "A", "B", "C" }) tiny.Record(RouteOf(name), HistoryMode.Push);
+
+        browser.UserGoes(-2);
+        browser.DeliverPops();
+
+        Assert.AreSequenceEqual(new[] { "path A" }, navigation.Shown, "Expected an entry that the journal dropped to be opened from the address, not to fail.");
+    }
+
+    [TestMethod]
+    public void An_address_that_is_not_a_page_of_the_application_must_be_ignored()
+    {
+        var browser = new FakeBrowserHistory(("/", null));
+        using var sync = Start(browser);
+        Visit("A");
+
+        browser.UserGoes(-1);
+        browser.DeliverPops();
+
+        Assert.IsEmpty(navigation.Shown, "Expected the root of the site, which names no page, not to be opened.");
+        Assert.AreEqual(0, journal.CurrentIndex, "Expected the journal not to move.");
+        Assert.AreSequenceEqual(new[] { "/A" }, browser.Paths[^1..], "Expected the address bar to show the page that is shown again.");
+    }
+
+    [TestMethod]
+    public void A_page_of_an_address_that_cannot_be_opened_must_restore_the_address_of_the_current_page()
+    {
+        var browser = new FakeBrowserHistory(("/Building/b1/Assets", null));
+        using var sync = Start(browser);
+        Visit("A");
+        navigation.CanShowPath = _ => false;
+
+        browser.UserGoes(-1);
+        browser.DeliverPops();
+
+        Assert.AreSequenceEqual(new[] { "path Building/b1/Assets" }, navigation.Shown, "Expected the page of the address to be tried.");
+        Assert.AreEqual("/A", browser.Paths[browser.Index], "Expected the address bar not to show a page that is not shown, for example one the rules refuse.");
+        Assert.AreEqual(0, journal.CurrentIndex, "Expected the journal not to move.");
+    }
+
+    // The first page that is asked for waits, the next ones are shown at once
+    private TaskCompletionSource HoldFirstPage()
+    {
+        var release = new TaskCompletionSource();
+        var asked = 0;
+        navigation.Delay = () => ++asked == 1 ? release.Task : Task.CompletedTask;
+        return release;
+    }
+
+    [TestMethod]
+    public async Task A_newer_move_of_the_browser_must_not_wait_for_the_page_that_loads()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+        Visit("A", "B", "C", "D");
+        browser.Log.Clear();
+        var release = HoldFirstPage();
+        navigation.CanShowEntry = entry => entry.Path != "B";
+        browser.UserGoes(-2);
+        var first = sync.HandlePopAsync(browser.TakeNextPop());
+
+        browser.UserGoes(-1);
+        await sync.HandlePopAsync(browser.TakeNextPop());
+        release.SetResult();
+        await first;
+
+        Assert.AreSequenceEqual(new[] { "Back B", "Back A" }, navigation.Shown, "Expected the newer page to be asked for at once.");
+        Assert.AreEqual(0, journal.CurrentIndex, "Expected the journal at the last entry the user reached.");
+        Assert.IsEmpty(browser.Log, "Expected the page that was left not to move the browser.");
+    }
+
+    [TestMethod]
+    public async Task Returning_to_the_shown_entry_must_give_up_the_page_that_loads()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+        Visit("A", "B", "C");
+        browser.Log.Clear();
+        var release = HoldFirstPage();
+        browser.UserGoes(-1);
+        var first = sync.HandlePopAsync(browser.TakeNextPop());
+
+        browser.UserGoes(1);
+        await sync.HandlePopAsync(browser.TakeNextPop());
+        release.SetResult();
+        await first;
+
+        Assert.AreSequenceEqual(new[] { "Back B", "Forward C" }, navigation.Shown, "Expected the page of the entry that the user returned to.");
+        Assert.AreEqual(2, journal.CurrentIndex, "Expected the journal where the browser is.");
+        Assert.IsEmpty(browser.Log, "Expected no move of the browser.");
+    }
+
+    [TestMethod]
+    public async Task A_stopped_synchronization_must_not_move_the_browser_for_a_page_that_was_loading()
+    {
+        var browser = new FakeBrowserHistory();
+        var sync = Start(browser);
+        Visit("A", "B");
+        browser.Log.Clear();
+        var release = HoldFirstPage();
+        navigation.CanShowEntry = _ => false;
+        browser.UserGoes(-1);
+        var pending = sync.HandlePopAsync(browser.TakeNextPop());
+
+        sync.Dispose();
+        release.SetResult();
+        await pending;
+
+        Assert.IsEmpty(browser.Log, "Expected the browser to be left to whoever follows it now.");
+    }
+
+    [TestMethod]
+    public void A_page_that_cannot_be_shown_must_show_the_current_page_again()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+        Visit("A", "B");
+        navigation.CanShowEntry = _ => false;
+
+        browser.UserGoes(-1);
+        browser.DeliverPops();
+
+        Assert.AreSequenceEqual(new[] { "B" }, navigation.Restored, "Expected the page that was left halfway to be shown again.");
+    }
+
+    [TestMethod]
+    public void A_page_that_cannot_be_restored_must_leave_the_address_of_what_is_shown()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+        Visit("A", "B");
+        navigation.CanShowEntry = _ => false;
+        navigation.CanRestore = false;
+        navigation.ShownRoute = RouteOf("Shell");
+
+        browser.UserGoes(-1);
+        browser.DeliverPops();
+
+        Assert.AreEqual("Shell", journal.Current!.Path, "Expected the journal to record what is shown.");
+        Assert.AreEqual("/Shell", browser.Paths[browser.Index], "Expected the address of what is shown.");
+        Assert.AreEqual(1, browser.Index, "Expected the browser at the entry of the page that failed to stay.");
+    }
+
+    [TestMethod]
+    public void A_stopped_synchronization_must_not_touch_the_browser()
+    {
+        var browser = new FakeBrowserHistory();
+        var sync = Start(browser);
+        sync.Dispose();
+
+        Visit("A");
+
+        Assert.IsEmpty(browser.Log, "Expected a window that closed to leave the browser alone.");
+    }
+
+    [TestMethod]
+    [DataRow("A/B", "/", "/A/B")]
+    [DataRow("A/B", "/console/", "/console/A/B")]
+    [DataRow("A/B", "/console", "/console/A/B")]
+    [DataRow("Building/a b/!AddAsset", "/", "/Building/a%20b/!AddAsset")]
+    [DataRow("Building/a%2Fb/Menu", "/", "/Building/a%2Fb/Menu")]
+    public void BrowserHistoryUrl_must_write_the_route_under_the_base_path(string route, string basePath, string expected)
+    {
+        Assert.AreEqual(expected, BrowserHistoryUrl.Create(route, basePath), "Expected the path of the address.");
+    }
+
+    [TestMethod]
+    [DataRow("Building/a%2Fb/Menu")]
+    [DataRow("Building/50%25/Menu")]
+    [DataRow("Building/why%3F/Menu")]
+    [DataRow("Building/%21x/Menu")]
+    [DataRow("Building/a b/Menu/!AddAsset")]
+    [DataRow("Building/./Menu")]
+    [DataRow("Building/../Menu")]
+    [DataRow("Building/*./Menu")]
+    public void The_address_of_a_route_must_read_back_as_the_same_route(string route)
+    {
+        var address = new Uri("https://console.example.com" + BrowserHistoryUrl.Create(route, "/"));
+
+        var read = DeepLinkMapper.ToRoutePath(address, new NavigationOptions());
+
+        Assert.AreEqual(Normalized(route), Normalized(read), "Expected the link of the address to name the same pages and values.");
+    }
+
+    // The values that a route writes differently but reads the same are compared decoded
+    private static string? Normalized(string? route) => route is null ? null : string.Join('|', route.Split('/').Select(Uri.UnescapeDataString));
+}

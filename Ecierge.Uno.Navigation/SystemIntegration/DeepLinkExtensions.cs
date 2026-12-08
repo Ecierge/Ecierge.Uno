@@ -48,7 +48,7 @@ public static class DeepLinkExtensions
 
     // The pages that the link has in common with what is shown stay as they are, so the pages below them get the handles
     // that those pages hold: a handle of its own would load the entity again, and could fail without a network
-    private static Routing.Route WithShownHandles(Routing.Route route, Routing.Route shown, IServiceProvider serviceProvider)
+    internal static Routing.Route WithShownHandles(Routing.Route route, Routing.Route shown, IServiceProvider serviceProvider)
     {
         var shared = route.CommonPrefixLength(shown);
         var data = route.Data;

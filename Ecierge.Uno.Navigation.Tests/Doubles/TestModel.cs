@@ -76,6 +76,17 @@ internal static class TestRoutes
             configureOptions);
 
     /// <summary>
+    /// Creates a host whose building b2 loads only when the test says so.
+    /// </summary>
+    /// <returns>The host and what completes the load.</returns>
+    public static (NavigationTestHost Host, TaskCompletionSource<Building> Slow) CreateHostWithSlowBuilding()
+    {
+        var slow = new TaskCompletionSource<Building>();
+        var server = new BuildingServer { Answer = id => id == "b2" ? slow.Task : Task.FromResult(new Building(id, "Hall")) };
+        return (CreateHost(server), slow);
+    }
+
+    /// <summary>
     /// Login, and a building with the pages Menu, Assets, MyProperty (the default) and Details with its tabs Info
     /// (the default) and Floors, and the dialog AddAsset.
     /// </summary>

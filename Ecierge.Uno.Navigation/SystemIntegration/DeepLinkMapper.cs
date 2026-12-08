@@ -55,7 +55,7 @@ public static class DeepLinkMapper
         // leaving it out would take the next segment for the value
         var inner = rawPath.Trim('/');
         if (inner.Length == 0) return null;
-        var segments = inner.Split('/').Select(Uri.UnescapeDataString).ToArray();
+        var segments = inner.Split('/').Select(UnescapeSegment).ToArray();
         if (segments.Any(segment => segment.Length == 0)) return null;
 
         // The page that the web host serves for every address is the application itself, not a page in it
@@ -66,6 +66,18 @@ public static class DeepLinkMapper
             ? text
             : null;
     }
+
+    // An address drops a segment of dots, also an escaped one, so a value of dots is written behind a mark. A value
+    // that starts with the mark itself has it escaped, so the two are told apart
+    private const char DotsMark = '*';
+
+    internal static string EscapeSegment(string value)
+     => value is "." or ".." ? DotsMark + value : Uri.EscapeDataString(value);
+
+    private static string UnescapeSegment(string segment)
+     => segment.Length > 1 && segment[0] == DotsMark && segment[1..] is "." or ".."
+        ? segment[1..]
+        : Uri.UnescapeDataString(segment);
 
     // A decoded value may hold the characters of the route syntax, so every segment is written as a route writes a value,
     // which leaves the names of the segments as they are. A dialog keeps its qualifier.
