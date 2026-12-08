@@ -70,6 +70,29 @@ public class NavigationActionLogTests
     }
 
     [TestMethod]
+    public async Task A_failure_that_arrives_after_the_services_of_its_page_were_disposed_must_be_logged()
+    {
+        var logs = new CapturingLoggerProvider();
+        using var host = CreateHost(logs);
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var left = host.Root.ChildNavigator!;
+        var failure = new InvalidOperationException("The navigation failed.");
+
+        var thrown = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            async () => await NavigationActionLog.Run("TestAction", left, "Login", () =>
+            {
+                // As the services of the region of a page that the navigation leaves
+                ((IDisposable)left.ServiceProvider).Dispose();
+                return ValueTask.FromException<NavigationResponse>(failure);
+            }),
+            "Expected the failure of the navigation to reach the caller.");
+
+        Assert.AreSame(failure, thrown, "Expected the failure of the navigation, not one of the log.");
+        var entry = Assert.ContainsSingle(logs.Entries.Where(e => e.Level == LogLevel.Error), "Expected one error in the log.");
+        Assert.AreSame(failure, entry.Exception, "Expected the log to carry the exception.");
+    }
+
+    [TestMethod]
     public async Task A_navigation_that_an_action_started_and_that_answers_with_a_failure_must_be_logged()
     {
         var logs = new CapturingLoggerProvider();
