@@ -17,6 +17,7 @@ namespace Ecierge.Uno.Controls;
 /// <item><description>While <see cref="Access"/> is <see cref="SensitiveDataAccess.Unlocked"/>, the button shows or hides the value.</description></item>
 /// <item><description><see cref="IsRevealAll"/> shows or hides the values of all the fields bound to it at once, while the data is unlocked. Turning it off while the data unlocks also withdraws a reveal that the button of a field asked for.</description></item>
 /// <item><description>While <see cref="CanView"/> is <see langword="false"/>, the value stays hidden and the button is collapsed.</description></item>
+/// <item><description>While <see cref="IsReadOnly"/> is <see langword="true"/>, the button works as before, but what the user enters is undone.</description></item>
 /// </list>
 /// <para>The reveal button is a tab stop, so the keyboard can use it too. When an unlock disables the button while it has the focus, the focus goes back to the password box.</para>
 /// <para>When the data is locked again or the user may no longer view it, the field forgets that its button showed the value: only <see cref="IsRevealAll"/> shows it after the next unlock.</para>
@@ -223,6 +224,29 @@ public sealed partial class SensitivePasswordBox : Control
 
     #endregion CanView
 
+    #region IsReadOnly
+
+    /// <summary>
+    /// Identifies the <see cref="IsReadOnly"/> dependency property.
+    /// </summary>
+    public static readonly DependencyProperty IsReadOnlyProperty =
+        DependencyProperty.Register(nameof(IsReadOnly), typeof(bool), typeof(SensitivePasswordBox),
+            new PropertyMetadata(false));
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the user cannot change the value. The reveal button of a read-only field still unlocks, shows and hides the value, unlike the button of a disabled field. The default is <see langword="false"/>.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="PasswordBox"/> has no read-only mode, so the field puts <see cref="Password"/> back into the inner password box after every change that the user makes there. <see cref="Password"/> never gets the entered value, and setting <see cref="Password"/> itself still changes the field.
+    /// </remarks>
+    public bool IsReadOnly
+    {
+        get => (bool)GetValue(IsReadOnlyProperty);
+        set => SetValue(IsReadOnlyProperty, value);
+    }
+
+    #endregion IsReadOnly
+
     #region IsRevealAll
 
     /// <summary>
@@ -376,11 +400,22 @@ public sealed partial class SensitivePasswordBox : Control
     }
 
     /// <summary>
-    /// Copies what the user typed to <see cref="Password"/>.
+    /// Copies what the user typed to <see cref="Password"/>, or undoes it in a read-only field.
     /// </summary>
     private void OnPasswordBoxPasswordChanged(object sender, RoutedEventArgs e)
     {
-        if (passwordBox is not null && Password != passwordBox.Password)
+        var password = Password ?? string.Empty;
+        if (passwordBox is null || password == passwordBox.Password)
+        {
+            return;
+        }
+
+        if (IsReadOnly)
+        {
+            // Typing, pasting and input methods all end up here, so nothing has to be blocked on its way in.
+            passwordBox.Password = password;
+        }
+        else
         {
             Password = passwordBox.Password;
         }
