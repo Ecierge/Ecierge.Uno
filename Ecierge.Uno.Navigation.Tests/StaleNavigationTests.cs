@@ -4,6 +4,7 @@ using Ecierge.Uno.Navigation;
 using Ecierge.Uno.Navigation.Tests.Doubles;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 
 /// <summary>
 /// A navigation that stays open holds back the history and the announcements of the routes that start after it, until
@@ -14,7 +15,7 @@ public class StaleNavigationTests
 {
     private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(10);
 
-    private static NavigationTestHost CreateHost(ManualTimeProvider time, TimeSpan? staleAfter = null)
+    private static NavigationTestHost CreateHost(FakeTimeProvider time, TimeSpan? staleAfter = null)
      => TestRoutes.CreateHost(
             new BuildingServer(),
             services => services.AddSingleton<TimeProvider>(time),
@@ -30,7 +31,7 @@ public class StaleNavigationTests
     [TestMethod]
     public async Task A_navigation_that_never_ends_must_not_hold_back_the_routes_that_start_after_it_is_stale()
     {
-        var time = new ManualTimeProvider();
+        var time = new FakeTimeProvider();
         using var host = CreateHost(time);
         var announced = 0;
         host.Services.GetRequiredService<IRouteNotifier>().RouteChanged += (_, _) => announced++;
@@ -46,7 +47,7 @@ public class StaleNavigationTests
     [TestMethod]
     public async Task A_navigation_that_is_open_for_less_than_the_time_must_hold_back_the_routes_that_start_after_it()
     {
-        var time = new ManualTimeProvider();
+        var time = new FakeTimeProvider();
         using var host = CreateHost(time);
         var announced = 0;
         host.Services.GetRequiredService<IRouteNotifier>().RouteChanged += (_, _) => announced++;
@@ -65,7 +66,7 @@ public class StaleNavigationTests
     [TestMethod]
     public async Task A_navigation_must_never_become_stale_when_the_time_is_infinite()
     {
-        var time = new ManualTimeProvider();
+        var time = new FakeTimeProvider();
         using var host = CreateHost(time, Timeout.InfiniteTimeSpan);
         _ = Start(host);
         time.Advance(TimeSpan.FromDays(1));
@@ -78,7 +79,7 @@ public class StaleNavigationTests
     [TestMethod]
     public async Task A_stale_navigation_that_ends_late_must_be_announced_when_no_other_navigation_is_open()
     {
-        var time = new ManualTimeProvider();
+        var time = new FakeTimeProvider();
         using var host = CreateHost(time);
         var announced = 0;
         host.Services.GetRequiredService<IRouteNotifier>().RouteChanged += (_, _) => announced++;
@@ -96,7 +97,7 @@ public class StaleNavigationTests
     [TestMethod]
     public async Task A_stale_reset_that_fails_late_must_not_clear_the_history_of_the_routes_after_it()
     {
-        var time = new ManualTimeProvider();
+        var time = new FakeTimeProvider();
         using var host = CreateHost(time);
         var slow = host.Services.GetRequiredService<IRouteUpdater>().StartNavigation(host.Root, HistoryMode.Reset, NavigationMode.New);
         time.Advance(StaleAfter + TimeSpan.FromSeconds(1));
@@ -111,7 +112,7 @@ public class StaleNavigationTests
     [TestMethod]
     public async Task A_stale_navigation_that_ends_late_must_not_be_announced_while_another_navigation_is_open()
     {
-        var time = new ManualTimeProvider();
+        var time = new FakeTimeProvider();
         using var host = CreateHost(time);
         var announced = 0;
         host.Services.GetRequiredService<IRouteNotifier>().RouteChanged += (_, _) => announced++;
@@ -129,7 +130,7 @@ public class StaleNavigationTests
     [TestMethod]
     public async Task A_stale_navigation_that_going_back_gave_up_must_not_be_announced_when_it_ends_late()
     {
-        var time = new ManualTimeProvider();
+        var time = new FakeTimeProvider();
         using var host = CreateHost(time);
         await host.Root.NavigateRouteAsync(this, "Login");
         await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
@@ -148,7 +149,7 @@ public class StaleNavigationTests
     [TestMethod]
     public async Task The_history_must_not_follow_a_stale_navigation_while_a_younger_one_is_open()
     {
-        var time = new ManualTimeProvider();
+        var time = new FakeTimeProvider();
         using var host = CreateHost(time);
         _ = host.Services.GetRequiredService<IRouteUpdater>().StartNavigation(host.Root, HistoryMode.Skip, NavigationMode.New);
         time.Advance(StaleAfter - TimeSpan.FromSeconds(1));
@@ -164,7 +165,7 @@ public class StaleNavigationTests
     [TestMethod]
     public async Task An_end_that_is_reported_twice_must_count_as_one_end()
     {
-        var time = new ManualTimeProvider();
+        var time = new FakeTimeProvider();
         using var host = CreateHost(time);
         var announced = 0;
         host.Services.GetRequiredService<IRouteNotifier>().RouteChanged += (_, _) => announced++;
