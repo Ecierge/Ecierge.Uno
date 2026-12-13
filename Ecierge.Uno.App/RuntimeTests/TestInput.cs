@@ -54,13 +54,18 @@ internal static class TestInput
     /// <remarks>
     /// <see cref="Windows.UI.Input.Preview.Injection.InputInjector"/> of Uno 6.7 does not implement the injection of keyboard input, so this enters the pipeline where the window of the Skia heads does: at the keyboard manager of the content root, which is internal.
     /// Replace it with <c>InjectKeyboardInput</c> when Uno implements that method.
+    /// The browser head has no such manager: its keys come from the page, see <c>BrowserKeyboard</c>.
     /// </remarks>
     public static async Task PressAsync(XamlRoot root, VirtualKey key, VirtualKeyModifiers modifiers = VirtualKeyModifiers.None, char? character = null)
     {
+#if __WASM__
+        BrowserKeyboard.Press(key, modifiers, character);
+#else
         var keyboard = RequireKeyboard(root);
 
         keyboard.Send(key, modifiers, character, down: true);
         keyboard.Send(key, VirtualKeyModifiers.None, character: null, down: false);
+#endif
         await UIHelper.WaitForIdle();
     }
 
@@ -72,6 +77,7 @@ internal static class TestInput
         foreach (var character in text) await PressAsync(root, VirtualKey.None, character: character);
     }
 
+#if !__WASM__
 #if WINDOWS
     // The injector of Windows types into whatever window of the desktop has the focus, and an unpackaged app is not allowed to use it
     private static Keyboard RequireKeyboard(XamlRoot root) => throw new AssertInconclusiveException("The Windows head cannot inject keyboard input.");
@@ -107,4 +113,5 @@ internal static class TestInput
             SendMethod.Invoke(Manager, BindingFlags.DoNotWrapExceptions, binder: null, [args, down], culture: null);
         }
     }
+#endif
 }
