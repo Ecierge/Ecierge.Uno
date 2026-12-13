@@ -1075,6 +1075,10 @@ public static class NavigatorExtensions
     /// <param name="delta">The number of the entries to move; negative goes back.</param>
     /// <returns>The response of the navigation; a failure if there is no entry at the new position.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="navigator"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A dialog of the entry has no view, or no navigator is registered for its view.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A segment of the entry is of a kind that is not known.</exception>
     public static async ValueTask<NavigationResponse> GoAsync([NotNull] this Navigator navigator, object initiator, int delta)
     {
         var root = (navigator ?? throw new ArgumentNullException(nameof(navigator))).RootNavigator;
