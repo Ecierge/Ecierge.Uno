@@ -119,7 +119,7 @@ namespace Ecierge.Uno.Navigation
                             dataSegment.Name,
                             dataSegment.DataMap is { } mapType
                                 ? ((INavigationDataMap)serviceProvider.GetRequiredService(mapType))
-                                    .CreateEntity(data, data: around?.AsSeenBy(dataSegment).Remove(dataSegment.Name))
+                                    .CreateEntity(data, data: (around ?? NavigationData.Empty).AsSeenBy(dataSegment).Remove(dataSegment.Name))
                                 : data
                         );
                     }

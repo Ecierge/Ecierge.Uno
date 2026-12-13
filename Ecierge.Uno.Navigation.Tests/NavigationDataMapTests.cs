@@ -25,6 +25,8 @@ public class NavigationDataMapTests
 
     private const string RoomName = "RoomInfo";
 
+    private const string HallName = "HallInfo";
+
     [ImplicitKeys(IsEnabled = false)]
     private sealed record Room(string BuildingId, string Id);
 
@@ -66,7 +68,9 @@ public class NavigationDataMapTests
                             new NameSegment(
                                 "Reports",
                                 v[typeof(PageView)],
-                                nested: [new NameSegment("Report", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])) { IsDefault = true }])))
+                                nested: [new NameSegment("Report", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])) { IsDefault = true }]),
+                            new NameSegment("Hall", v[typeof(PageView)], new DataSegment(HallName, d[typeof(Room)])))),
+                    new DialogSegment("EditRoom", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)]))
                 ]);
             },
             services =>
@@ -86,6 +90,29 @@ public class NavigationDataMapTests
 
         Assert.AreNotSame(first.Route.Data[RoomName], room, "Expected a handle of its own.");
         Assert.AreEqual("b2", (await room.GetAsync()).BuildingId, "Expected the room of the building that the route names.");
+    }
+
+    [TestMethod]
+    public async Task A_handle_of_a_dialog_must_not_be_reused_over_another_page()
+    {
+        using var host = CreateRoomHost([]);
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/!EditRoom/r1", null, out var first, out _), "Expected the route to be read.");
+
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b2/!EditRoom/r1", first.Route.Data, out var second, out _), "Expected the route to be read.");
+        var room = await ((NavigationEntity<Room>)second.Route.Data[RoomName]).GetAsync();
+
+        Assert.AreEqual("b2", room.BuildingId, "Expected the room of the building that the dialog is opened over.");
+    }
+
+    [TestMethod]
+    public void A_dialog_must_share_the_handle_of_the_page_that_it_is_opened_over()
+    {
+        using var host = CreateRoomHost([]);
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/Room/r1", null, out var page, out _), "Expected the route to be read.");
+
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/Room/r1/!EditRoom/r1", page.Route.Data, out var dialog, out _), "Expected the route to be read.");
+
+        Assert.AreSame(page.Route.Data[RoomName], dialog.Route.Data[RoomName], "Expected a reload from the dialog to be seen by the page.");
     }
 
     [TestMethod]
@@ -128,6 +155,53 @@ public class NavigationDataMapTests
 
         Assert.AreEqual("b1", room.BuildingId, "Expected the room to be looked for in the building that is shown.");
         Assert.IsFalse(route.Data.ContainsKey(Name), "Expected the route to hold only what was given.");
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task A_handle_made_outside_the_pages_must_be_made_again_inside_a_parent(bool asRouteData)
+    {
+        using var host = CreateRoomHost([]);
+        var segment = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["Building"].DataSegment!["Room"];
+        var outside = segment.BuildDefaultRoute(host.Services, asRouteData ? NavigationData.Empty.Add(RoomName, "r1") : "r1");
+
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/Room/r1", outside.Data, out var inside, out _), "Expected the route to be read.");
+        var room = await ((NavigationEntity<Room>)inside.Route.Data[RoomName]).GetAsync();
+
+        Assert.AreEqual("b1", room.BuildingId, "Expected the room to be looked for in the building that the route names.");
+    }
+
+    [TestMethod]
+    public void An_entity_given_outside_the_pages_must_not_be_requested_inside_a_parent()
+    {
+        var requests = new List<string>();
+        using var host = CreateRoomHost(requests);
+        var segment = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["Building"].DataSegment!["Room"];
+        var outside = segment.BuildDefaultRoute(host.Services, new Room("b1", "r1"));
+
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/Room/r1", outside.Data, out var inside, out _), "Expected the route to be read.");
+        var room = (NavigationEntity<Room>)inside.Route.Data[RoomName];
+
+        Assert.IsTrue(room.IsLoaded, "Expected the room that was given to be kept.");
+        Assert.IsTrue(((IRouteBoundEntity)room).Context!.ContainsKey(Name), "Expected a reload to look in the building that the route names.");
+        Assert.IsEmpty(requests, "Expected no request for a room that is at hand.");
+    }
+
+    [TestMethod]
+    public void A_handle_must_not_keep_the_handle_of_a_page_beside_it()
+    {
+        using var host = CreateRoomHost([]);
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/Room/r1", null, out var page, out _), "Expected the route to be read.");
+        var hallSegment = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["Building"].DataSegment!["Hall"];
+        var data = page.Route.Data.Add("Filter", "open").Add(HallName, "h1");
+
+        var route = hallSegment.BuildDefaultRoute(host.Services, data);
+        var context = ((IRouteBoundEntity)route.Data[HallName]).Context!;
+
+        Assert.IsFalse(context.ContainsKey(RoomName), "Expected the handle not to keep the room that was shown before it.");
+        Assert.AreSame(page.Route.Data[Name], context[Name], "Expected the handle to keep the building that it is inside.");
+        Assert.AreEqual("open", context["Filter"], "Expected the handle to keep a value that is of no page.");
     }
 
     [TestMethod]
