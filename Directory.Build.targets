@@ -89,4 +89,6 @@
     <SdkSupportedTargetPlatformVersion Include="10.0.28000.0" />
   </ItemGroup>
 
+  <Import Project="$(MSBuildThisFileDirectory)CommunityToolkit.Uno.targets" />
+
 </Project>
