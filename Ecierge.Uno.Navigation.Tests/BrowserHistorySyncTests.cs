@@ -283,13 +283,79 @@ public class BrowserHistorySyncTests
     {
         var browser = new FakeBrowserHistory();
         var tiny = new NavigationJournal(2);
-        using var sync = new BrowserHistorySync(tiny, browser, new NavigationOptions(), navigation, NullLogger.Instance);
+        var pages = new FakeHistoryNavigation(tiny);
+        using var sync = new BrowserHistorySync(tiny, browser, new NavigationOptions(), pages, NullLogger.Instance);
         foreach (var name in new[] { "A", "B", "C" }) tiny.Record(RouteOf(name), HistoryMode.Push);
 
         browser.UserGoes(-2);
         browser.DeliverPops();
 
-        Assert.AreSequenceEqual(new[] { "path A" }, navigation.Shown, "Expected an entry that the journal dropped to be opened from the address, not to fail.");
+        Assert.AreSequenceEqual(new[] { "path A" }, pages.Shown, "Expected an entry that the journal dropped to be opened from the address, not to fail.");
+    }
+
+    [TestMethod]
+    public void A_page_that_is_recorded_while_a_move_fails_must_be_added_after_the_browser_has_returned()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+        Visit("A", "B", "C");
+        browser.Log.Clear();
+        navigation.CanShowEntry = _ =>
+        {
+            Visit("Login");
+            return false;
+        };
+
+        browser.UserGoes(-2);
+        browser.DeliverPops();
+
+        Assert.AreSequenceEqual(new[] { "go 2", "push /Login" }, browser.Log, "Expected the browser to return to the entry that the new page follows.");
+        Assert.AreSequenceEqual(new[] { "/A", "/B", "/C", "/Login" }, browser.Paths, "Expected the browser to have the entries of the journal.");
+        Assert.AreEqual(journal.CurrentIndex, browser.Index, "Expected the browser and the journal at the same place.");
+    }
+
+    [TestMethod]
+    public void A_page_that_is_recorded_while_a_move_is_followed_must_start_the_history_anew()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+        Visit("A", "B", "C");
+        browser.Log.Clear();
+        navigation.CanShowEntry = _ =>
+        {
+            Visit("Login");
+            return true;
+        };
+
+        browser.UserGoes(-2);
+        browser.DeliverPops();
+
+        Assert.AreEqual("A", Assert.ContainsSingle(journal.Entries, "Expected no entry that the browser does not have.").Path, "Expected the page that the user went back to.");
+        Assert.AreSequenceEqual(new[] { "replace /A" }, browser.Log, "Expected the entry of the browser to get the token of the new entry.");
+        Assert.AreEqual(0, browser.Index, "Expected the browser to stay where the user moved it.");
+    }
+
+    [TestMethod]
+    public void An_entry_that_the_journal_drops_while_its_page_is_shown_must_take_the_place_where_the_browser_is()
+    {
+        var browser = new FakeBrowserHistory();
+        var tiny = new NavigationJournal(2);
+        var pages = new FakeHistoryNavigation(tiny);
+        using var sync = new BrowserHistorySync(tiny, browser, new NavigationOptions(), pages, NullLogger.Instance);
+        foreach (var name in new[] { "A", "B" }) tiny.Record(RouteOf(name), HistoryMode.Push);
+        browser.Log.Clear();
+        pages.CanShowEntry = _ =>
+        {
+            tiny.Record(RouteOf("C"), HistoryMode.Push);
+            return true;
+        };
+
+        browser.UserGoes(-1);
+        browser.DeliverPops();
+
+        Assert.AreEqual("A", Assert.ContainsSingle(tiny.Entries, "Expected no entry that the browser does not have.").Path, "Expected the page that the user went back to.");
+        Assert.AreSequenceEqual(new[] { "replace /A" }, browser.Log, "Expected the page to take the place where the browser is.");
+        Assert.AreEqual(0, browser.Index, "Expected the browser to stay where the user moved it.");
     }
 
     [TestMethod]
