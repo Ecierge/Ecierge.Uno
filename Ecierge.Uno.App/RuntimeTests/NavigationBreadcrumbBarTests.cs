@@ -11,6 +11,7 @@ using Ecierge.Uno.Navigation.Controls;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -106,6 +107,47 @@ public sealed class NavigationBreadcrumbBarTests
         Assert.AreEqual(0, counting.Status.Listeners, "Expected the status not to keep a bar that left the tree.");
     }
 
+    [TestMethod]
+    public Task A_tap_on_the_last_breadcrumb_must_load_the_page_again()
+    {
+        var pointer = TestInput.RequirePointer();
+
+        return CheckThatTheLastBreadcrumbLoadsThePageAgainAsync(button =>
+        {
+            try { pointer.Tap(button); }
+            finally { pointer.CleanupPointers(); }
+        });
+    }
+
+    [TestMethod]
+    public Task The_last_breadcrumb_must_load_the_page_again_for_a_screen_reader()
+     => CheckThatTheLastBreadcrumbLoadsThePageAgainAsync(button => new ButtonAutomationPeer(button).Invoke());
+
+    private async Task CheckThatTheLastBreadcrumbLoadsThePageAgainAsync(Action<Button> click)
+    {
+        var (navigator, bar, _) = await CreateBarAsync();
+        var entity = EntityMap.CreateEntity(new Entity("sunset-tower", "Sunset Tower"));
+        await navigator.NavigateRouteAsync(this, NotesRoute, NavigationData.Empty.Add("name", entity));
+        await UIHelper.WaitForIdle();
+        var reloads = 0;
+        void OnChanged(object? sender, EventArgs args) => reloads++;
+        entity.Changed += OnChanged;
+        try
+        {
+            var button = await LoadedButtonOfAsync(bar, "Notes");
+
+            click(button);
+            await UIHelper.WaitForIdle();
+
+            Assert.AreEqual(1, reloads, "Expected the page to load its entity again, once.");
+            Assert.AreEqual(NotesRoute, navigator.ActualRoute.ToPath(), "Expected the same page.");
+        }
+        finally
+        {
+            entity.Changed -= OnChanged;
+        }
+    }
+
     /// <summary>
     /// The services of a region, with a notifier and a status that count who listens to them.
     /// </summary>
@@ -155,6 +197,24 @@ public sealed class NavigationBreadcrumbBarTests
     private sealed class CountedNavigator(IServiceProvider services) : Navigator(services)
     {
         protected override ValueTask<NavigationResult> NavigateCoreAsync(NavigationRequest request) => throw new NotSupportedException();
+    }
+
+    /// <summary>
+    /// Gives the button of a breadcrumb once it is loaded, which is when the item starts to listen to it. It is looked up
+    /// again after every wait, because WinUI may create the items again in a later layout.
+    /// </summary>
+    private static async Task<Button> LoadedButtonOfAsync(NavigationBreadcrumbBar bar, string title)
+    {
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            bar.UpdateLayout();
+            var item = UIHelper.GetChildren<BreadcrumbBarItem>(bar).SingleOrDefault(item => (item.Content as NavigationBreadcrumb)?.Title == title);
+            if (item is not null && UIHelper.GetChild<Button>("PART_ItemButton", item) is { IsLoaded: true } button) return button;
+
+            await Task.Delay(20);
+        }
+
+        throw new TimeoutException($"The breadcrumb '{title}' has no loaded button.");
     }
 
     private static EntityNavigationDataMap EntityMap => TestRootRegion.Services.GetRequiredService<EntityNavigationDataMap>();
