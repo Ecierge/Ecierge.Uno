@@ -219,10 +219,22 @@ public class NavigationHistoryTests
     }
 
     [TestMethod]
+    public async Task A_listener_of_the_start_must_get_the_route_before_its_pages_are_created()
+    {
+        using var host = CreateHost();
+        var started = new List<(string Path, int PageCount)>();
+        host.Root.NavigationStatus.NavigationStarted += (_, route) => started.Add((route.ToPath(), host.Plan.Navigated.Count));
+
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+
+        Assert.AreSequenceEqual(new[] { ("Building/b1/Menu", 0) }, started, "Expected the whole route once, before the first page.");
+    }
+
+    [TestMethod]
     public async Task A_listener_of_the_start_that_fails_must_not_leave_the_navigation_open()
     {
         using var host = CreateHost();
-        EventHandler<Lazy<Routing.Route>> failing = (_, _) => throw new InvalidOperationException("The listener failed.");
+        EventHandler<Routing.Route> failing = (_, _) => throw new InvalidOperationException("The listener failed.");
         host.Root.NavigationStatus.NavigationStarted += failing;
 
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(

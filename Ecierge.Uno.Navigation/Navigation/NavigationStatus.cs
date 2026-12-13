@@ -11,9 +11,9 @@ using Microsoft.UI.Dispatching;
 public interface INavigationStatus
 {
     /// <summary>
-    /// Raised when a route starts to be navigated. The route is created when it is first read.
+    /// Raised when a route starts to be navigated, before the pages of its segments are created.
     /// </summary>
-    event EventHandler<Lazy<Routing.Route>> NavigationStarted;
+    event EventHandler<Routing.Route> NavigationStarted;
 
     /// <summary>
     /// Raised when a route has been navigated or the navigation failed.
@@ -56,14 +56,14 @@ public sealed class NavigationEntityLoadingEventArgs : EventArgs
 
 internal class NavigationStatus : INavigationStatus
 {
-    public event EventHandler<Lazy<Routing.Route>>? NavigationStarted;
+    public event EventHandler<Routing.Route>? NavigationStarted;
     public event EventHandler<NavigationResponse>? NavigationFinished;
     public event EventHandler<NavigationFailedResponse>? NavigationFailed;
     public event EventHandler<NavigationEntityLoadingEventArgs>? EntityLoading;
 
     public void OnEntityLoading(NavigationEntityLoadingEventArgs args) => EntityLoading?.Invoke(this, args);
 
-    public void OnNavigationStarted(Lazy<Routing.Route> route) => NavigationStarted?.Invoke(this, route);
+    public void OnNavigationStarted(Routing.Route route) => NavigationStarted?.Invoke(this, route);
 
     public void OnNavigationCompleted(NavigationResponse response)
     {
@@ -77,7 +77,7 @@ internal class NavigationStatus : INavigationStatus
 
 internal static class NavigationStatusExtensions
 {
-    public static void RaiseNavigationStarted(this Navigator navigator, Lazy<Routing.Route> route)
+    public static void RaiseNavigationStarted(this Navigator navigator, Routing.Route route)
     {
         var status = (NavigationStatus)navigator.NavigationStatus;
         var dispatcher = navigator.Dispatcher;
@@ -87,8 +87,6 @@ internal static class NavigationStatusExtensions
             dispatcher.TryEnqueue(DispatcherQueuePriority.High, () => status.OnNavigationStarted(route));
     }
 
-    public static void RaiseNavigationStarted(this Navigator navigator, Func<Routing.Route> routeFactory)
-     => navigator.RaiseNavigationStarted(new Lazy<Routing.Route>(routeFactory));
 
     public static void RaiseEntityLoading(this Navigator navigator, INavigationEntity entity, Task task)
     {
