@@ -420,8 +420,18 @@ public static class NavigatorExtensions
         navigator = navigator ?? throw new ArgumentNullException(nameof(navigator));
         route = route ?? throw new ArgumentNullException(nameof(route));
 
+        // Taken before anything is waited for, also before the start is announced, as a selector can hide the page
+        // meanwhile. A dialog is opened over the page that the region shows, unless the region is about to show another
+        // one, as when a new page asks for a dialog while it is created: the dialog is for that page, which is not shown
+        // yet, so the navigation is given up when a newer navigation shows another page in the region meanwhile. A page is
+        // shown inside the page around the region, which can get another value while the first step waits, and the region
+        // stays
+        var isDialogRequested = route.Segments is [{ IsDialog: true }, ..];
         // A dialog that is requested from inside another one takes its place, over the same page
-        if (route.Segments is [{ IsDialog: true }, ..]) navigator = navigator.OutsideDialog;
+        if (isDialogRequested) navigator = navigator.OutsideDialog;
+        var reached = isDialogRequested && !navigator.IsNavigating
+            ? new ReachedPages(navigator, navigator.IsOnScreen)
+            : ReachedPages.Around(navigator, creating: isDialogRequested ? navigator : null);
         return await navigator.RunAsNavigationAsync(
             historyMode,
             mode,
@@ -638,22 +648,34 @@ public static class NavigatorExtensions
                 switch (segment)
                 {
                     case NameSegmentInstance nameSegmentInstance:
-                        result = await currentNavigator.NavigateAsync(
-                            new NameSegmentNavigationRequest(initiator, nameSegmentInstance.NameSegment, route) { Superseded = navigation.Superseded, Order = navigation.Order }
-                        );
+                        var nameRequest = new NameSegmentNavigationRequest(initiator, nameSegmentInstance.NameSegment, route)
+                        {
+                            Superseded = navigation.Superseded,
+                            Order = navigation.Order,
+                            IsLeft = HasLeft,
+                            IsMove = mode is NavigationMode.Back or NavigationMode.Forward
+                        };
+                        shown = currentNavigator.RouteOf(nameRequest);
+                        result = await currentNavigator.NavigateAsync(nameRequest);
                         break;
                     case DataSegmentInstance dataSegmentInstance:
                         // The route holds the handle of the entity, so the navigator creates the page with the shared handle
-                        result = await currentNavigator.NavigateAsync(
-                            new PrimitiveDataSegmentNavigationRequest(initiator, dataSegmentInstance.DataSegment, dataSegmentInstance.Primitive, route) { Superseded = navigation.Superseded, Order = navigation.Order }
-                        );
+                        var dataRequest = new PrimitiveDataSegmentNavigationRequest(initiator, dataSegmentInstance.DataSegment, dataSegmentInstance.Primitive, route)
+                        {
+                            Superseded = navigation.Superseded,
+                            Order = navigation.Order,
+                            IsLeft = HasLeft,
+                            IsMove = mode is NavigationMode.Back or NavigationMode.Forward
+                        };
+                        shown = currentNavigator.RouteOf(dataRequest);
+                        result = await currentNavigator.NavigateAsync(dataRequest);
                         if (result.Success)
                             route = route with { Data = result.Request.Route.Data };
                         break;
 
                     case DialogSegmentInstance dialogSegmentInstance:
                         // The dialog and the pages inside it get the values of the dialog and of the pages under it
-                        route = route.OpenedOver(stepIndex, currentNavigator.LeafUnderDialog.Route, above, dialogData, navigator.ServiceProvider);
+                        route = route.OpenedOver(stepIndex, currentNavigator.LeafNavigator.Route, above, dialogData, navigator.ServiceProvider);
                         var parentSegment =
                             i > 0 ?
                             navigatableSegments[i - 1].Segment :
@@ -663,6 +685,8 @@ public static class NavigatorExtensions
                             {
                                 Superseded = navigation.Superseded,
                                 Order = navigation.Order,
+                                IsLeft = HasLeft,
+                                OpenedOver = OpenedOver,
                                 DataStep = stepIndex + 1 < route.Segments.Length ? route.Segments[stepIndex + 1] as DataSegmentInstance : null
                             }
                         );
@@ -701,17 +725,29 @@ public static class NavigatorExtensions
                 return Failed(FromRoot(route.TrimTill(segment)), result.Errors, denied: result.IsDenied);
             }
 
+            // Nobody waited for the page any more when it was created, so the region shows something newer
+            if (result.ShownPage is not { } shownPage) return Left() ?? Superseded();
+
             navigation.HasShownStep = true;
             // Child navigator is created after UI is created and attached to a visual tree
+            var shown = currentNavigator.Route;
             await currentNavigator.WaitForVisualTreeAsync();
-            if (currentNavigator.ChildNavigator is { } childNavigator)
+            if (i + 1 >= navigatableSegments.Length || navigatableSegments[i + 1] is DialogSegmentInstance)
+            {
+                currentNavigator = currentNavigator.ChildNavigator ?? currentNavigator;
+            }
+            else if (await currentNavigator.WaitForChildNavigatorAsync(shown, navigation.Superseded) is { } childNavigator)
             {
                 currentNavigator = childNavigator;
             }
-            else if (i + 1 < navigatableSegments.Length && navigatableSegments[i + 1] is not DialogSegmentInstance)
+            else
             {
+                if (Left() is { } leftMeanwhile) return leftMeanwhile;
+                // A newer navigation has replaced the page, so nobody waits for what is below it
+                if (!currentNavigator.IsShowing(shown)) return Superseded();
+
                 // The next page would replace this one in its region
-                return Left() ?? Failed(
+                return Failed(
                     currentNavigator.ActualRoute,
                     [$"The page '{currentNavigator.ActualRoute.ToPath()}' has no region to show '{navigatableSegments[i + 1].Segment.Name}'"]
                 );
@@ -832,7 +868,8 @@ public static class NavigatorExtensions
             return new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode };
 
         // When every navigator shows its step, or the navigator that has to change is a dialog that was closed, the
-        // route goes on below the last page. Only a dialog can be shown there: the page has no region for another page.
+        // route goes on below the last page. A dialog can be shown there, and another page only when the region of the
+        // last page is still to be attached.
         var hasNoRegion = changed >= chain.Count || chain[changed] is IDialogNavigator;
         var start = hasNoRegion ? chain[Math.Max(changed - 1, 0)] : chain[changed];
 
@@ -918,14 +955,26 @@ public static class NavigatorExtensions
                     };
                 }
 
+                var current = start;
                 if (hasNoRegion && !tail[0].IsDialog)
-                    return Failed($"The page '{start.Route.ToPath()}' has no region to show '{tail[0].Segment.Name}'");
+                {
+                    var shown = start.Route;
+                    if (await start.WaitForChildNavigatorAsync(shown, navigation.Superseded) is not { } childNavigator)
+                    {
+                        if (navigation.IsSuperseded || !start.IsShowing(shown))
+                            return new NavigationSupersededResponse(target, root) { Mode = mode };
+
+                        return Failed($"The page '{shown.ToPath()}' has no region to show '{tail[0].Segment.Name}'");
+                    }
+
+                    current = childNavigator;
+                }
 
                 var data = changed == 0 ? target.Data : target.Data.SharedWith(chain[changed - 1].Route, tail).WithoutHandlesUnderOthers(tail);
                 // What the caller gave a dialog stays over what the pages that stay hold, as when the dialog was opened,
                 // so the handles that were made with it are kept. Pages that are shown again keep their own values
                 if (tail is [{ IsDialog: true }, ..]) data = data.Union(target.Given);
-                return await NavigateSegmentsAsync(navigation, start, initiator, new Routing.Route(tail, data) { Given = target.Given }, historyMode, mode);
+                return await NavigateSegmentsAsync(navigation, current, initiator, new Routing.Route(tail, data) { Given = target.Given }, historyMode, mode);
             }
 
             try
@@ -1436,7 +1485,8 @@ public static class NavigatorExtensions
     /// </summary>
     /// <remarks>
     /// The item is navigated alone first: an item that was selected before can still have its region with the pages
-    /// that the user left there, and these stay.
+    /// that the user left there, and these stay. The page of an item may attach its region only when it is laid out,
+    /// after the item was selected, so the default pages wait for it as long as <see cref="NavigationOptions.RegionTimeout"/>.
     /// </remarks>
     /// <param name="selector">The navigator of the selector.</param>
     /// <param name="initiator">The object that starts the navigation.</param>
@@ -1451,9 +1501,9 @@ public static class NavigatorExtensions
         {
             var response = await NavigateSegmentsAsync(navigation, selector, initiator, item, historyMode, mode);
             if (!response.Success
-                || selector.ChildNavigator is not { } content
-                || (selector.Route.IsPrefixOf(content.Route) && content.Route.Segments.Length > selector.Route.Segments.Length)
-                || DefaultPagesBelow(segment, selector) is not { } defaultPages)
+                || DefaultPagesBelow(segment, selector) is not { } defaultPages
+                || await selector.WaitForChildNavigatorAsync(selector.Route, navigation.Superseded) is not { } content
+                || (selector.Route.IsPrefixOf(content.Route) && content.Route.Segments.Length > selector.Route.Segments.Length))
                 return response;
 
             return await NavigateSegmentsAsync(navigation, content, initiator, defaultPages, historyMode, mode);

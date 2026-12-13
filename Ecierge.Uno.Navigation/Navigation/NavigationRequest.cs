@@ -20,6 +20,35 @@ public abstract partial record NavigationRequest(object Sender, Routing.Route Ro
     internal long Order { get; init; }
 
     /// <summary>
+    /// Gets what tells whether the navigation that the request is a step of has left what the step goes on from, for
+    /// example because another page has replaced it. The default is that it has not.
+    /// </summary>
+    internal Func<bool>? IsLeft { get; init; }
+
+    /// <summary>
+    /// Gets a value that tells whether nobody waits for the page of the request any more, so that it is not created.
+    /// </summary>
+    internal bool IsGivenUp => Superseded.IsCancellationRequested || IsLeft?.Invoke() == true;
+
+    /// <summary>
+    /// Gets what tells whether the region has got something newer since it started to create the page of the request. The
+    /// default is that it has not.
+    /// </summary>
+    internal Func<bool>? IsOvertaken { get; init; }
+
+    /// <summary>
+    /// Gets a value that tells whether nobody waits for the page of the request any more and the region shows something newer
+    /// already, as when the view model of the page goes back while it is created. The page does not take its place then.
+    /// </summary>
+    internal bool IsReplaced => IsGivenUp && IsOvertaken?.Invoke() == true;
+
+    /// <summary>
+    /// Gets a value that tells whether the navigation that the request is a step of goes back or forward in the history. A
+    /// hidden page that such a step shows again keeps the dialog of the entry, if it is open over the page.
+    /// </summary>
+    internal bool IsMove { get; init; }
+
+    /// <summary>
     /// Gets the named segment that the request navigates to. For a data segment it is the segment that owns the data.
     /// </summary>
     public abstract NameSegment NameSegment { get; }
@@ -28,6 +57,24 @@ public abstract partial record NavigationRequest(object Sender, Routing.Route Ro
     /// Gets the segment that the request navigates to.
     /// </summary>
     public abstract RouteSegment RouteSegment { get; }
+
+    /// <summary>
+    /// Gets the step of the route after the segment of the request, or <see langword="null"/> if the route ends with the
+    /// segment.
+    /// </summary>
+    internal Routing.RouteSegmentInstance? NextStep => StepsAfter.FirstOrDefault();
+
+    private IEnumerable<Routing.RouteSegmentInstance> StepsAfter => Route.Segments.SkipWhile(step => step.Segment != RouteSegment).Skip(1);
+
+    /// <summary>
+    /// Tells whether a dialog is the one that the route opens over the page of the request, so that a move in the history
+    /// keeps it.
+    /// </summary>
+    /// <param name="dialog">The navigator of the dialog.</param>
+    /// <param name="page">The route from the root to the page of the request.</param>
+    /// <returns><see langword="true"/> if it is, with its value and over the same page.</returns>
+    internal bool IsDialogOfMove(Navigator dialog, Routing.Route page)
+     => IsMove && NextStep is { IsDialog: true } && dialog.Route.IsSameLocationAs(new([.. page.Segments, .. Routing.Route.DialogStepsOf(StepsAfter)]));
 
     /// <summary>
     /// Gets the data of the route without the values of the steps after the one of the request: they are for the pages
@@ -88,7 +135,7 @@ public record PrimitiveDataSegmentNavigationRequest(
     public TaskDataSegmentNavigationRequest WithDataEntity(Task routeDataTask, INavigationData navigationData)
     {
         var route = Route with { Data = navigationData };
-        return new TaskDataSegmentNavigationRequest(Sender, Segment, RouteDataPrimitive, routeDataTask, route) { Superseded = Superseded, Order = Order };
+        return new TaskDataSegmentNavigationRequest(Sender, Segment, RouteDataPrimitive, routeDataTask, route) { Superseded = Superseded, Order = Order, IsLeft = IsLeft, IsOvertaken = IsOvertaken, IsMove = IsMove };
     }
 }
 

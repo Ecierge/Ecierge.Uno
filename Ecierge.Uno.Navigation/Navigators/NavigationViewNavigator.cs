@@ -348,25 +348,6 @@ public class NavigationViewContentNavigator : ContentControlNavigatorBase<Naviga
     /// <inheritdoc/>
     internal override bool KeepsContent(NavigationRequest request) => navigatedName == request.NameSegment.Name;
 
-    /// <inheritdoc/>
-    internal override void RestoreShown(Routing.Route? shownBefore)
-    {
-        // A view that was loaded again keeps its selection and its content, so the new navigator shows that item without
-        // navigating to it
-        if (Target.SelectedItem is not { } selectedItem
-            || Target.ContainerFromMenuItem(selectedItem) is not NavigationViewItem container
-            || RouteProperties.GetSegmentName(container) is not { } segmentName
-            || Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == segmentName) is not { } segment
-            || !TryRestoreShown(segment, shownBefore))
-            return;
-
-        // Without a content the view of the segment is still to be created
-        if (Target.Content is null) return;
-
-        navigatedName = segment.Name;
-        navigatedItem = selectedItem;
-    }
-
 #pragma warning disable CS1998 // Async method lacks 'await' operators and will run synchronously
     /// <inheritdoc/>
     protected override async ValueTask<NavigationResult> NavigateCoreAsync(NavigationRequest request)

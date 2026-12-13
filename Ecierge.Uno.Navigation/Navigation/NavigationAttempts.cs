@@ -18,7 +18,7 @@ internal sealed class NavigationAttempts
     /// <param name="undo">Puts back what the navigator had before the navigation.</param>
     /// <param name="putBack">Puts back the entities of the scope from before the navigation.</param>
     /// <param name="order">The order of the navigation of the route (see <see cref="Order"/>).</param>
-    internal sealed class Attempt(long number, Action undo, Action putBack, long order = 0)
+    internal sealed class Attempt(long number, Routing.Route route, Action undo, Action putBack, long order = 0)
     {
         /// <summary>
         /// Gets the order in which the navigation of the route that this is a step of was started in the window, or 0 for a
@@ -238,11 +238,11 @@ internal sealed class NavigationAttempts
     /// <param name="putBack">Puts back the entities of the scope from before the navigation.</param>
     /// <param name="order">The order of the navigation of the route (see <see cref="Attempt.Order"/>).</param>
     /// <returns>The navigation.</returns>
-    public Attempt Begin(Action undo, Action putBack, long order = 0)
+    public Attempt Begin(Routing.Route route, Action undo, Action putBack, long order = 0)
     {
         lock (gate)
         {
-            var attempt = new Attempt(++started, undo, putBack, order);
+            var attempt = new Attempt(++started, route, undo, putBack, order);
             pending.Add(attempt);
             return attempt;
         }

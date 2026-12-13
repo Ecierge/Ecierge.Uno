@@ -528,10 +528,14 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
         if (overlap.LastShown is not { } last) return false;
         // A page inside the page that a move is about to show has the entry of the move
         if (overlap.Destination is { } entry && (entry.Route.IsPrefixOf(last.Shown.Route) || last.Shown.Route.IsPrefixOf(entry.Route))) return false;
+        if (last.Shown.AfterFailure() is not { } left) return false;
 
-        Queue(state, overlap, last.Response, last.HistoryMode, last.Shown);
+        Queue(state, overlap, WithRoute(last.Response, last.Shown, left), last.HistoryMode, left);
         return true;
     }
+
+    private static NavigationResponse WithRoute(NavigationResponse response, ShownRoute shown, ShownRoute left)
+     => ReferenceEquals(left.Route, shown.Route) ? response : response with { Route = left.Route };
 
     /// <summary>
     /// Queues what the navigations did, which is not recorded again by one that ends later and decides nothing for the
@@ -701,13 +705,14 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
             // Navigations that were superseded record and announce nothing
             if (overlap.Open.Count > 0 || overlap != state.Current) return false;
 
-            // A page that was shown meanwhile is not lost when the one that ends last failed
+            // A page that was shown meanwhile is not lost when the one that ends last failed. That one can have closed the
+            // dialog that was opened meanwhile, or the dialog can have lost the page that opened it
             if (!hasShown)
             {
-                if (overlap.LastShown is { } last)
+                if (overlap.LastShown is { } last && last.Shown.AfterFailure() is { } left)
                 {
-                    shown = last.Shown;
-                    response = last.Response;
+                    shown = left;
+                    response = WithRoute(last.Response, last.Shown, left);
                     own = last.HistoryMode;
                 }
                 else
