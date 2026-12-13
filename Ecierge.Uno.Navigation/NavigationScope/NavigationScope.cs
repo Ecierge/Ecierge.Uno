@@ -287,8 +287,11 @@ public sealed class NavigationScope : IServiceScope, IAsyncDisposable
                 dispatcher: null));
     }
 
-    // The navigation scope owns the scope of its services only after it was built: until then a failure must dispose it,
-    // or the services that the navigator already took are never disposed
+    /// <summary>
+    /// Creates the scope of a region inside another one. It owns the scope of its services only after it was built:
+    /// until then a failure must dispose that scope, or the services that the navigator already took are never
+    /// disposed.
+    /// </summary>
     private static NavigationScope CreateChild(Navigator parentNavigator, Func<IServiceScope, NavigationScope> create)
     {
         var childScope = parentNavigator.ServiceProvider.CreateScope();

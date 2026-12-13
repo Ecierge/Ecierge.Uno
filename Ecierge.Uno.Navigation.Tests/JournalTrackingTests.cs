@@ -3,7 +3,8 @@ namespace Ecierge.Uno.Navigation.Tests;
 using Ecierge.Uno.Navigation;
 
 /// <summary>
-/// How <c>CanGoBack</c> and <c>CanGoForward</c> of a window follow its history, and how they let it go.
+/// How <see cref="Navigation.CanGoBackProperty"/> and <see cref="Navigation.CanGoForwardProperty"/> of a window follow
+/// its history, and how they let it go.
 /// </summary>
 [TestClass, UnitTestCategory, NavigationTestCategory]
 public class JournalTrackingTests

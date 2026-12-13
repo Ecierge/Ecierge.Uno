@@ -51,8 +51,8 @@ internal static class DialogHistory
     /// the application recorded the dialog itself. The entry of the dialog is replaced by the page then.
     /// </para>
     /// <para>
-    /// A dialog that was shown over no page leaves nothing to show, and the history has no entry for that. It moves back
-    /// all the same, or is emptied when it has only the entries of this dialog.
+    /// A dialog that was shown over no page leaves nothing to show, and the history has no entry for that. It moves
+    /// back all the same, or is emptied when it has only the entries of this dialog.
     /// </para>
     /// </remarks>
     /// <param name="dialogNavigator">The navigator of the dialog that was closed.</param>

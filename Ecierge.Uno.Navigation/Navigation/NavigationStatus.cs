@@ -37,6 +37,12 @@ public interface INavigationStatus
 /// </summary>
 public sealed class NavigationEntityLoadingEventArgs : EventArgs
 {
+    /// <summary>
+    /// Describes the load of an entity.
+    /// </summary>
+    /// <param name="navigator">The navigator that the navigation was started on.</param>
+    /// <param name="entity">The handle of the entity.</param>
+    /// <param name="task">The task that loads the entity.</param>
     internal NavigationEntityLoadingEventArgs(Navigator navigator, INavigationEntity entity, Task task)
     {
         Navigator = navigator;
@@ -56,15 +62,34 @@ public sealed class NavigationEntityLoadingEventArgs : EventArgs
 
 internal class NavigationStatus : INavigationStatus
 {
+    /// <inheritdoc />
     public event EventHandler<Routing.Route>? NavigationStarted;
+
+    /// <inheritdoc />
     public event EventHandler<NavigationResponse>? NavigationFinished;
+
+    /// <inheritdoc />
     public event EventHandler<NavigationFailedResponse>? NavigationFailed;
+
+    /// <inheritdoc />
     public event EventHandler<NavigationEntityLoadingEventArgs>? EntityLoading;
 
+    /// <summary>
+    /// Raises <see cref="EntityLoading"/>.
+    /// </summary>
+    /// <param name="args">The entity that the navigation waits for.</param>
     public void OnEntityLoading(NavigationEntityLoadingEventArgs args) => EntityLoading?.Invoke(this, args);
 
+    /// <summary>
+    /// Raises <see cref="NavigationStarted"/>.
+    /// </summary>
+    /// <param name="route">The route that starts to be navigated.</param>
     public void OnNavigationStarted(Routing.Route route) => NavigationStarted?.Invoke(this, route);
 
+    /// <summary>
+    /// Raises <see cref="NavigationFinished"/> and, after a failure, <see cref="NavigationFailed"/>.
+    /// </summary>
+    /// <param name="response">The response of the navigation.</param>
     public void OnNavigationCompleted(NavigationResponse response)
     {
         NavigationFinished?.Invoke(this, response);
@@ -77,6 +102,11 @@ internal class NavigationStatus : INavigationStatus
 
 internal static class NavigationStatusExtensions
 {
+    /// <summary>
+    /// Announces the start of a navigation on the thread of the user interface.
+    /// </summary>
+    /// <param name="navigator">The navigator that the navigation was started on.</param>
+    /// <param name="route">The route that starts to be navigated.</param>
     public static void RaiseNavigationStarted(this Navigator navigator, Routing.Route route)
     {
         var status = (NavigationStatus)navigator.NavigationStatus;
@@ -88,6 +118,12 @@ internal static class NavigationStatusExtensions
     }
 
 
+    /// <summary>
+    /// Announces on the thread of the user interface that a navigation waits for an entity.
+    /// </summary>
+    /// <param name="navigator">The navigator that the navigation was started on.</param>
+    /// <param name="entity">The handle of the entity.</param>
+    /// <param name="task">The task that loads the entity.</param>
     public static void RaiseEntityLoading(this Navigator navigator, INavigationEntity entity, Task task)
     {
         var status = (NavigationStatus)navigator.NavigationStatus;
@@ -99,6 +135,11 @@ internal static class NavigationStatusExtensions
             dispatcher.TryEnqueue(DispatcherQueuePriority.High, () => status.OnEntityLoading(args));
     }
 
+    /// <summary>
+    /// Announces the end of a navigation on the thread of the user interface.
+    /// </summary>
+    /// <param name="navigator">The navigator that the navigation was started on.</param>
+    /// <param name="response">The response of the navigation.</param>
     public static void RaiseNavigationCompleted(this Navigator navigator, NavigationResponse response)
     {
         var status = (NavigationStatus)navigator.NavigationStatus;

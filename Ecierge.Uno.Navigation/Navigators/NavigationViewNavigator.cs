@@ -77,7 +77,9 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
 
     private readonly ItemSelector<NavigationView> itemSelector;
 
-    // Set while a navigation selects the item of its segment, which the view announces like a selection of the user
+    /// <summary>
+    /// Set while a navigation selects the item of its segment, which the view announces like a selection of the user.
+    /// </summary>
     private bool isSelecting;
 
     /// <summary>
@@ -148,7 +150,10 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
         return true;
     }
 
-    // The back button of the view goes back in the history of the window and is enabled while there is a page to go back to
+    /// <summary>
+    /// Makes the back button of the view go back in the history of the window. It is enabled while there is a page to
+    /// go back to.
+    /// </summary>
     private void AttachBackButton()
     {
         var journal = Journal;

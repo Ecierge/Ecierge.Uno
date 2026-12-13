@@ -759,7 +759,9 @@ public static class NavigatorExtensions
         return await root.GoToEntryAsync(initiator, entry, mode);
     }
 
-    // Shows the page of the entry and moves the position of the history to it
+    /// <summary>
+    /// Shows the page of the entry and moves the position of the history to it.
+    /// </summary>
     private static async ValueTask<NavigationResponse> GoToEntryAsync(this Navigator root, object initiator, JournalEntry entry, NavigationMode mode)
     {
         // The move of the position is part of the navigation, so the change of the route is announced once and after

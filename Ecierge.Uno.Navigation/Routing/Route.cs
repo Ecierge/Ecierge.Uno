@@ -217,8 +217,11 @@ public record Route
     /// <returns><see langword="true"/> if this route is a prefix of the other.</returns>
     public bool IsPrefixOf(Route route) => CommonPrefixLength(route) == Segments.Length;
 
-    // The same pages with the same values, which is how the history tells locations apart. The text of two routes
-    // cannot be compared for that: values are read without regard to case and the names of segments are not
+    /// <summary>
+    /// Tells whether the route has the same pages with the same values, which is how the history tells locations apart.
+    /// The text of two routes cannot be compared for that: values are read without regard to case and the names of
+    /// segments are not.
+    /// </summary>
     internal bool IsSameLocationAs(Route route) => Segments.Length == route.Segments.Length && IsPrefixOf(route);
 
     /// <summary>

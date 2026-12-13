@@ -168,6 +168,11 @@ public static class Navigation
     /// <returns><see langword="true"/> if the window can go back.</returns>
     public static bool GetCanGoBack(DependencyObject element) => (bool)element.GetValue(CanGoBackProperty);
 
+    /// <summary>
+    /// Sets the CanGoBack property.
+    /// </summary>
+    /// <param name="element">The content of the window.</param>
+    /// <param name="value">Whether the window can go back.</param>
     internal static void SetCanGoBack(DependencyObject element, bool value) => element.SetValue(CanGoBackProperty, value);
 
     #endregion CanGoBack
@@ -188,6 +193,11 @@ public static class Navigation
     /// <returns><see langword="true"/> if the window can go forward.</returns>
     public static bool GetCanGoForward(DependencyObject element) => (bool)element.GetValue(CanGoForwardProperty);
 
+    /// <summary>
+    /// Sets the CanGoForward property.
+    /// </summary>
+    /// <param name="element">The content of the window.</param>
+    /// <param name="value">Whether the window can go forward.</param>
     internal static void SetCanGoForward(DependencyObject element, bool value) => element.SetValue(CanGoForwardProperty, value);
 
     /// <summary>

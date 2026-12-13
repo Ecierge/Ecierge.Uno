@@ -20,6 +20,13 @@ public sealed class NavigationRegion
 {
     private Navigator? navigator;
 
+    /// <summary>
+    /// Creates a region without its navigator, which <see cref="AttachNavigator"/> gives it.
+    /// </summary>
+    /// <param name="scope">The scope of the services of the region.</param>
+    /// <param name="parent">The region that contains this one, or <see langword="null"/> for the root region.</param>
+    /// <param name="target">The control that the region shows its content in, if there is one yet.</param>
+    /// <param name="root">The control that bounds the search of the regions inside it, if there is one.</param>
     internal NavigationRegion(NavigationScope scope, NavigationRegion? parent, FrameworkElement? target, FrameworkElement? root)
     {
         Scope = scope ?? throw new ArgumentNullException(nameof(scope));
@@ -94,5 +101,9 @@ public sealed class NavigationRegion
     /// </summary>
     internal bool IsDetached { get; set; }
 
+    /// <summary>
+    /// Sets the navigator of the region, which is created after the region.
+    /// </summary>
+    /// <param name="navigator">The navigator.</param>
     internal void AttachNavigator(Navigator navigator) => this.navigator = navigator;
 }

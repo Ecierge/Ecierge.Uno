@@ -374,7 +374,8 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
 
     /// <summary>
     /// Creates the handle of an entity that is loaded. A map whose entity is a string needs this name: a call of
-    /// <c>CreateEntity</c> with a string goes to <see cref="CreateEntity(string)"/>, which reads the text as a value.
+    /// <see cref="CreateEntity(TEntity)"/> with a string goes to <see cref="CreateEntity(string)"/>, which reads the
+    /// text as a value.
     /// </summary>
     /// <param name="entity">The entity.</param>
     /// <returns>The handle, which reloads the entity from its value.</returns>

@@ -74,23 +74,33 @@ internal sealed class DispatcherQueueNavigationDispatcher : INavigationDispatche
 {
     private readonly DispatcherQueue queue;
 
+    /// <summary>
+    /// Creates the dispatcher of a queue.
+    /// </summary>
+    /// <param name="queue">The queue of the thread of the window.</param>
     public DispatcherQueueNavigationDispatcher(DispatcherQueue queue)
      => this.queue = queue ?? throw new ArgumentNullException(nameof(queue));
 
+    /// <inheritdoc />
     public bool HasThreadAccess => queue.HasThreadAccess;
 
+    /// <inheritdoc />
     public bool TryEnqueue(DispatcherQueuePriority priority, Action action)
      => queue.TryEnqueue(priority, () => action());
 
+    /// <inheritdoc />
     public ValueTask EnqueueAsync(Action action, DispatcherQueuePriority priority)
      => queue.EnqueueAsync(action, priority);
 
+    /// <inheritdoc />
     public ValueTask<T> EnqueueAsync<T>(Func<T> function, DispatcherQueuePriority priority)
      => queue.EnqueueAsync(function, priority);
 
+    /// <inheritdoc />
     public ValueTask EnqueueAsync(Func<ValueTask> function, DispatcherQueuePriority priority)
      => queue.EnqueueAsync(function, priority);
 
+    /// <inheritdoc />
     public ValueTask<T> EnqueueAsync<T>(Func<ValueTask<T>> function, DispatcherQueuePriority priority)
      => queue.EnqueueAsync(function, priority);
 }

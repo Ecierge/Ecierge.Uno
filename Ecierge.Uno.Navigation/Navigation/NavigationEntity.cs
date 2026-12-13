@@ -212,9 +212,11 @@ public sealed class NavigationEntity<TEntity> : INavigationEntity
         return current;
     }
 
-    // A retry is announced only when it has loaded the entity. The pages show the failure already, so a retry that
-    // fails changes nothing for them, and announcing it would let a listener that reads the entity start the next
-    // retry, and so on for as long as the loader fails.
+    /// <summary>
+    /// Announces a retry when it has loaded the entity. The pages show the failure already, so a retry that fails
+    /// changes nothing for them, and announcing it would let a listener that reads the entity start the next retry, and
+    /// so on for as long as the loader fails.
+    /// </summary>
     private async void AnnounceWhenLoaded(Task<TEntity> attempt)
     {
         await ((Task)attempt).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
