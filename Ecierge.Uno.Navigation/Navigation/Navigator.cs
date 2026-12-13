@@ -13,6 +13,7 @@ using Ecierge.Uno.Navigation.Routing;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Microsoft.UI.Dispatching;
 
 /// <summary>
@@ -122,6 +123,24 @@ public abstract class Navigator
     /// Raised when the navigator of the region inside the content of this region changes.
     /// </summary>
     public event EventHandler<NavigatorChangedEventArgs>? ChildNavigatorChanged;
+
+    /// <summary>
+    /// Raised when the navigator has shown a page, after its <see cref="Route"/> was set.
+    /// </summary>
+    internal event EventHandler? PageShown;
+
+    /// <summary>
+    /// Takes the navigator of a region that was just attached inside the content of this region.
+    /// </summary>
+    /// <param name="navigator">The navigator of the new region.</param>
+    internal virtual void AttachChildNavigator(Navigator navigator) => ChildNavigator = navigator;
+
+    /// <summary>
+    /// Finds the region of the page that was just shown. The default does nothing: a page that is created for a
+    /// navigation attaches its region when it is loaded.
+    /// </summary>
+    /// <param name="segment">The segment of the page.</param>
+    private protected virtual void FindChildNavigator(NameSegment segment) { }
 
     /// <summary>
     /// Gets the navigator of the region inside the content of this region.
@@ -396,6 +415,8 @@ public abstract class Navigator
                 : await Dispatcher.EnqueueAsync(() => TryRecordShown(page, attempt));
             if (!isRecorded) return result;
 
+            if (!result.IsSkipped) FindChildNavigator(request.NameSegment);
+            PageShown?.Invoke(this, EventArgs.Empty);
             try
             {
                 // The view is a control, which is read on the thread of the user interface only
@@ -503,7 +524,7 @@ public abstract class Navigator
     /// give it the route of this navigator, which loses the pages below it from the route and from the history.
     /// </summary>
     /// <param name="navigator">The child navigator, if there was one.</param>
-    private void RestoreChildNavigator(Navigator? navigator)
+    private protected void RestoreChildNavigator(Navigator? navigator)
     {
         child.TryGetTarget(out var current);
         child.SetTarget(navigator);
@@ -620,6 +641,71 @@ public abstract class Navigator
         {
             await tcs.Task;
         }
+    }
+
+    /// <summary>
+    /// Gets a value that tells whether the region and the regions around it still show the route, so that no newer
+    /// navigation has replaced its page.
+    /// </summary>
+    /// <param name="route">The route from the root to the page of this region.</param>
+    /// <returns><see langword="true"/> if the page of the route is shown.</returns>
+    internal bool IsShowing(Routing.Route route)
+    {
+        if (Route.CommonPrefixLength(route) < route.Segments.Length) return false;
+
+        for (var current = this; current.Parent is { } parent; current = parent)
+        {
+            if (!ReferenceEquals(parent.ChildNavigator, current)) return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Waits for the region inside the page that was shown. A page attaches its region when it is laid out, and a page
+    /// of a selector is laid out only after its item was selected, so the region can come later than the page.
+    /// </summary>
+    /// <param name="shown">The route from the root to the page of this region.</param>
+    /// <param name="superseded">Ends the wait when the navigation is given up.</param>
+    /// <returns>
+    /// The navigator of the region, or <see langword="null"/> if the page has attached none in
+    /// <see cref="NavigationOptions.RegionTimeout"/>, another page has replaced it or the navigation was given up.
+    /// </returns>
+    internal async ValueTask<Navigator?> WaitForChildNavigatorAsync(Routing.Route shown, CancellationToken superseded)
+    {
+        if (ChildNavigator is { } attached) return attached;
+
+        // Continues later than the events: the region that is announced is not attached to its control yet
+        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnChildNavigatorChanged(object? sender, NavigatorChangedEventArgs e)
+        {
+            if (ChildNavigator is not null) ended.TrySetResult();
+        }
+        void OnPageShown(object? sender, EventArgs e)
+        {
+            if (!IsShowing(shown)) ended.TrySetResult();
+        }
+
+        ChildNavigatorChanged += OnChildNavigatorChanged;
+        for (var current = this; current is not null; current = current.Parent) current.PageShown += OnPageShown;
+        try
+        {
+            if (ChildNavigator is null)
+            {
+                var timeout = ServiceProvider.GetRequiredService<IOptions<NavigationOptions>>().Value.RegionTimeout;
+                var timeProvider = ServiceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
+                await ended.Task
+                    .WaitAsync(timeout, timeProvider, superseded)
+                    .ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+            }
+        }
+        finally
+        {
+            ChildNavigatorChanged -= OnChildNavigatorChanged;
+            for (var current = this; current is not null; current = current.Parent) current.PageShown -= OnPageShown;
+        }
+
+        return IsShowing(shown) ? ChildNavigator : null;
     }
 
     /// <summary>

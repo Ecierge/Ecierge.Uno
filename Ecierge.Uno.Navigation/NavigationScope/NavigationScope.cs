@@ -144,7 +144,7 @@ public sealed class NavigationScope : IServiceScope, IAsyncDisposable
         serviceProvider.SetScopedInstance(NavigatorType, navigator);
         if (parentNavigator is not null)
         {
-            parentNavigator.ChildNavigator = navigator;
+            parentNavigator.AttachChildNavigator(navigator);
         }
     }
 
