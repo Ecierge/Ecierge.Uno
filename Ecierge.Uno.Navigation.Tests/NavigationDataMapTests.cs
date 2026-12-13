@@ -38,6 +38,8 @@ public class NavigationDataMapTests
 
     private const string RoomName = "RoomInfo";
 
+    private const string HallName = "HallInfo";
+
     [ImplicitKeys(IsEnabled = false)]
     private sealed record Room(string BuildingId, string Id);
 
@@ -79,7 +81,9 @@ public class NavigationDataMapTests
                             new NameSegment(
                                 "Reports",
                                 v[typeof(PageView)],
-                                nested: [new NameSegment("Report", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])) { IsDefault = true }])))
+                                nested: [new NameSegment("Report", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])) { IsDefault = true }]),
+                            new NameSegment("Hall", v[typeof(PageView)], new DataSegment(HallName, d[typeof(Room)])))),
+                    new DialogSegment("EditRoom", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)]))
                 ]);
             },
             services =>
@@ -99,6 +103,29 @@ public class NavigationDataMapTests
 
         Assert.AreNotSame(first.Route.Data[RoomName], room, "Expected a handle of its own.");
         Assert.AreEqual("b2", (await room.GetAsync()).BuildingId, "Expected the room of the building that the route names.");
+    }
+
+    [TestMethod]
+    public async Task A_handle_of_a_dialog_must_not_be_reused_over_another_page()
+    {
+        using var host = CreateRoomHost([]);
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/!EditRoom/r1", null, out var first, out _), "Expected the route to be read.");
+
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b2/!EditRoom/r1", first.Route.Data, out var second, out _), "Expected the route to be read.");
+        var room = await ((NavigationEntity<Room>)second.Route.Data[RoomName]).GetAsync();
+
+        Assert.AreEqual("b2", room.BuildingId, "Expected the room of the building that the dialog is opened over.");
+    }
+
+    [TestMethod]
+    public void A_dialog_must_share_the_handle_of_the_page_that_it_is_opened_over()
+    {
+        using var host = CreateRoomHost([]);
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/Room/r1", null, out var page, out _), "Expected the route to be read.");
+
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/Room/r1/!EditRoom/r1", page.Route.Data, out var dialog, out _), "Expected the route to be read.");
+
+        Assert.AreSame(page.Route.Data[RoomName], dialog.Route.Data[RoomName], "Expected a reload from the dialog to be seen by the page.");
     }
 
     [TestMethod]
