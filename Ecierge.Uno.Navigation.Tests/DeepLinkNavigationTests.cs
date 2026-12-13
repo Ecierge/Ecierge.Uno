@@ -366,6 +366,18 @@ public class DeepLinkNavigationTests
     }
 
     [TestMethod]
+    public async Task A_link_to_a_dialog_that_has_no_view_must_throw()
+    {
+        using var host = NavigationTestHost.Create(
+            (_, _, routes) => routes.Register((_, _) => [new DialogSegment("Broken")]),
+            configureOptions: options => options with { DeepLinkScheme = "ecierge-console" });
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            async () => await host.Root.NavigateToLinkAsync(this, new Uri("ecierge-console:!Broken")),
+            "Expected the mistake in the registration not to be taken for a wrong link.");
+    }
+
+    [TestMethod]
     public async Task A_missing_argument_must_be_refused()
     {
         using var host = CreateHost();
