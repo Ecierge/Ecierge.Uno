@@ -55,6 +55,11 @@ public partial class MainViewModel : ObservableObject
         }
         public string Name { get; }
         public int Age { get; }
+
+        /// <summary>
+        /// The text of an editable box, which shows no <c>ItemTemplate</c>.
+        /// </summary>
+        public override string ToString() => Name;
     }
 
     public MainViewModel(

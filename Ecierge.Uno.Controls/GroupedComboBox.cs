@@ -2,7 +2,6 @@ namespace Ecierge.Uno.Controls;
 
 using System;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -97,27 +96,11 @@ public partial class GroupedComboBox : ListViewBase
     private bool isKeyUsed;
 
     /// <summary>
-    /// Lookup dictionary used for fast case-insensitive access to items by their string key.
-    /// The key is usually derived from the item's <see cref="DisplayMemberPath"/> or its <see cref="object.ToString()"/> value.
+    /// The first item of every text, ignoring case, for the search by the typed text. It is built by the first search and dropped when the items or their texts change.
     /// </summary>
-    private Dictionary<string, object> itemsLookup = new(StringComparer.OrdinalIgnoreCase);
-    /// <summary>
-    /// Keeps a reference-based snapshot of the current items collection.
-    /// Used to efficiently detect added or removed items without rebuilding the entire lookup.
-    /// </summary>
-    private HashSet<object> prevItemsSet = new(new ReferenceEqualityComparer());
+    private Dictionary<string, object>? itemsByText;
 
-    /// <summary>
-    /// Provides reference equality comparison for objects.
-    /// This ensures that object identity (not logical equality) is used when comparing items.
-    /// </summary>
-    private sealed class ReferenceEqualityComparer : IEqualityComparer<object>
-    {
-        public new bool Equals(object? x, object? y) => ReferenceEquals(x, y);
-        public int GetHashCode(object obj) => RuntimeHelpers.GetHashCode(obj);
-    }
-
-    private BindingEvaluator bindingEvaluator = new();
+    private readonly BindingEvaluator bindingEvaluator = new();
 
 #if HAS_UNO
     /// <summary>
@@ -246,6 +229,7 @@ public partial class GroupedComboBox : ListViewBase
     {
         UpdateTabStop();
         UpdatePlaceholder();
+        UpdateFocusState();
     }
 
     #endregion IsEditable
@@ -312,11 +296,6 @@ public partial class GroupedComboBox : ListViewBase
     public GroupedComboBox()
     {
         DefaultStyleKey = typeof(GroupedComboBox);
-        this.RegisterPropertyChangedCallback(ItemsControl.DisplayMemberPathProperty, (d, dp) =>
-        {
-            var control = (GroupedComboBox)d;
-            control.OnDisplayMemberPathChanged(d, EventArgs.Empty);
-        });
 
         // A combo box starts empty, so it does not follow the current item of a collection view, which is the first one
         IsSynchronizedWithCurrentItem = false;
@@ -336,12 +315,14 @@ public partial class GroupedComboBox : ListViewBase
             if (!IsEnabled) IsDropDownOpen = false;
         };
         Unloaded += (_, _) => IsDropDownOpen = false;
+        Items.VectorChanged += (_, _) => itemsByText = null;
 #if HAS_UNO
         // Uno reports no change of Items when the items of a group change, so the box observes the groups itself
         RegisterPropertyChangedCallback(ItemsSourceProperty, (_, _) => ObserveGroups());
         Loaded += (_, _) => ObserveGroups();
         Unloaded += (_, _) => StopObservingGroups();
 #endif
+        RegisterPropertyChangedCallback(DisplayMemberPathProperty, (_, _) => OnDisplayMemberPathChanged());
     }
 
     /// <inheritdoc/>
@@ -531,27 +512,34 @@ public partial class GroupedComboBox : ListViewBase
         }
     }
 
-    // The lookup holds one item for a text, which may be one that cannot be selected: then the items are searched one by one
-    private object? FindItem(string text) => itemsLookup.GetValueOrDefault(text) switch
+    private object? FindItem(string text)
     {
-        null => null,
-        var found when CanSelect(found) => found,
-        _ => Items.Where((item, index) => IsSameText(GetItemText(item), text) && CanSelectItem(index)).FirstOrDefault(),
-    };
+        if (itemsByText is null)
+        {
+            itemsByText = new(StringComparer.InvariantCultureIgnoreCase);
+            foreach (var item in Items.Where(item => item is not null)) itemsByText.TryAdd(GetItemText(item), item);
+        }
+
+        var found = itemsByText.GetValueOrDefault(text);
+        // The lookup holds the first item with a text, which may be one that cannot be selected
+        return found is null || CanSelect(found) ? found : FindSelectableItem(text);
+    }
+
+    private object? FindSelectableItem(string text) => Items.Where((item, index) => IsSameText(GetItemText(item), text) && CanSelectItem(index)).FirstOrDefault();
 
     private bool CanSelect(object item) => IsSelectable((object?)ContainerFromItem(item) ?? item);
 
     private static bool IsSameText(string one, string other) => string.Equals(one, other, StringComparison.InvariantCultureIgnoreCase);
 
-    #endregion Display
-
-    #region Lookup
-
-    private void OnDisplayMemberPathChanged(object? sender, EventArgs e)
+    private void OnDisplayMemberPathChanged()
     {
-        bindingEvaluator = new();
+        itemsByText = null;
+        UpdateDisplay(keepText: SelectedItem is null);
     }
 
+    /// <summary>
+    /// The text of an item: the value of its <see cref="ItemsControl.DisplayMemberPath"/> when the box has one.
+    /// </summary>
     public string? GetDisplayMemberValue(object item)
     {
         if (item is null)
@@ -565,65 +553,7 @@ public partial class GroupedComboBox : ListViewBase
         return item.ToString();
     }
 
-    private void AddItemToLookup(object item)
-    {
-        var key = GetDisplayMemberValue(item);
-        if (key is not null)
-            itemsLookup[key] = item;
-    }
-
-    private void RemoveItemFromLookup(object item)
-    {
-        var key = GetDisplayMemberValue(item);
-        if (key is not null)
-            itemsLookup.Remove(key);
-    }
-
-    private void RebuildLookup()
-    {
-        itemsLookup.Clear();
-        prevItemsSet.Clear();
-
-        var items = Items.Cast<object>().Where(x => x is not null).ToList();
-        foreach (var it in items) AddItemToLookup(it);
-        foreach (var it in items) prevItemsSet.Add(it);
-    }
-
-    protected override void OnItemsChanged(object e)
-    {
-        base.OnItemsChanged(e);
-
-        OnItemsChanged();
-    }
-
-    private void OnItemsChanged()
-    {
-        var currentItems = Items.Cast<object>().Where(x => x is not null).ToList();
-        var newSet = new HashSet<object>(currentItems, new ReferenceEqualityComparer());
-
-        if (prevItemsSet.Count == 0)
-        {
-            RebuildLookup();
-            return;
-        }
-
-        var added = newSet.Where(it => !prevItemsSet.Contains(it)).ToList();
-        var removed = prevItemsSet.Where(it => !newSet.Contains(it)).ToList();
-
-        int changes = added.Count + removed.Count;
-        if (changes == 0) return;
-
-        if (changes <= Math.Max(1, prevItemsSet.Count / 2))
-        {
-            foreach (var r in removed) RemoveItemFromLookup(r);
-            foreach (var a in added) AddItemToLookup(a);
-            prevItemsSet = newSet;
-        }
-        else
-            RebuildLookup();
-    }
-
-    #endregion Lookup
+    #endregion Display
 
     #region Focus
 
@@ -631,6 +561,8 @@ public partial class GroupedComboBox : ListViewBase
     protected override void OnGotFocus(RoutedEventArgs e)
     {
         base.OnGotFocus(e);
+        // A property of an item can change its text without a change of the items
+        itemsByText = null;
         UpdateFocusState();
     }
 
@@ -658,8 +590,11 @@ public partial class GroupedComboBox : ListViewBase
     /// <summary>
     /// The box looks focused while its drop-down is open too, although the focus is in the drop-down then.
     /// </summary>
-    private void UpdateFocusState() =>
-        VisualStateManager.GoToState(this, IsDropDownOpen || IsFocusWithin(this) ? IsEditable ? "FocusedEditable" : "FocusedNotEditable" : "Unfocused", true);
+    private void UpdateFocusState()
+    {
+        var isFocused = IsDropDownOpen || IsFocusWithin(this);
+        VisualStateManager.GoToState(this, !isFocused ? "Unfocused" : IsEditable ? "FocusedEditable" : "FocusedNotEditable", true);
+    }
 
     /// <summary>
     /// An editable box is no tab stop itself, because its text box is one.
