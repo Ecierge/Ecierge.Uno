@@ -9,6 +9,7 @@ using Ecierge.Uno.Navigation.UI;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml.Controls;
 
 public static partial class WindowExtensions
@@ -66,7 +67,7 @@ public static partial class WindowExtensions
         }
         else
         {
-            await OpenFirstPageAsync(navigator, rootSegment).ConfigureAwait(true);
+            await OpenFirstPageAsync(navigator, rootSegment, Application.Current).ConfigureAwait(true);
         }
 
         if (navRoot is LoadingView loadingView)
@@ -76,19 +77,33 @@ public static partial class WindowExtensions
     }
 
     /// <summary>
-    /// Opens the page that a link asked for, or the default page of the application when there is no link or the
-    /// link names no page.
+    /// Opens the page that a link asked for, or the default page of the application when there is no link, the link
+    /// names no page or its page cannot be shown, so that the application never starts empty because of a link.
     /// </summary>
-    private static async Task OpenFirstPageAsync(Navigator navigator, RouteSegment rootSegment)
+    /// <param name="navigator">The root navigator of the window.</param>
+    /// <param name="rootSegment">The segment whose default nested segment is the default page.</param>
+    /// <param name="initiator">The object that starts the navigation.</param>
+    /// <returns>The task that ends when a page is shown.</returns>
+    internal static async Task OpenFirstPageAsync(Navigator navigator, RouteSegment rootSegment, object initiator)
     {
         var pending = navigator.ServiceProvider.GetRequiredService<IPendingNavigation>();
         if (pending.Consume() is { } path && navigator.TryParseRoute(path, null, out var route))
         {
-            var response = await navigator.NavigateRouteAsync(Application.Current, route, HistoryMode.Replace).ConfigureAwait(true);
-            if (response.Success) return;
+#pragma warning disable CA1031 // Do not catch general exception types
+            try
+            {
+                var response = await navigator.NavigateRouteAsync(initiator, route, HistoryMode.Replace).ConfigureAwait(true);
+                if (response.Success) return;
+            }
+            catch (Exception ex)
+            {
+                var logger = navigator.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(WindowExtensions));
+                logger.LogError(ex, "Failed to open the page {Path} that the application was started with", path);
+            }
+#pragma warning restore CA1031 // Do not catch general exception types
         }
 
-        await navigator.NavigateDefaultAsync(Application.Current, rootSegment).ConfigureAwait(true);
+        await navigator.NavigateDefaultAsync(initiator, rootSegment).ConfigureAwait(true);
     }
 
     public static Navigator GetRootNavigator([NotNull] this Window window)

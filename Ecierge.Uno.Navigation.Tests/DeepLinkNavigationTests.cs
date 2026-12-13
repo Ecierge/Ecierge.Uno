@@ -72,6 +72,27 @@ public class DeepLinkNavigationTests
     }
 
     [TestMethod]
+    public async Task A_page_of_a_launch_link_that_cannot_be_created_must_give_way_to_the_default_page()
+    {
+        using var host = NavigationTestHost.Create((views, _, routes) =>
+        {
+            views.Register(new ViewMap<PageView>());
+            routes.Register((v, _) => [
+                new NameSegment("Home", v[typeof(PageView)], isDefault: true),
+                new NameSegment("Broken", v[typeof(PageView)])
+            ]);
+        });
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == "Broken"
+            ? Task.FromException(new InvalidOperationException("The view cannot be created"))
+            : null;
+        host.Services.GetRequiredService<IPendingNavigation>().Set("Broken");
+
+        await WindowExtensions.OpenFirstPageAsync(host.Root, host.Services.GetRequiredService<IRouteRegistry>().RootSegment, this);
+
+        Assert.AreEqual("Home", host.Root.Journal.Current?.Path, "Expected the application to show a page whatever the link names.");
+    }
+
+    [TestMethod]
     public async Task A_link_must_open_the_first_page_of_a_window_that_shows_nothing()
     {
         using var host = CreateHost();
