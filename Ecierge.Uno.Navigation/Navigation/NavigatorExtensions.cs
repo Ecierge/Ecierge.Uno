@@ -1044,7 +1044,28 @@ public static class NavigatorExtensions
     /// <summary>
     /// Shows the page of the entry and moves the position of the history to it.
     /// </summary>
-    private static async ValueTask<NavigationResponse> GoToEntryAsync(this Navigator root, object initiator, JournalEntry entry, NavigationMode mode)
+    /// <param name="root">The root navigator of the window.</param>
+    /// <param name="initiator">The object that starts the navigation.</param>
+    /// <param name="entry">The entry.</param>
+    /// <param name="mode">Whether the entry is before or after the current one.</param>
+    /// <param name="announce">
+    /// Announces the move of the position after it was made, instead of the history itself. The argument is
+    /// <see langword="null"/> if there is nothing to announce: the position was at the entry already, or the history
+    /// dropped the entry while its page was shown.
+    /// </param>
+    /// <param name="onSuperseded">
+    /// Runs when a later move in the history gives this one up before the position has moved. It runs once, as soon as
+    /// the later move starts, while the page of this one may still load.
+    /// </param>
+    /// <returns>The response of the navigation.</returns>
+    internal static async ValueTask<NavigationResponse> GoToEntryAsync(
+        this Navigator root,
+        object initiator,
+        JournalEntry entry,
+        NavigationMode mode,
+        Action<JournalChangedEventArgs?>? announce = null,
+        Action? onSuperseded = null
+    )
     {
         // The move of the position is part of the navigation, so the change of the route is announced once and after
         // the move: whoever listens sees the entry of the page that is shown

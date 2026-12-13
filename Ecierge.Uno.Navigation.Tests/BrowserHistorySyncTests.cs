@@ -15,7 +15,9 @@ public class BrowserHistorySyncTests
     public TestContext TestContext { get; set; } = null!;
 
     private readonly NavigationJournal journal = new();
-    private readonly FakeHistoryNavigation navigation = new();
+    private readonly FakeHistoryNavigation navigation;
+
+    public BrowserHistorySyncTests() => navigation = new(journal);
 
     private static Routing.Route RouteOf(string name) => Routing.Route.Empty.Add(new NameSegment(name));
 
