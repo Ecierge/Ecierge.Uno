@@ -334,37 +334,89 @@ internal static class RouteExtensions
     }
 
     /// <summary>
-    /// Gives the data of a route as the handle of a data segment may see it: without the values of the segments below,
-    /// which belong to the value that is being given, and with the value alone in place of a handle that was made
-    /// under other parents, because that handle loads the entity of those parents.
+    /// Gives the data of a route as the handle of a data segment may see it: without the values of the segments that
+    /// are not above it, and without a handle of its own that was made under other parents, because that handle loads
+    /// the entity of those parents.
     /// </summary>
+    /// <remarks>
+    /// The handle keeps the data for as long as it lives. The handle of a page beside the segment would keep the page
+    /// that was shown before it in the same way, and so on, so only the values above the segment stay, and the values
+    /// that no segment is named after. The place of a dialog among the segments does not tell the page that it is
+    /// opened over, so the values of all the pages that it may be opened over stay for it.
+    /// </remarks>
     /// <param name="data">The data of the route.</param>
     /// <param name="segment">The data segment.</param>
     /// <returns>The data.</returns>
     public static INavigationData AsSeenBy(this INavigationData data, DataSegment segment)
     {
-        var parents = DataSegmentsAbove(segment).ToList();
-        // A name that is used again below does not take the value of a parent with it
-        data = data.RemoveRange(DataNamesBelow(segment.Nested)
-            .Except(parents.Select(parent => parent.Name).Append(segment.Name), StringComparer.InvariantCultureIgnoreCase)
+        if (data.Count == 0) return data;
+
+        var parents = DataSegmentsAbove(segment).Select(parent => parent.Name).ToList();
+        var pages = DataNamesOfPagesUnderDialog(segment)
+            .Except(DataNamesBelow(segment.Nested).Append(segment.Name), StringComparer.InvariantCultureIgnoreCase)
+            .ToList();
+        data = data.RemoveRange(DataNamesBelow(RootOf(segment).Nested)
+            .Except([segment.Name, .. parents, .. pages], StringComparer.InvariantCultureIgnoreCase)
             .ToList());
 
-        return data.TryGetValue(segment.Name, out var value) && value is INavigationEntity held && !IsMadeUnder(held, data, parents)
-            ? data.SetItem(segment.Name, held.Primitive)
-            : data;
+        if (!data.TryGetValue(segment.Name, out var value) || value is not INavigationEntity held) return data;
+
+        var place = PlaceOf(held, data, parents, pages);
+        if (place == HandlePlace.Same) return data;
+
+        // An entity that was given before its place was known is the entity of this place, so it is not requested again
+        return place == HandlePlace.Unknown && held.TryGetLoadedEntity(out var entity) && entity is not string
+            ? data.SetItem(segment.Name, entity)
+            : data.SetItem(segment.Name, held.Primitive);
     }
 
     /// <summary>
-    /// A handle that was made without the data of a route loads by its value alone, so it fits anywhere.
+    /// Where a handle was made, compared with the data of a route.
     /// </summary>
-    private static bool IsMadeUnder(INavigationEntity handle, INavigationData data, IEnumerable<DataSegment> parents)
-     => handle is not IRouteBoundEntity { Context: { } made }
-        || parents.All(parent =>
-            !made.TryGetValue(parent.Name, out var before)
-            || !data.TryGetValue(parent.Name, out var now)
-            || ValueOf(before) is not { } was
-            || ValueOf(now) is not { } becomes
-            || string.Equals(was, becomes, StringComparison.OrdinalIgnoreCase));
+    private enum HandlePlace
+    {
+        /// <summary>
+        /// Under the parents that the data holds, so the handle loads the entity of the route.
+        /// </summary>
+        Same,
+
+        /// <summary>
+        /// Where a parent that the data holds was not known, so the handle cannot load an entity that is found inside it.
+        /// </summary>
+        Unknown,
+
+        /// <summary>
+        /// Under other parents, so the handle loads another entity.
+        /// </summary>
+        Other
+    }
+
+    /// <summary>
+    /// Compares the parents that a handle was made under with the parents that the data holds. A handle that was made
+    /// without the data of a route loads by its value alone, so it fits anywhere. A parent that only the handle knows
+    /// says nothing: the data of a nested route may leave it out.
+    /// </summary>
+    /// <param name="handle">The handle.</param>
+    /// <param name="data">The data of the route.</param>
+    /// <param name="parents">The names of the data segments above the segment of the handle.</param>
+    /// <param name="pages">
+    /// The names of the data segments of the pages that a dialog may be opened over. One that only the data holds may
+    /// be below the page that shows the entity of the handle, so it does not make the handle unfit.
+    /// </param>
+    /// <returns>The place.</returns>
+    private static HandlePlace PlaceOf(INavigationEntity handle, INavigationData data, IReadOnlyList<string> parents, IReadOnlyList<string> pages)
+    {
+        if (handle is not IRouteBoundEntity { Context: { } made }) return HandlePlace.Same;
+        if (parents.Concat(pages).Any(IsAnother)) return HandlePlace.Other;
+        return parents.Any(name => data.ContainsKey(name) && !made.ContainsKey(name)) ? HandlePlace.Unknown : HandlePlace.Same;
+
+        bool IsAnother(string name)
+         => made.TryGetValue(name, out var before)
+            && data.TryGetValue(name, out var now)
+            && ValueOf(before) is { } was
+            && ValueOf(now) is { } becomes
+            && !string.Equals(was, becomes, StringComparison.OrdinalIgnoreCase);
+    }
 
     private static string? ValueOf(object value) => value switch
     {
@@ -372,6 +424,12 @@ internal static class RouteExtensions
         string text => text,
         _ => null
     };
+
+    private static RouteSegment RootOf(RouteSegment segment)
+    {
+        while (segment.ParentSegment is { } parent) segment = parent;
+        return segment;
+    }
 
     private static IEnumerable<DataSegment> DataSegmentsAbove(DataSegment segment)
     {
@@ -381,17 +439,33 @@ internal static class RouteExtensions
         }
     }
 
-    private static IEnumerable<string> DataNamesBelow(ImmutableArray<NameSegment> segments)
+    /// <summary>
+    /// Gives the names of the data segments of the pages that the dialog around the segment may be opened over: the
+    /// pages below the segment that offers the dialog. There are none for a segment that is not inside a dialog.
+    /// </summary>
+    private static IEnumerable<string> DataNamesOfPagesUnderDialog(DataSegment segment)
+    {
+        for (RouteSegment? current = segment; current is not null; current = current.ParentSegment)
+        {
+            if (current is DialogSegment { ParentSegment: { } owner }) return DataNamesBelow(owner.Nested, withDialogs: false);
+        }
+
+        return [];
+    }
+
+    private static IEnumerable<string> DataNamesBelow(ImmutableArray<NameSegment> segments, bool withDialogs = true)
     {
         foreach (var segment in segments)
         {
+            if (!withDialogs && segment is DialogSegment) continue;
+
             if (segment.DataSegment is { } own)
             {
                 yield return own.Name;
-                foreach (var name in DataNamesBelow(own.Nested)) yield return name;
+                foreach (var name in DataNamesBelow(own.Nested, withDialogs)) yield return name;
             }
 
-            foreach (var name in DataNamesBelow(segment.Nested)) yield return name;
+            foreach (var name in DataNamesBelow(segment.Nested, withDialogs)) yield return name;
         }
     }
 
