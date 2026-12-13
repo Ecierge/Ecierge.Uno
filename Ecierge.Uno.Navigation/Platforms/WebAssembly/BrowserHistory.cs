@@ -51,6 +51,10 @@ internal sealed partial class BrowserHistory : IBrowserHistory
 
     static BrowserHistory() => Evaluate(Script);
 
+    /// <summary>
+    /// Starts to listen to the moves of the user. A page of the browser has one history, so the application creates one
+    /// instance.
+    /// </summary>
     public BrowserHistory() => Subscribe(OnPopState);
 
     /// <inheritdoc />

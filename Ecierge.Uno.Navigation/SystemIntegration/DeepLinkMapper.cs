@@ -88,9 +88,17 @@ public static class DeepLinkMapper
     /// </summary>
     private const char DotsMark = '*';
 
+    /// <summary>
+    /// Writes a name or a value as a segment of an address.
+    /// </summary>
+    /// <param name="value">The name or the value, as it is without escapes.</param>
+    /// <returns>The segment, which a link reads back as the same text.</returns>
     internal static string EscapeSegment(string value)
      => value is "." or ".." ? DotsMark + value : Uri.EscapeDataString(value);
 
+    /// <summary>
+    /// Reads what <see cref="EscapeSegment"/> writes.
+    /// </summary>
     private static string UnescapeSegment(string segment)
      => segment.Length > 1 && segment[0] == DotsMark && segment[1..] is "." or ".."
         ? segment[1..]
