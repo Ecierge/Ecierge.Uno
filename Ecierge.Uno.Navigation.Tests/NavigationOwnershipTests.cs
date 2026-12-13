@@ -16,9 +16,9 @@ public class NavigationOwnershipTests
     private static string[] Paths(NavigationTestHost host) => host.Root.Journal.Entries.Select(e => e.Path).ToArray();
 
     // The host allows everything by default, and a route that one service allows is allowed
-    private static NavigationTestHost CreateHostWithRules(IAuthorizationService rules, bool dialogsInHistory = true)
+    private static NavigationTestHost CreateHostWithRules(IAuthorizationService rules, bool dialogsInHistory = true, BuildingServer? server = null)
      => TestRoutes.CreateHost(
-            new BuildingServer(),
+            server ?? new BuildingServer(),
             services => services.RemoveAll<IAuthorizationService>().AddSingleton(rules),
             options => options with { DialogsInHistory = dialogsInHistory });
 
@@ -100,6 +100,24 @@ public class NavigationOwnershipTests
 
         Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the pages of the older navigation, which are shown, to stay in the route.");
         Assert.AreSequenceEqual(new[] { "Building/b1/Menu" }, Paths(host), "Expected the history to have what is shown.");
+    }
+
+    [TestMethod]
+    public async Task A_page_whose_entity_fails_after_another_page_was_shown_must_not_be_recorded_in_its_place()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var server = new BuildingServer { Answer = _ => Task.FromException<Building>(new HttpRequestException("The server is down")) };
+        using var host = CreateHostWithRules(
+            new GatedAuthorizationService(route => route.ToPath().StartsWith("Building/b2") ? rules.Task : null),
+            server: server);
+        var building = host.Root.NavigateRouteAsync(this, "Building/b2/Menu").AsTask();
+        await host.Root.NavigateRouteAsync(this, "Login");
+
+        rules.SetResult(true);
+        var response = await building;
+
+        Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the page below the building to need the building.");
+        Assert.AreSequenceEqual(new[] { "Login" }, Paths(host), "Expected the route of the navigation that succeeded, not of the one that failed.");
     }
 
     [TestMethod]
