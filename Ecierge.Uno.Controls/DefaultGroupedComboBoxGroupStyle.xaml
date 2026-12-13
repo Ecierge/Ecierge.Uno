@@ -5,12 +5,13 @@
                     xmlns:local="using:Ecierge.Uno.Controls"
                     mc:Ignorable="d">
 
-  <GroupStyle x:Key="DefaultGroupedComboBoxGroupStyle"
-              HidesIfEmpty="True"
-              HeaderTemplate="{StaticResource GroupedComboBoxGroupHeaderTemplate}" />
   <DataTemplate x:Key="GroupedComboBoxGroupHeaderTemplate">
     <TextBlock Style="{ThemeResource SubtitleTextBlockStyle}"
                Text="{Binding Key}" />
   </DataTemplate>
+
+  <GroupStyle x:Key="DefaultGroupedComboBoxGroupStyle"
+              HidesIfEmpty="True"
+              HeaderTemplate="{StaticResource GroupedComboBoxGroupHeaderTemplate}" />
 
 </ResourceDictionary>

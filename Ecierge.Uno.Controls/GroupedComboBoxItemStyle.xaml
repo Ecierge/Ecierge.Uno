@@ -208,4 +208,6 @@
     <Setter Property="UseSystemFocusVisuals" Value="True" />
   </Style>
 
+  <Style TargetType="comp:GroupedComboBoxItem" BasedOn="{StaticResource GroupedComboBoxItemStyle}" />
+
 </ResourceDictionary>
