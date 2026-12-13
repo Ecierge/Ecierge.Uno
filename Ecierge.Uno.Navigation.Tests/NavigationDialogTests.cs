@@ -16,8 +16,10 @@ public class NavigationDialogTests
 
     private static FakeDialogNavigator Dialog(NavigationTestHost host)
     {
-        var dialog = host.Root.LeafNavigator as FakeDialogNavigator;
-        Assert.IsNotNull(dialog, "Expected the dialog to be the innermost region.");
+        Navigator? current = host.Root;
+        while (current is not null and not FakeDialogNavigator) current = current.ChildNavigator;
+        var dialog = current as FakeDialogNavigator;
+        Assert.IsNotNull(dialog, "Expected a dialog over the page.");
         return dialog;
     }
 
@@ -245,6 +247,102 @@ public class NavigationDialogTests
         await opening;
 
         Assert.AreEqual("Building/b1/Menu", host.Root.Journal.Current!.Path, "Expected the closed dialog not to become the current entry afterwards.");
+        Assert.IsTrue(host.Root.Journal.CanGoForward, "Expected the dialog to be available through Forward.");
+    }
+
+    [TestMethod]
+    public async Task A_page_inside_a_dialog_must_be_shown_in_the_region_of_the_dialog()
+    {
+        using var host = NavigationTestHost.Create(RegisterPageWithDialogs);
+
+        var response = await host.Root.NavigateRouteAsync(this, "Login/!Edit/Name");
+
+        Assert.IsTrue(response.Success, "Expected the region inside the dialog to show the page.");
+        Assert.AreSame(Dialog(host), host.Root.LeafNavigator.Parent, "Expected the page in the region right inside the dialog.");
+        Assert.AreSequenceEqual(new[] { "Login", "Login/!Edit/Name" }, Paths(host), "Expected the dialog with its page after the page below it.");
+    }
+
+    [TestMethod]
+    public async Task A_page_inside_a_dialog_must_not_replace_the_page_below_the_dialog()
+    {
+        using var host = NavigationTestHost.Create((views, _, routes) =>
+        {
+            views.Register(new ViewMap<PageView>());
+            routes.Register((v, _) => [
+                new NameSegment(
+                    "Layout",
+                    v[typeof(PageView)],
+                    nested: [
+                        new NameSegment("Home", v[typeof(PageView)], nested: [new NameSegment("Tab", v[typeof(PageView)])]),
+                        new DialogSegment("Edit", v[typeof(PageView)], nested: [new NameSegment("Name", v[typeof(PageView)])])
+                    ])
+            ]);
+        });
+        await host.Root.NavigateRouteAsync(this, "Layout/Home");
+        var layout = host.Root.ChildNavigator!;
+        var home = (FakeNavigator)layout.ChildNavigator!;
+
+        // The dialog is requested through the region of the layout and shown over the region inside the home page
+        var response = await layout.NavigateRouteAsync(this, "!Edit/Name");
+
+        Assert.IsTrue(response.Success, "Expected the region inside the dialog to show the page.");
+        Assert.IsEmpty(home.Requests, "Expected the region below the dialog to stay as it is.");
+        Assert.AreEqual("Layout/Home/!Edit/Name", host.Root.ActualRoute.ToPath(), "Expected the page inside the dialog over the home page.");
+    }
+
+    [TestMethod]
+    [DataRow(false, DisplayName = "and is shown")]
+    [DataRow(true, DisplayName = "and fails")]
+    public async Task Closing_a_dialog_while_the_page_inside_it_loads_must_leave_the_page_below_it(bool fails)
+    {
+        using var host = NavigationTestHost.Create(RegisterPageWithDialogs);
+        var creation = new TaskCompletionSource();
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == "Name" ? creation.Task : null;
+        var opening = host.Root.NavigateRouteAsync(this, "Login/!Edit/Name").AsTask();
+
+        Dialog(host).CloseByUser();
+        if (fails) creation.SetException(new InvalidOperationException("The view is gone."));
+        else creation.SetResult();
+        var response = await opening;
+
+        Assert.IsTrue(response.Success, "Expected no failure, because the user closed the dialog.");
+        Assert.AreSequenceEqual(new[] { "Login" }, Paths(host), "Expected the page that is shown, and no entry of the closed dialog.");
+    }
+
+    [TestMethod]
+    public async Task Closing_a_dialog_as_soon_as_it_is_shown_must_not_be_a_failure()
+    {
+        using var host = NavigationTestHost.Create(RegisterPageWithDialogs);
+        var regionOf = host.Plan.ChildNavigatorType;
+        host.Plan.ChildNavigatorType = segment =>
+        {
+            // The dialog has loaded, and the navigation has not gone on yet
+            if (segment.Name == "Edit") Dialog(host).CloseByUser();
+            return regionOf(segment);
+        };
+
+        var response = await host.Root.NavigateRouteAsync(this, "Login/!Edit/Name");
+
+        Assert.IsTrue(response.Success, "Expected no failure, because the user closed the dialog.");
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the page below the dialog.");
+        Assert.AreSequenceEqual(new[] { "Login" }, Paths(host), "Expected the page that is shown, and no entry of the closed dialog.");
+    }
+
+    [TestMethod]
+    public async Task Closing_a_dialog_that_forward_opens_while_the_page_inside_it_loads_must_move_the_history_back()
+    {
+        using var host = NavigationTestHost.Create(RegisterPageWithDialogs);
+        await host.Root.NavigateRouteAsync(this, "Login/!Edit/Name");
+        await host.Root.GoBackAsync(this);
+        var creation = new TaskCompletionSource();
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == "Name" ? creation.Task : null;
+        var forward = host.Root.GoForwardAsync(this).AsTask();
+
+        Dialog(host).CloseByUser();
+        creation.SetResult();
+        await forward;
+
+        Assert.AreEqual("Login", host.Root.Journal.Current!.Path, "Expected the page that is shown to be current, and not the closed dialog.");
         Assert.IsTrue(host.Root.Journal.CanGoForward, "Expected the dialog to be available through Forward.");
     }
 

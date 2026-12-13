@@ -148,11 +148,17 @@ internal sealed class FakeSelectorNavigator(IServiceProvider serviceProvider) : 
 }
 
 /// <summary>
-/// A navigator of a dialog without a control: it is open from the time it navigates until it is closed.
+/// A navigator of a dialog without a control: it is open from the time it navigates until it is closed. It attaches
+/// the region that the view of the dialog would attach, before the navigation ends, as a dialog that has loaded does.
 /// </summary>
 internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
 {
-    public FakeDialogNavigator(IServiceProvider serviceProvider) : base(serviceProvider) { }
+    private readonly FakeRegionPlan plan;
+
+    public FakeDialogNavigator(IServiceProvider serviceProvider) : base(serviceProvider)
+    {
+        plan = serviceProvider.GetRequiredService<FakeRegionPlan>();
+    }
 
     public bool IsOpen { get; private set; }
 
@@ -169,6 +175,16 @@ internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
         if (request.View?.ViewModel is not null) ViewModel = Scope.CreateViewModel(request, request.Route.Data).Result;
         IsOpen = true;
         return new(new NavigationResult(request));
+    }
+
+    protected override ValueTask WaitForVisualTree()
+    {
+        if (plan.ChildNavigatorType(Region.Segment) is { } navigatorType)
+        {
+            Scope.CreateScope(this, Region.Segment, navigatorType);
+        }
+
+        return ValueTask.CompletedTask;
     }
 
     public Task CloseNavigator()

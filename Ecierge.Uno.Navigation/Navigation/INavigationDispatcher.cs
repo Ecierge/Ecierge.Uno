@@ -5,7 +5,6 @@ using System.Threading.Tasks;
 
 using Microsoft.UI.Dispatching;
 
-
 /// <summary>
 /// Runs navigation work on the thread of the user interface.
 /// </summary>
