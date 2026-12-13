@@ -232,6 +232,23 @@ public class NavigationDialogTests
     }
 
     [TestMethod]
+    public async Task Closing_a_dialog_while_its_opening_waits_to_be_recorded_must_move_the_history_back()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        var queue = new TaskCompletionSource();
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        host.Services.GetRequiredService<ImmediateDispatcher>().HoldNextAction = queue.Task;
+        var opening = host.Root.ChildNavigator!.NavigateRouteAsync(this, "!AddAsset").AsTask();
+
+        Dialog(host).CloseByUser();
+        queue.SetResult();
+        await opening;
+
+        Assert.AreEqual("Building/b1/Menu", host.Root.Journal.Current!.Path, "Expected the closed dialog not to become the current entry afterwards.");
+        Assert.IsTrue(host.Root.Journal.CanGoForward, "Expected the dialog to be available through Forward.");
+    }
+
+    [TestMethod]
     public async Task Closing_the_dialog_after_the_history_moved_on_must_not_move_it_back()
     {
         var (host, _) = await OpenMenuWithDialog(true);
