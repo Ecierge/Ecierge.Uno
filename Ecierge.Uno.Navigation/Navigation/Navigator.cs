@@ -306,9 +306,12 @@ public abstract class Navigator
         ChildNavigator = null;
         RequestedRoute = request.Route;
         var restoreScopedInstances = request.Route.ApplyScopedInstanceServices(ServiceProvider);
+        var shownBefore = attempts.Shown;
         var attempt = attempts.Begin(() =>
         {
-            RestoreChildNavigator(oldChildNavigator);
+            // An older navigation can show its page while this one is under way, and then the region inside that page
+            // is the child, not the one from before both
+            if (attempts.Shown == shownBefore) RestoreChildNavigator(oldChildNavigator);
             RequestedRoute = oldRequestedRoute;
             restoreScopedInstances();
         });

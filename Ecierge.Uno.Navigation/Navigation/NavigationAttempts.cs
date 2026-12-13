@@ -24,6 +24,20 @@ internal sealed class NavigationAttempts
     private long succeeded;
 
     /// <summary>
+    /// Gets the number of the navigation whose page the region shows.
+    /// </summary>
+    public long Shown
+    {
+        get
+        {
+            lock (gate)
+            {
+                return succeeded;
+            }
+        }
+    }
+
+    /// <summary>
     /// Marks the start of a navigation.
     /// </summary>
     /// <param name="undo">Puts back what the navigator had before the navigation.</param>
