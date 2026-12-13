@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Ecierge.Uno.Navigation;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Dispatching;
 
 /// <summary>
 /// A navigator whose region is a control of a known type.
@@ -23,9 +24,9 @@ public abstract class Navigator<TTarget> : Navigator
     /// The region has no control of the type yet, as the region of a dialog that is not shown.
     /// </exception>
     public new TTarget Target
-        => _target ??= base.Target as TTarget
-            ?? throw new InvalidOperationException(
-                $"The region '{Region.Segment.Name}' has no control of type {typeof(TTarget).Name}: {base.Target?.GetType().Name ?? "no control"}.");
+     => _target ??= base.Target as TTarget
+        ?? throw new InvalidOperationException(
+            $"The region '{Region.Segment.Name}' has no control of type {typeof(TTarget).Name}: {base.Target?.GetType().Name ?? "no control"}.");
 
     /// <summary>
     /// Creates a navigator.
@@ -97,7 +98,7 @@ public abstract class FactoryNavigator<TTarget> : Navigator<TTarget>
             void Loaded(object? s, RoutedEventArgs? e)
             {
                 target.Loaded -= Loaded;
-                if (!Dispatcher.TryEnqueue(NavigationDispatcherPriority.Low, () => tcs.TrySetResult()))
+                if (!Dispatcher.TryEnqueue(DispatcherQueuePriority.Low, () => tcs.TrySetResult()))
                     tcs.TrySetResult();
             }
             target.Loaded += Loaded;

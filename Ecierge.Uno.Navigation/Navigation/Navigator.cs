@@ -13,6 +13,7 @@ using Ecierge.Uno.Navigation.Routing;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.UI.Dispatching;
 
 /// <summary>
 /// Implementation of navigation for a specific region type
@@ -424,7 +425,7 @@ public abstract class Navigator
         }
 
         var tcs = new TaskCompletionSource();
-        if (Dispatcher.TryEnqueue(NavigationDispatcherPriority.Low, () => tcs.TrySetResult()))
+        if (Dispatcher.TryEnqueue(DispatcherQueuePriority.Low, () => tcs.TrySetResult()))
         {
             await tcs.Task;
         }

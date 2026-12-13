@@ -2,6 +2,8 @@ namespace Ecierge.Uno.Navigation.Tests.Doubles;
 
 using Ecierge.Uno.Navigation;
 
+using Microsoft.UI.Dispatching;
+
 /// <summary>
 /// A dispatcher that runs all the work at once on the calling thread, so a test needs no user interface thread.
 /// </summary>
@@ -9,7 +11,7 @@ internal sealed class ImmediateDispatcher : INavigationDispatcher
 {
     public bool HasThreadAccess => true;
 
-    public bool TryEnqueue(NavigationDispatcherPriority priority, Action action)
+    public bool TryEnqueue(DispatcherQueuePriority priority, Action action)
     {
         action();
         return true;
@@ -21,7 +23,7 @@ internal sealed class ImmediateDispatcher : INavigationDispatcher
     /// </summary>
     public Task? HoldNextAction { get; set; }
 
-    public ValueTask EnqueueAsync(Action action, NavigationDispatcherPriority priority = NavigationDispatcherPriority.Normal)
+    public ValueTask EnqueueAsync(Action action, DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
     {
         if (HoldNextAction is { } hold)
         {
@@ -39,7 +41,7 @@ internal sealed class ImmediateDispatcher : INavigationDispatcher
         action();
     }
 
-    public ValueTask<T> EnqueueAsync<T>(Func<T> function, NavigationDispatcherPriority priority = NavigationDispatcherPriority.Normal)
+    public ValueTask<T> EnqueueAsync<T>(Func<T> function, DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
     {
         if (HoldNextAction is not { } hold) return ValueTask.FromResult(function());
 
@@ -53,9 +55,9 @@ internal sealed class ImmediateDispatcher : INavigationDispatcher
         return function();
     }
 
-    public ValueTask EnqueueAsync(Func<ValueTask> function, NavigationDispatcherPriority priority = NavigationDispatcherPriority.Normal)
+    public ValueTask EnqueueAsync(Func<ValueTask> function, DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
      => function();
 
-    public ValueTask<T> EnqueueAsync<T>(Func<ValueTask<T>> function, NavigationDispatcherPriority priority = NavigationDispatcherPriority.Normal)
+    public ValueTask<T> EnqueueAsync<T>(Func<ValueTask<T>> function, DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
      => function();
 }
