@@ -24,7 +24,7 @@
   <Style x:Key="DefaultGroupedComboBoxStyle" TargetType="comp:GroupedComboBox">
     <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
     <win:Setter Property="IsSwipeEnabled" Value="True" />
-    <Setter Property="IsTabStop" Value="False" />
+    <Setter Property="IsTabStop" Value="True" />
     <Setter Property="ItemContainerStyle" Value="{StaticResource DefaultGroupedComboBoxItemStyle}" />
 
     <win:Setter Property="ItemContainerTransitions">
@@ -63,11 +63,8 @@
         <ControlTemplate TargetType="comp:GroupedComboBox">
           <StackPanel>
             <VisualStateManager.VisualStateGroups>
-              <VisualStateGroup x:Name="CommonStates">
-                <VisualState x:Name="FocusedEditable">
-                  <VisualState.StateTriggers>
-                    <StateTrigger IsActive="{TemplateBinding IsEditable}" />
-                  </VisualState.StateTriggers>
+              <VisualStateGroup x:Name="FocusStates">
+                <VisualState x:Name="Focused">
                   <VisualState.Setters>
                     <Setter Target="RootBorder.BorderThickness" Value="0,0,0,3" />
                     <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource TextControlBorderBrushFocused}" />
@@ -168,7 +165,6 @@
                                     BorderBrush="{StaticResource TextControlElevationBorderBrush}"
                                     BorderThickness="0.5"
                                     Background="Transparent"
-                                    ContentTemplate="{TemplateBinding ItemTemplate}"
                                     CornerRadius="4"
                                     win:FlowDirection="{TemplateBinding FlowDirection}"
                                     FontFamily="{TemplateBinding FontFamily}"
@@ -189,8 +185,10 @@
                           VerticalAlignment="Center"
                           BorderBrush="Transparent"
                           BorderThickness="0"
+                          AllowFocusOnInteraction="False"
                           CornerRadius="0"
                           IsEnabled="True"
+                          IsTabStop="False"
                           Padding="0">
 
                     <StackPanel>
@@ -214,13 +212,10 @@
                                     HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                     VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                                     Foreground="{TemplateBinding PlaceholderForeground}"
-                                    Visibility="{Binding IsEditable, RelativeSource={RelativeSource TemplatedParent},
-                                                         Converter={StaticResource BoolToVisibilityConverter}}" >
+                                    IsHitTestVisible="False">
                     <TextBlock x:Name="PlaceholderTextBlock"
                                Foreground="{TemplateBinding PlaceholderForeground}"
-                               Text="{TemplateBinding PlaceholderText}"
-                               Visibility="{Binding SelectedValue, RelativeSource={RelativeSource TemplatedParent},
-                                                    Converter={StaticResource InverseNullToVisibilityConverter}}" />
+                               Text="{TemplateBinding PlaceholderText}" />
                   </ContentPresenter>
 
                 </Grid>
