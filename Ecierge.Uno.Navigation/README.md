@@ -136,7 +136,7 @@ dotnet build Ecierge.Uno.Navigation.Tests
 
 ## Known limits
 
-- A navigator that shows a page skips a navigation to the page that is already shown. A page that was created from an older load refreshes through its own refresh action, or takes `NavigationEntity<T>` and listens to `Changed`.
+- `NavigationViewContentNavigator` and `SelectorBarNavigator` skip a navigation to the segment that is already shown, also when the value of its data segment differs. A page that was created from an older load refreshes through its own refresh action, or takes `NavigationEntity<T>` and listens to `Changed`.
 - A link that reaches an application that is already running is not handed to it on Windows and on the desktop, where the system starts another process with the link.
 - A dialog is a step of the route, but the entries of the browser before the first page of a session cannot be removed, so Back of the browser can leave the application.
 - Navigation guards (a confirmation before the user leaves a page with unsaved changes) are not part of the library yet.
