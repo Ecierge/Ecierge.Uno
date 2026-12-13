@@ -109,7 +109,8 @@ namespace Ecierge.Uno.Navigation
                 {
                     // The route holds the handle of the entity, which is loaded when somebody needs the entity
                     var dataMap = (INavigationDataMap)serviceProvider.GetRequiredService(
-                        dataSegment.DataMap ?? throw new InvalidOperationException($"The data segment '{dataSegment.Name}' has no data map."));
+                        dataSegment.DataMap ?? throw new InvalidOperationException($"The data segment '{dataSegment.Name}' has no data map.")
+                    );
                     var entity = data is INavigationData navData
                         ? dataMap.GetEntity(navData, dataSegment.Name)
                         : dataMap.CreateEntity(data);
@@ -133,7 +134,8 @@ namespace Ecierge.Uno.Navigation
             void AddDefaults(RouteSegment segment)
             {
                 var (withDefaults, missing) = AppendDefaultSegments(
-                    segment, parent => parent.Nested.SingleOrDefault(s => s.IsDefault), serviceProvider, list, navigationData);
+                    segment, parent => parent.Nested.SingleOrDefault(s => s.IsDefault), serviceProvider, list, navigationData
+                );
                 if (missing is not null)
                     throw new ArgumentException($"The data holds no value for the mandatory data segment '{missing.DataSegment!.Name}' of the default segment '{missing.Name}'.", nameof(data));
                 navigationData = withDefaults;
@@ -160,7 +162,8 @@ namespace Ecierge.Uno.Navigation
             Func<RouteSegment, NameSegment?> defaultOf,
             IServiceProvider serviceProvider,
             List<RouteSegmentInstance> steps,
-            INavigationData data)
+            INavigationData data
+        )
         {
             while (true)
             {
@@ -170,7 +173,8 @@ namespace Ecierge.Uno.Navigation
                         return (data, dataSegment.IsMandatory ? owner : null);
 
                     var map = (INavigationDataMap)serviceProvider.GetRequiredService(
-                        dataSegment.DataMap ?? throw new InvalidOperationException($"The data segment '{dataSegment.Name}' has no data map."));
+                        dataSegment.DataMap ?? throw new InvalidOperationException($"The data segment '{dataSegment.Name}' has no data map.")
+                    );
                     var entity = map.GetEntity(data, dataSegment.Name);
                     data = data.SetItem(dataSegment.Name, entity);
                     steps.Add(new DataSegmentInstance(dataSegment, entity.Primitive, null));

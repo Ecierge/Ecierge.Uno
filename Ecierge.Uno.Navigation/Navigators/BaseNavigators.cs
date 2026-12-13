@@ -26,7 +26,8 @@ public abstract class Navigator<TTarget> : Navigator
     public new TTarget Target
      => _target ??= base.Target as TTarget
         ?? throw new InvalidOperationException(
-            $"The region '{Region.Segment.Name}' has no control of type {typeof(TTarget).Name}: {base.Target?.GetType().Name ?? "no control"}.");
+            $"The region '{Region.Segment.Name}' has no control of type {typeof(TTarget).Name}: {base.Target?.GetType().Name ?? "no control"}."
+        );
 
     /// <summary>
     /// Creates a navigator.

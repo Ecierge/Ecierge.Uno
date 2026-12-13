@@ -28,7 +28,9 @@ public interface IDialogNavigator
 public abstract class DialogNavigator<TTarget, TResult> : FactoryNavigator<TTarget>, IDialogNavigator
     where TTarget : FrameworkElement
 {
-    /// <summary>The operation that shows the dialog.</summary>
+    /// <summary>
+    /// The operation that shows the dialog.
+    /// </summary>
     protected IAsyncOperation<TResult>? showTask;
 
     /// <summary>

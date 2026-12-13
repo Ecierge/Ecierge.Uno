@@ -401,7 +401,8 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
         Task<TEntity> { IsCompletedSuccessfully: true } task when primitive is null => CreateEntity(task.Result),
         Task<TEntity> task => CreateEntity(
             task,
-            primitive ?? throw new ArgumentException("A task that has not succeeded does not know the value of its entity, so the value is required.", nameof(primitive))),
+            primitive ?? throw new ArgumentException("A task that has not succeeded does not know the value of its entity, so the value is required.", nameof(primitive))
+        ),
         _ => throw new NotSupportedException($"Value of type {value.GetType()} is not supported.")
     };
 

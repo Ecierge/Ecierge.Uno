@@ -21,16 +21,24 @@ public sealed record JournalEntry(long Id, string Path, Routing.Route Route);
 /// </summary>
 public enum JournalChange
 {
-    /// <summary>A new entry was added after the current one.</summary>
+    /// <summary>
+    /// A new entry was added after the current one.
+    /// </summary>
     Pushed,
 
-    /// <summary>The current entry was replaced by another one.</summary>
+    /// <summary>
+    /// The current entry was replaced by another one.
+    /// </summary>
     Replaced,
 
-    /// <summary>The position in the journal moved to another entry.</summary>
+    /// <summary>
+    /// The position in the journal moved to another entry.
+    /// </summary>
     Moved,
 
-    /// <summary>All the entries were removed.</summary>
+    /// <summary>
+    /// All the entries were removed.
+    /// </summary>
     Cleared
 }
 
@@ -56,16 +64,24 @@ public sealed class JournalChangedEventArgs : EventArgs
         PreviousIndex = previousIndex;
     }
 
-    /// <summary>Gets what changed.</summary>
+    /// <summary>
+    /// Gets what changed.
+    /// </summary>
     public JournalChange Change { get; }
 
-    /// <summary>Gets the entry that is current after the change, or <see langword="null"/> if the journal is empty.</summary>
+    /// <summary>
+    /// Gets the entry that is current after the change, or <see langword="null"/> if the journal is empty.
+    /// </summary>
     public JournalEntry? Entry { get; }
 
-    /// <summary>Gets the position of the current entry after the change.</summary>
+    /// <summary>
+    /// Gets the position of the current entry after the change.
+    /// </summary>
     public int Index { get; }
 
-    /// <summary>Gets the position of the current entry before the change.</summary>
+    /// <summary>
+    /// Gets the position of the current entry before the change.
+    /// </summary>
     public int PreviousIndex { get; }
 }
 

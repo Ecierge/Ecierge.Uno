@@ -61,7 +61,8 @@ public sealed class NavigationScope : IServiceScope, IAsyncDisposable
             boundary: null,
             navigatorType: null,
             window ?? throw new ArgumentNullException(nameof(window)),
-            dispatcher: null)
+            dispatcher: null
+        )
     {
     }
 
@@ -73,7 +74,8 @@ public sealed class NavigationScope : IServiceScope, IAsyncDisposable
         FrameworkElement? boundary,
         Type? navigatorType,
         Window? window,
-        INavigationDispatcher? dispatcher)
+        INavigationDispatcher? dispatcher
+    )
     {
         this.serviceScope = serviceScope ?? throw new ArgumentNullException(nameof(serviceScope));
         Segment = segment ?? throw new ArgumentNullException(nameof(segment));
@@ -165,7 +167,8 @@ public sealed class NavigationScope : IServiceScope, IAsyncDisposable
         IServiceScope serviceScope,
         INavigationDispatcher dispatcher,
         NameSegment segment,
-        Type navigatorType)
+        Type navigatorType
+    )
      => new(
             serviceScope,
             segment,
@@ -174,7 +177,8 @@ public sealed class NavigationScope : IServiceScope, IAsyncDisposable
             boundary: null,
             navigatorType ?? throw new ArgumentNullException(nameof(navigatorType)),
             window: null,
-            dispatcher ?? throw new ArgumentNullException(nameof(dispatcher)));
+            dispatcher ?? throw new ArgumentNullException(nameof(dispatcher))
+        );
 
     /// <inheritdoc/>
     public void Dispose() => _ = DisposeAsync();
@@ -219,7 +223,9 @@ public sealed class NavigationScope : IServiceScope, IAsyncDisposable
                 boundary,
                 navigatorType: null,
                 window: null,
-                dispatcher: null));
+                dispatcher: null
+            )
+        );
     }
 
     /// <summary>
@@ -244,7 +250,9 @@ public sealed class NavigationScope : IServiceScope, IAsyncDisposable
                 boundary: null,
                 navigatorType,
                 window: null,
-                dispatcher: null));
+                dispatcher: null
+            )
+        );
     }
 
     /// <summary>
@@ -284,7 +292,9 @@ public sealed class NavigationScope : IServiceScope, IAsyncDisposable
                 boundary: lastNavigator.Region.Root,
                 navigatorType,
                 window: null,
-                dispatcher: null));
+                dispatcher: null
+            )
+        );
     }
 
     /// <summary>

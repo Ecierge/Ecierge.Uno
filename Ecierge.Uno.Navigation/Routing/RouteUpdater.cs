@@ -71,7 +71,8 @@ internal sealed class RouteNavigation
         RouteNotifier.RootState state,
         RouteNotifier.Overlap overlap,
         HistoryMode historyMode,
-        bool decides)
+        bool decides
+    )
     {
         this.notifier = notifier;
         this.root = root;
@@ -81,10 +82,14 @@ internal sealed class RouteNavigation
         Decides = decides;
     }
 
-    /// <summary>Gets what the navigation does to the history when it decides.</summary>
+    /// <summary>
+    /// Gets what the navigation does to the history when it decides.
+    /// </summary>
     internal HistoryMode HistoryMode { get; }
 
-    /// <summary>Gets whether the navigation decides for the ones that overlap it: it started first.</summary>
+    /// <summary>
+    /// Gets whether the navigation decides for the ones that overlap it: it started first.
+    /// </summary>
     internal bool Decides { get; }
 
     /// <summary>
@@ -178,7 +183,8 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
         NavigationResponse Response,
         HistoryMode HistoryMode,
         Routing.Route Route,
-        Navigator Leaf);
+        Navigator Leaf
+    );
 
     /// <summary>
     /// The navigations of one window. The object is the lock of its fields and of the overlaps in it.
