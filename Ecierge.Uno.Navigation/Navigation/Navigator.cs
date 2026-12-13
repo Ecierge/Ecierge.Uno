@@ -264,13 +264,6 @@ public abstract class Navigator
         this.Route = route;
     }
 
-    /// <summary>
-    /// Determines whether the navigator can navigate to the specified route
-    /// </summary>
-    /// <param name="route">The route to test whether navigation is possible</param>
-    /// <returns>Awaitable value indicating whether navigation is possible</returns>
-    public async Task<bool> CanNavigate(Routing.Route route)
-     => (await IsAllowedToNavigateAsync(route)).IsAllowed;
 
     /// <summary>
     /// Navigates to a specific request

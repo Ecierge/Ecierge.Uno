@@ -80,13 +80,6 @@ public class NavigationRulesTests
         Assert.IsFalse(result.IsAllowed, "Expected a window without rules to refuse everything, as nothing allowed the route.");
     }
 
-    [TestMethod]
-    public async Task CanNavigate_must_tell_whether_the_rules_allow_the_route()
-    {
-        using var host = HostWith(Deny("No access"));
-
-        Assert.IsFalse(await host.Root.CanNavigate(host.Root.ParseRoute("Login")), "Expected the denial to be reported as false.");
-    }
 
     [TestMethod]
     public async Task A_denied_navigation_must_carry_the_reasons_and_not_reach_any_navigator()
