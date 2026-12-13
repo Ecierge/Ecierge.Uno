@@ -321,7 +321,7 @@ public static class NavigatorExtensions
         {
             // Inside the try, so that a listener that fails does not leave the navigation open: an open navigation
             // keeps the history and the announcements of every route after it waiting for it
-            navigator.RaiseNavigationStarted(() => route);
+            navigator.RaiseNavigationStarted(route);
             response = await NavigateSegmentsAsync(navigation, navigator, initiator, route, historyMode, mode);
             return response;
         }
