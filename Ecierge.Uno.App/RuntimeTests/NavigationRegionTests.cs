@@ -600,23 +600,30 @@ public sealed class NavigationRegionTests
     }
 
     /// <summary>
-    /// Runs the action and gives the number of the navigations that it has started.
+    /// Runs the action and gives the number of the navigations that it has started, once they have ended. A page below the
+    /// value of an entity is created after the entity has loaded, which takes a second in the sample.
     /// </summary>
     private static async Task<int> CountNavigationsAsync(TestTree tree, Action action)
     {
         var status = tree.RootRegion.Navigator.ServiceProvider.GetRequiredService<INavigationStatus>();
         var started = 0;
+        var finished = 0;
         void OnStarted(object? sender, object route) => started++;
+        void OnFinished(object? sender, NavigationResponse response) => finished++;
         status.NavigationStarted += OnStarted;
+        status.NavigationFinished += OnFinished;
         try
         {
             action();
+            // The pause lets the action start its navigations, and the loop waits for them to end
             await Task.Delay(200);
+            for (var waited = 0; finished < started && waited < 10_000; waited += 100) await Task.Delay(100);
             await UIHelper.WaitForIdle();
         }
         finally
         {
             status.NavigationStarted -= OnStarted;
+            status.NavigationFinished -= OnFinished;
         }
 
         return started;
