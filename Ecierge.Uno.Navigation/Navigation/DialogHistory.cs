@@ -30,38 +30,51 @@ internal static class DialogHistory
         });
     }
 
-    // Makes the entry of the page the current one instead of the entry of the dialog. It does nothing when dialogs are
-    // not kept in the history, or when the current entry is not the entry of this dialog because a navigation has
-    // already moved on.
-    //
-    // The dialog is detached from its parent when this is called, so the route that is shown is the one of the page.
-    // The history moves back when the entry before the dialog is that page, as when the dialog was opened over it. A
-    // dialog that was opened together with its page, in one navigation, has no entry of the page before it, so the
-    // entry of the dialog is replaced by the page. A dialog that was shown over no page leaves nothing to show, so its
-    // entry goes when it is the only one.
+    /// <summary>
+    /// Makes the entry of the page the current one instead of the entry of the dialog. It does nothing when dialogs are
+    /// not kept in the history, or when the current entry is not the entry of this dialog because a navigation has
+    /// already moved on.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The dialog is detached from its parent when this is called, so the route that is shown is the one of the page.
+    /// The history moves back to the entry of that page, which is before the entries of the dialog: a navigation that
+    /// opens a page with a dialog records the page first (<see cref="NavigationJournal.RecordShown"/>). For example
+    /// <c>Second/!Edit</c> is recorded as <c>Second</c> and <c>Second/!Edit</c>, and closing the dialog moves back to
+    /// <c>Second</c>.
+    /// </para>
+    /// <para>
+    /// The entry of the page can be missing: the history dropped it because it keeps a limited number of entries, or
+    /// the application recorded the dialog itself. The entry of the dialog is replaced by the page then.
+    /// </para>
+    /// <para>
+    /// A dialog that was shown over no page leaves nothing to show, and the history has no entry for that. It moves back
+    /// all the same, or is emptied when it has only the entries of this dialog.
+    /// </para>
+    /// </remarks>
+    /// <param name="dialogNavigator">The navigator of the dialog that was closed.</param>
     internal static void UpdateHistory(Navigator dialogNavigator)
     {
         var options = dialogNavigator.ServiceProvider.GetService<IOptions<NavigationOptions>>()?.Value;
         if (options is null || !options.DialogsInHistory) return;
 
-        var journal = dialogNavigator.Journal;
         var dialogName = dialogNavigator.Region.Segment.Name;
-        if (journal.Current is not { } current
-            || !current.Route.Segments.Any(step => step.IsDialog && step.Segment.Name == dialogName))
-            return;
+        bool IsOfDialog(JournalEntry entry) => entry.Route.Segments.Any(step => step.IsDialog && step.Segment.Name == dialogName);
+
+        var journal = dialogNavigator.Journal;
+        if (journal.Current is not { } current || !IsOfDialog(current)) return;
 
         var shown = dialogNavigator.RootNavigator.ActualRoute;
-        if (journal.CanGoBack && journal.Entries[journal.CurrentIndex - 1].Route.IsSameLocationAs(shown))
-        {
-            journal.Move(-1);
-        }
+        var entries = journal.Entries;
+        // A dialog with pages of its own has an entry for each of them
+        var before = journal.CurrentIndex - 1;
+        while (before >= 0 && IsOfDialog(entries[before]) && entries[before].Route.WithoutDialog().IsSameLocationAs(shown)) before--;
+
+        if (before >= 0 && (shown.Segments.IsEmpty || entries[before].Route.IsSameLocationAs(shown)))
+            journal.MoveTo(before);
         else if (!shown.Segments.IsEmpty)
-        {
             journal.Record(shown, HistoryMode.Replace);
-        }
-        else if (journal.Entries.Count == 1)
-        {
+        else if (!journal.CanGoForward)
             journal.Clear();
-        }
     }
 }
