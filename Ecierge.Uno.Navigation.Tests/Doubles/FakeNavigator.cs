@@ -158,8 +158,15 @@ internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
 
     public int CloseCount { get; private set; }
 
+    /// <summary>
+    /// Gets the view model of the view of the dialog, or <see langword="null"/> if the view has none.
+    /// </summary>
+    public object? ViewModel { get; private set; }
+
     protected override ValueTask<NavigationResult> NavigateCoreAsync(NavigationRequest request)
     {
+        // The view model is created with the data of the route, as the real navigator does
+        if (request.View?.ViewModel is not null) ViewModel = Scope.CreateViewModel(request, request.Route.Data).Result;
         IsOpen = true;
         return new(new NavigationResult(request));
     }

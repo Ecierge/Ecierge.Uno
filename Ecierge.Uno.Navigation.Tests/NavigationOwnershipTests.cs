@@ -35,6 +35,11 @@ public class NavigationOwnershipTests
         ]);
     }
 
+    private sealed class ValueModel(INavigationData data)
+    {
+        public object? Id { get; } = data["id"];
+    }
+
     [TestMethod]
     public async Task Going_back_while_the_rules_of_a_page_are_asked_must_not_create_that_page()
     {
@@ -237,6 +242,23 @@ public class NavigationOwnershipTests
         Assert.IsInstanceOfType<FakeDialogNavigator>(host.Root.LeafNavigator, "Expected a navigator of a dialog.");
         Assert.AreEqual("Login/!Edit/b1", host.Root.ActualRoute.ToPath(), "Expected the value in the route.");
         Assert.IsInstanceOfType<INavigationEntity>(host.Root.ActualRoute.Data["EditedBuilding"], "Expected the handle of the entity.");
+    }
+
+    [TestMethod]
+    public async Task The_value_of_a_dialog_without_a_data_map_must_reach_the_view_model()
+    {
+        using var host = NavigationTestHost.Create(
+            (views, _, routes) =>
+            {
+                views.Register(new ViewMap<PageView, ValueModel>());
+                routes.Register((v, _) => [new DialogSegment("Edit", v[typeof(PageView)], new DataSegment("id", null))]);
+            });
+
+        await host.Root.NavigateRouteAsync(this, "!Edit/42");
+
+        var model = ((FakeDialogNavigator)host.Root.LeafNavigator).ViewModel as ValueModel;
+        Assert.IsNotNull(model, "Expected the view model of the dialog.");
+        Assert.AreEqual("42", model.Id, "Expected the value of the route, as the view model of a page gets it.");
     }
 
     [TestMethod]
