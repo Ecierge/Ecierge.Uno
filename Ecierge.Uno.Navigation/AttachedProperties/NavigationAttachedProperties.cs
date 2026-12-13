@@ -194,7 +194,10 @@ public static class Navigation
     /// Keeps <see cref="CanGoBackProperty"/> and <see cref="CanGoForwardProperty"/> of the element in step with the
     /// journal. The properties change on the thread of the user interface.
     /// </summary>
-    internal static void TrackJournal([NotNull] this FrameworkElement element, NavigationJournal journal)
+    /// <param name="element">The content of the window.</param>
+    /// <param name="journal">The history of the window.</param>
+    /// <returns>What stops following the journal when it is disposed.</returns>
+    internal static IDisposable TrackJournal([NotNull] this FrameworkElement element, NavigationJournal journal)
     {
         void Update()
         {
@@ -202,14 +205,13 @@ public static class Navigation
             SetCanGoForward(element, journal.CanGoForward);
         }
 
-        Update();
-        journal.Changed += (_, _) =>
+        return new JournalTracking(journal, () =>
         {
             if (element.DispatcherQueue.HasThreadAccess)
                 Update();
             else
                 element.DispatcherQueue.TryEnqueue(Update);
-        };
+        });
     }
 
     #endregion CanGoForward
