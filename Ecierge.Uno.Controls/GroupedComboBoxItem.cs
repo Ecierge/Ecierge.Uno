@@ -1,9 +1,8 @@
 namespace Ecierge.Uno.Controls;
 
-using System;
-using System.Collections.Generic;
-using Microsoft.UI.Xaml.Controls.Primitives;
-
+/// <summary>
+/// The container of an item in the drop-down of a <see cref="GroupedComboBox"/>.
+/// </summary>
 public partial class GroupedComboBoxItem : ListViewItem
 {
     public GroupedComboBoxItem()
@@ -17,9 +16,4 @@ public partial class GroupedComboBoxItem : ListViewItem
     partial void Initialize();
 
     protected bool IsGeneratedContainer { get; }
-
-#if HAS_UNO
-    public GridViewItemTemplateSettings TemplateSettings { get; } = new();
-#endif
 }
-

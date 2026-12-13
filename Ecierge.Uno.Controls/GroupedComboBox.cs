@@ -48,6 +48,15 @@ public partial class GroupedComboBox : ListViewBase
 
     #endregion VisualStateNames
 
+    /// <summary>
+    /// The group style of a box that has none. It comes from the dictionary of the library, so that the app does not have to merge that dictionary.
+    /// </summary>
+    private static readonly Lazy<GroupStyle> DefaultGroupStyle = new(() =>
+    {
+        var resources = new ResourceDictionary { Source = new Uri("ms-appx:///Ecierge.Uno.Controls/DefaultGroupedComboBoxGroupStyle.xaml") };
+        return (GroupStyle)resources["DefaultGroupedComboBoxGroupStyle"];
+    });
+
     private Popup? popup;
     private UIElement? dropDown;
     private Button? dropDownButton;
@@ -294,8 +303,7 @@ public partial class GroupedComboBox : ListViewBase
     /// <inheritdoc/>
     protected override void OnApplyTemplate()
     {
-        if (!GroupStyle.Any())
-            GroupStyle.Add((GroupStyle)Application.Current.Resources["DefaultGroupedComboBoxGroupStyle"]);
+        if (GroupStyle.Count == 0 && GroupStyleSelector is null) GroupStyle.Add(DefaultGroupStyle.Value);
 
         DetachTemplateParts();
 
@@ -795,11 +803,13 @@ public partial class GroupedComboBox : ListViewBase
 
     #endregion Keyboard
 
+    /// <inheritdoc/>
     protected override bool IsItemItsOwnContainerOverride(object item)
     {
         return item is GroupedComboBoxItem;
     }
 
+    /// <inheritdoc/>
     protected override DependencyObject GetContainerForItemOverride()
     {
         return new GroupedComboBoxItem();
