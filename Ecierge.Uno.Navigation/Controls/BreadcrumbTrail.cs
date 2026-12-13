@@ -16,6 +16,16 @@ using Microsoft.Extensions.Localization;
 internal enum BreadcrumbOutcome
 {
     /// <summary>
+    /// The breadcrumb leads to the page that is shown, and the page loads its data again.
+    /// </summary>
+    Refreshed,
+
+    /// <summary>
+    /// The breadcrumb leads to the page that is shown, but the page cannot load its data again.
+    /// </summary>
+    NotRefreshable,
+
+    /// <summary>
     /// The level of the breadcrumb was opened with its default pages.
     /// </summary>
     Navigated,
@@ -26,8 +36,8 @@ internal enum BreadcrumbOutcome
     NavigationFailed,
 
     /// <summary>
-    /// There is nothing to open: the page of the level is shown already, the level has no page of its own below the
-    /// pages that are shown, or a default page of the level needs a value that the route shown does not have.
+    /// There is nothing to open: the level has no page of its own below the pages that are shown, or a default page of
+    /// the level needs a value that the route shown does not have.
     /// </summary>
     NothingToOpen
 }
@@ -178,7 +188,8 @@ internal sealed record BreadcrumbTrail(ImmutableArray<NavigationBreadcrumb> Item
 
     /// <summary>
     /// Opens the level of the breadcrumb with its default pages: the pages that differ from the ones that are shown are
-    /// opened, and the history gets an entry.
+    /// opened, and the history gets an entry. When the page of the level is the page that is shown, the page loads its
+    /// data again instead.
     /// </summary>
     /// <param name="root">The root navigator of the window.</param>
     /// <param name="breadcrumb">The breadcrumb that was clicked.</param>
@@ -190,8 +201,13 @@ internal sealed record BreadcrumbTrail(ImmutableArray<NavigationBreadcrumb> Item
         if (WithDefaultPages(breadcrumb.Route, shown, root.ServiceProvider) is not { } target)
             return BreadcrumbOutcome.NothingToOpen;
 
-        // The page of the level is shown, or it has no default page that differs from the pages below it
-        if (target.CommonPrefixLength(shown) == target.Segments.Length) return BreadcrumbOutcome.NothingToOpen;
+        if (target.CommonPrefixLength(shown) == target.Segments.Length)
+        {
+            // The level is shown, but it has no default page that differs from the pages below it
+            if (target.Segments.Length < shown.Segments.Length) return BreadcrumbOutcome.NothingToOpen;
+
+            return root.TryRefreshPage() ? BreadcrumbOutcome.Refreshed : BreadcrumbOutcome.NotRefreshable;
+        }
 
         var response = await root.NavigateToAsync(initiator, target).ConfigureAwait(true);
         return response.Success ? BreadcrumbOutcome.Navigated : BreadcrumbOutcome.NavigationFailed;
