@@ -130,6 +130,39 @@ public class BrowserHistoryNavigationTests
     }
 
     [TestMethod]
+    public async Task Closing_a_dialog_that_the_browser_opens_while_the_page_inside_it_loads_must_return_the_browser_to_the_page_below()
+    {
+        using var host = NavigationTestHost.Create((views, _, routes) =>
+        {
+            views.Register(new ViewMap<PageView>());
+            routes.Register((v, _) => [
+                new NameSegment(
+                    "Login",
+                    v[typeof(PageView)],
+                    nested: [new DialogSegment("Edit", v[typeof(PageView)], nested: [new NameSegment("Name", v[typeof(PageView)])])])
+            ]);
+        });
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(host, browser);
+        await host.Root.NavigateRouteAsync(this, "Login/!Edit/Name");
+        browser.UserGoes(-1);
+        await sync.HandlePopAsync(browser.TakeNextPop());
+        var creation = new TaskCompletionSource();
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == "Name" ? creation.Task : null;
+        browser.UserGoes(1);
+        var following = sync.HandlePopAsync(browser.TakeNextPop());
+
+        // The innermost region is the one inside the dialog
+        ((FakeDialogNavigator)host.Root.LeafNavigator.Parent!).CloseByUser();
+        creation.SetResult();
+        await following;
+        browser.DeliverPops();
+
+        Assert.AreEqual("/Login", browser.Paths[browser.Index], "Expected the address of the page that is shown, and not of the closed dialog.");
+        Assert.AreEqual("Login", host.Root.Journal.Current!.Path, "Expected the journal at the same entry.");
+    }
+
+    [TestMethod]
     public async Task The_back_button_of_the_application_must_move_the_browser_and_not_show_the_page_twice()
     {
         var (host, layout, browser, sync) = await OpenMenuThenAssets();
