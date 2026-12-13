@@ -370,6 +370,10 @@ public sealed class NavigationScope : IServiceScope, IAsyncDisposable
                 }
                 navData = AddOrUpdateValue(navData, dataRequest.Segment.Name, dataRequest.RouteDataTask);
                 break;
+            case DialogSegmentNavigationRequest { DataStep: { DataSegment.DataMap: null } step }:
+                // The route holds the handle of an entity; a value without a data map is only a step of the route
+                navData = AddOrUpdateValue(navData, step.DataSegment.Name, step.Primitive);
+                break;
         }
         ServiceProvider.SetScopedInstance<INavigationData>(navData);
 
