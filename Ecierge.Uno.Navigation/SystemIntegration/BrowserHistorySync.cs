@@ -390,7 +390,7 @@ internal sealed class BrowserHistorySync : IDisposable
         if (isRestored || !isLatest()) return;
 
         var shown = navigation.ShownRoute;
-        if (!shown.Segments.IsEmpty) journal.Record(shown, HistoryMode.Replace);
+        if (!shown.Segments.IsEmpty) journal.RecordShown(shown, HistoryMode.Replace);
     }
 
     /// <summary>
@@ -425,7 +425,7 @@ internal sealed class BrowserHistorySync : IDisposable
     private void RestoreAddress()
     {
         _ = StopFollowing();
-        if (journal.Current is { } current) journal.Record(current.Route, HistoryMode.Reset);
+        if (journal.Current is { } current) journal.RecordShown(current.Route, HistoryMode.Reset);
     }
 
     private bool TryFindEntry(string? token, out JournalEntry entry)
