@@ -271,7 +271,7 @@ public sealed class GroupedComboBoxTests
         var texts = TextsOf(page);
         foreach (var group in page.Groups) Assert.Contains(group.Key, texts);
 #else
-        Assert.Inconclusive("Uno creates the headers of the groups only in an ItemsStackPanel, which has one column.");
+        Assert.Inconclusive("Uno does not create the headers of the groups: https://github.com/unoplatform/uno/issues/21019.");
 #endif
     }
 
