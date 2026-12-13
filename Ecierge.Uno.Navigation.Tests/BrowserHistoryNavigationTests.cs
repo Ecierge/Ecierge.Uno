@@ -58,6 +58,46 @@ public class BrowserHistoryNavigationTests
     }
 
     [TestMethod]
+    public async Task A_dialog_that_closes_before_a_page_that_fails_must_leave_the_browser_at_the_page_below_the_dialog()
+    {
+        var (host, layout, browser, sync) = await OpenMenuThenAssets();
+        using var _h = host;
+        using var _s = sync;
+        await layout.NavigateRouteAsync(this, "!AddAsset");
+        browser.Log.Clear();
+        host.Plan.Intercept = (_, request) => request.NameSegment.Name == "Menu" ? new NavigationResult("No menu") : null;
+
+        browser.UserGoes(-2);
+        await sync.HandlePopAsync(browser.TakeNextPop());
+        browser.DeliverPops();
+
+        Assert.AreSequenceEqual(new[] { "go 1" }, browser.Log, "Expected the browser to move once, from the entry of the page that failed to the entry of the page that is shown.");
+        Assert.AreEqual(1, browser.Index, "Expected the browser at the page below the dialog.");
+        Assert.AreEqual("Building/b1/Assets", host.Root.Journal.Current!.Path, "Expected the journal to have followed the dialog that closed.");
+        Assert.AreEqual("Building/b1/Assets", host.Root.ActualRoute.ToPath(), "Expected the page below the dialog to be shown.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_closes_before_the_page_of_an_address_fails_must_not_move_the_browser()
+    {
+        var browser = new FakeBrowserHistory(("/Building/b1/Details/Floors", null));
+        var (host, layout, _, sync) = await OpenMenuThenAssets(browser);
+        using var _h = host;
+        using var _s = sync;
+        await layout.NavigateRouteAsync(this, "!AddAsset");
+        browser.Log.Clear();
+        host.Plan.Intercept = (_, request) => request.NameSegment.Name == "Details" ? new NavigationResult("No details") : null;
+
+        browser.UserGoes(-3);
+        await sync.HandlePopAsync(browser.TakeNextPop());
+        browser.DeliverPops();
+
+        Assert.AreSequenceEqual(new[] { "replace /Building/b1/Assets" }, browser.Log, "Expected the address of the page that is shown, and no move from an entry that the application does not know.");
+        Assert.AreEqual(0, browser.Index, "Expected the browser to stay where the user moved it.");
+        Assert.AreEqual("Building/b1/Assets", Assert.ContainsSingle(host.Root.Journal.Entries, "Expected the history to start anew.").Path, "Expected the page below the dialog.");
+    }
+
+    [TestMethod]
     public async Task The_back_button_of_the_browser_must_show_the_previous_page_and_keep_the_building_page()
     {
         var (host, layout, browser, sync) = await OpenMenuThenAssets();
