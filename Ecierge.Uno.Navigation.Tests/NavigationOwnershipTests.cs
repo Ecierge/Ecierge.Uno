@@ -79,6 +79,30 @@ public class NavigationOwnershipTests
     }
 
     [TestMethod]
+    public async Task A_page_that_fails_after_an_older_page_was_shown_must_keep_the_region_of_the_older_page()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        var older = new TaskCompletionSource();
+        var newer = new TaskCompletionSource();
+        host.Plan.Hold = (_, request) => request.NameSegment.Name switch
+        {
+            TestRoutes.Building => older.Task,
+            TestRoutes.Login => newer.Task,
+            _ => null
+        };
+        var building = host.Root.NavigateRouteAsync(this, "Building/b1/Menu").AsTask();
+        var login = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+
+        older.SetResult();
+        await building;
+        newer.SetException(new InvalidOperationException("The page cannot be created"));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => login);
+
+        Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the pages of the older navigation, which are shown, to stay in the route.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu" }, Paths(host), "Expected the history to have what is shown.");
+    }
+
+    [TestMethod]
     public async Task A_reset_that_is_refused_after_a_push_must_not_lose_the_push()
     {
         var rules = new TaskCompletionSource<bool>();
