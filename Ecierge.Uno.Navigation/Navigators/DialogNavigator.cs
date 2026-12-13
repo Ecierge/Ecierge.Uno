@@ -1,6 +1,7 @@
 namespace Ecierge.Uno.Navigation.Navigators;
 
 using System;
+using System.Collections.Immutable;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 
@@ -128,10 +129,11 @@ public class ContentDialogNavigator : DialogNavigator<ContentDialog, ContentDial
     private ContentDialogClosingEventArgs? closing;
 
     /// <summary>
-    /// The resources that hold the color of an outline, in the order they are tried: <c>OutlineBrush</c> of Material, then
-    /// <c>CardStrokeColorDefaultBrush</c> and <c>ControlStrokeColorDefaultBrush</c> of Fluent.
+    /// The resources that hold the color of an outline, in the order they are tried: <c>OutlineBrush</c> of Material,
+    /// then <c>CardStrokeColorDefaultBrush</c> and <c>ControlStrokeColorDefaultBrush</c> of Fluent.
     /// </summary>
-    private static readonly string[] OutlineBrushKeys = ["OutlineBrush", "CardStrokeColorDefaultBrush", "ControlStrokeColorDefaultBrush"];
+    private static readonly ImmutableArray<string> OutlineBrushKeys =
+        ["OutlineBrush", "CardStrokeColorDefaultBrush", "ControlStrokeColorDefaultBrush"];
 
     /// <summary>
     /// Creates a navigator.
