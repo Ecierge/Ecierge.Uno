@@ -178,6 +178,12 @@ public abstract class Navigator
     public Routing.Route RequestedRoute { get; private set; } = Routing.Route.Empty;
 
     /// <summary>
+    /// Gets what the navigator shows in its region since its last navigation: the view of a page, or what a selector
+    /// selected. A navigation that was skipped keeps what was shown.
+    /// </summary>
+    internal object? Content { get; private set; }
+
+    /// <summary>
     /// Gets the route of the innermost navigator, which is the route that is shown.
     /// </summary>
     public Routing.Route ActualRoute => LeafNavigator.Route;
@@ -461,9 +467,10 @@ public abstract class Navigator
 
         // A navigation that was left while its page was created, and after which a newer one has shown a page, records
         // nothing in the region
-        return attempts.Succeed(attempt, isLeft: request.Superseded.IsCancellationRequested, RemovesPage)
-            ? (result, attempt)
-            : (SupersededResult(), attempts.Page);
+        if (!attempts.Succeed(attempt, isLeft: request.Superseded.IsCancellationRequested, RemovesPage)) return (SupersededResult(), attempts.Page);
+
+        Content = result.Result;
+        return (result, attempt);
     }
 
     /// <summary>
@@ -609,6 +616,8 @@ public abstract class Navigator
         ChildNavigator = null;
         Route = Parent?.Route ?? Routing.Route.Empty;
         RequestedRoute = Routing.Route.Empty;
+        // What was shown is gone, so nobody asks it to load its data again
+        Content = null;
         Target?.ClearNestedSegmentName();
     }
 
