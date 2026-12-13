@@ -39,6 +39,15 @@ public enum JournalChange
 /// </summary>
 public sealed class JournalChangedEventArgs : EventArgs
 {
+    /// <summary>
+    /// Describes a change.
+    /// </summary>
+    /// <param name="change">What changed.</param>
+    /// <param name="entry">
+    /// The entry that is current after the change, or <see langword="null"/> if the journal is empty.
+    /// </param>
+    /// <param name="index">The position of the current entry after the change.</param>
+    /// <param name="previousIndex">The position of the current entry before the change.</param>
     internal JournalChangedEventArgs(JournalChange change, JournalEntry? entry, int index, int previousIndex)
     {
         Change = change;
@@ -92,8 +101,8 @@ public sealed class NavigationJournal
     }
 
     /// <summary>
-    /// Gets a value that tells this journal from the journals of the earlier runs of the application, for the history
-    /// entries that a browser keeps across a reload.
+    /// Gets the identifier of this journal. It is new on every start of the application, so an entry that the browser
+    /// kept from an earlier run, as after a reload of the page, is told from the entries of this run.
     /// </summary>
     public string SessionId { get; } = Guid.NewGuid().ToString("N");
 
@@ -354,13 +363,21 @@ public sealed class NavigationJournal
     /// <returns><see langword="true"/> if the journal has the entry.</returns>
     public bool TryMoveTo(long id)
     {
+        // The position changes under the lock, without the event. The event follows after the lock is released, so
+        // that whoever listens to it can read the journal or navigate
         if (!TryMoveQuietlyTo(id, out var change)) return false;
 
         Announce(change);
         return true;
     }
 
-    // Moves as TryMoveTo does and leaves the announcement to the caller, which may hold a lock of its own meanwhile
+    /// <summary>
+    /// Moves as <see cref="TryMoveTo"/> does and leaves the announcement to the caller, which may hold a lock of its
+    /// own meanwhile.
+    /// </summary>
+    /// <param name="id">The number of the entry.</param>
+    /// <param name="change">What the caller has to give to <see cref="Announce"/>.</param>
+    /// <returns><see langword="true"/> if the journal has the entry.</returns>
     internal bool TryMoveQuietlyTo(long id, out JournalChangedEventArgs? change)
     {
         lock (gate)
@@ -372,12 +389,21 @@ public sealed class NavigationJournal
         }
     }
 
+    /// <summary>
+    /// Raises <see cref="Changed"/> for a change that was made without it.
+    /// </summary>
+    /// <param name="change">The change, or <see langword="null"/> if the position stayed.</param>
     internal void Announce(JournalChangedEventArgs? change)
     {
         if (change is not null) Changed?.Invoke(this, change);
     }
 
-    // The entry that is a number of entries away from the current one, found together with the position
+    /// <summary>
+    /// Finds the entry that is a number of entries away from the current one. The position and the entry are read
+    /// together.
+    /// </summary>
+    /// <param name="delta">The number of entries; negative goes back.</param>
+    /// <returns>The entry, or <see langword="null"/> if there is none.</returns>
     internal JournalEntry? EntryAt(int delta)
     {
         lock (gate)
@@ -387,7 +413,11 @@ public sealed class NavigationJournal
         }
     }
 
-    // Called with the gate held; gives what to announce, or null if the position stays
+    /// <summary>
+    /// Moves the position. Called with the gate held.
+    /// </summary>
+    /// <param name="index">The new position.</param>
+    /// <returns>What to announce, or <see langword="null"/> if the position stays.</returns>
     private JournalChangedEventArgs? SetPosition(int index)
     {
         if (index < 0 || index >= entries.Count)

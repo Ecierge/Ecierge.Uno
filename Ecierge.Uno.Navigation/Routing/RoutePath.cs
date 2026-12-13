@@ -53,8 +53,6 @@ public readonly record struct RoutePath(RoutePathStart Start, int Levels, Immuta
 {
     private const string QuerySeparator = "?";
     private const string EscapeSign = "%";
-
-    // The characters of the syntax as a value writes them
     private const string EscapedEscapeSign = EscapeSign + "25";
     private const string EscapedSeparator = EscapeSign + "2F";
     private const string EscapedQuerySeparator = EscapeSign + "3F";

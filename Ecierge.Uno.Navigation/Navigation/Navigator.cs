@@ -357,8 +357,11 @@ public abstract class Navigator
 
     private static NavigationResult SupersededResult() => new("The navigation was superseded");
 
-    // Gives the child navigator back with the route that it shows. Setting ChildNavigator instead would give it the route
-    // of this navigator, which loses the pages below it from the route and from the history
+    /// <summary>
+    /// Gives the child navigator back with the route that it shows. Setting <see cref="ChildNavigator"/> instead would
+    /// give it the route of this navigator, which loses the pages below it from the route and from the history.
+    /// </summary>
+    /// <param name="navigator">The child navigator, if there was one.</param>
     private void RestoreChildNavigator(Navigator? navigator)
     {
         child.TryGetTarget(out var current);
@@ -381,6 +384,10 @@ public abstract class Navigator
     /// <returns><see langword="true"/> if the content was removed. The default cannot remove it.</returns>
     protected virtual bool TryClearContent() => false;
 
+    /// <summary>
+    /// Empties the region, when its navigator can remove the content, and forgets what the region showed.
+    /// </summary>
+    /// <returns><see langword="true"/> if the region is empty.</returns>
     internal bool TryClear()
     {
         if (!TryClearContent()) return false;

@@ -229,7 +229,10 @@ internal static class RouteExtensions
         && value is INavigationEntity entity
         && string.Equals(entity.Primitive, primitive, StringComparison.OrdinalIgnoreCase);
 
-    // An async method returns a task of a private subclass of Task<T>, so the base types are searched
+    /// <summary>
+    /// Finds the type of the result of a task. An async method returns a task of a private subclass of
+    /// <see cref="Task{TResult}"/>, so the base types are searched.
+    /// </summary>
     private static Type? GetTaskType(Task task)
     {
         for (var type = task.GetType(); type is not null; type = type.BaseType)

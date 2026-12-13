@@ -10,15 +10,29 @@ using System.Collections.Generic;
 /// </summary>
 internal sealed class NavigationAttempts
 {
+    /// <summary>
+    /// A navigation that puts back what it replaced when it does not happen.
+    /// </summary>
+    /// <param name="number">The number of the navigation.</param>
+    /// <param name="undo">Puts back what the navigator had before the navigation.</param>
     internal sealed class Attempt(long number, Action undo)
     {
+        /// <summary>
+        /// Gets the number of the navigation. A newer navigation has a greater one.
+        /// </summary>
         public long Number { get; } = number;
 
+        /// <summary>
+        /// Gets or sets what puts the replaced state back, also for the older navigations that did not happen either.
+        /// </summary>
         public Action Undo { get; set; } = undo;
     }
 
     private readonly object gate = new();
-    // The ones that have not ended, the oldest first
+
+    /// <summary>
+    /// The ones that have not ended, the oldest first.
+    /// </summary>
     private readonly List<Attempt> pending = new();
     private long started;
     private long succeeded;

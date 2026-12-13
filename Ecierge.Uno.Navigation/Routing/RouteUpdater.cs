@@ -56,6 +56,15 @@ internal sealed class RouteNavigation
     private readonly RouteNotifier.RootState state;
     private readonly RouteNotifier.Overlap overlap;
 
+    /// <summary>
+    /// Creates a navigation that has started.
+    /// </summary>
+    /// <param name="notifier">The notifier that counts the navigations.</param>
+    /// <param name="root">The root navigator of the window.</param>
+    /// <param name="state">The navigations of the window.</param>
+    /// <param name="overlap">The navigations that this one overlaps, with itself among them.</param>
+    /// <param name="historyMode">What the navigation does to the history when it decides.</param>
+    /// <param name="decides">Whether the navigation decides for the ones that overlap it.</param>
     internal RouteNavigation(
         RouteNotifier notifier,
         Navigator root,
@@ -111,20 +120,59 @@ internal sealed class RouteNavigation
     public ValueTask CompleteAsync(NavigationResponse response) => notifier.CompleteAsync(this, root, state, overlap, response);
 }
 
+/// <summary>
+/// Counts the navigations of every window that overlap. When the last one of them ends, it updates the history of the
+/// window and announces the change, once for all of them.
+/// </summary>
 internal class RouteNotifier : IRouteNotifier, IRouteUpdater
 {
-    // The navigations of a window that overlap: the history is updated and the change announced when the last one ends
+    /// <summary>
+    /// The navigations of a window that overlap: the history is updated and the change is announced when the last one
+    /// ends. Read and changed under the lock of its <see cref="RootState"/>.
+    /// </summary>
     internal sealed class Overlap
     {
+        /// <summary>
+        /// The number of the navigations that have not ended.
+        /// </summary>
         public int Depth;
+
+        /// <summary>
+        /// What the navigations do to the history: the mode of the one that started first.
+        /// </summary>
         public HistoryMode HistoryMode;
+
+        /// <summary>
+        /// Whether the navigation that started first failed, so that its mode decides nothing for the others.
+        /// </summary>
         public bool HasDecisionFailed;
+
+        /// <summary>
+        /// Whether the route that is shown is recorded also when the navigations would record nothing.
+        /// </summary>
         public bool MustRecordShownRoute;
+
+        /// <summary>
+        /// The last navigation that succeeded. It is published when the one that ends last fails, because its page is
+        /// the one that is shown then.
+        /// </summary>
         public (NavigationResponse Response, HistoryMode HistoryMode, Routing.Route Route, Navigator Leaf)? Success;
+
+        /// <summary>
+        /// Cancelled when the user goes back or forward in the history, which gives up the navigations that have not
+        /// ended.
+        /// </summary>
         public readonly CancellationTokenSource Superseded = new();
     }
 
-    // What the end of the navigations records and announces, read when the last one ended
+    /// <summary>
+    /// What the end of the navigations records and announces, read when the last one ended.
+    /// </summary>
+    /// <param name="Overlap">The navigations that have ended.</param>
+    /// <param name="Response">The response that is announced.</param>
+    /// <param name="HistoryMode">What happens to the history.</param>
+    /// <param name="Route">The whole route that was shown when the last one ended.</param>
+    /// <param name="Leaf">The navigator of the innermost region at that time.</param>
     internal sealed record Publication(
         Overlap Overlap,
         NavigationResponse Response,
@@ -132,9 +180,21 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
         Routing.Route Route,
         Navigator Leaf);
 
+    /// <summary>
+    /// The navigations of one window. The object is the lock of its fields and of the overlaps in it.
+    /// </summary>
     internal sealed class RootState
     {
+        /// <summary>
+        /// The navigations that overlap now. Going back or forward in the history starts new ones, and the old ones
+        /// record and announce nothing any more.
+        /// </summary>
         public Overlap Current = new();
+
+        /// <summary>
+        /// What has ended and waits for the thread of the user interface to be recorded and announced, the oldest
+        /// first.
+        /// </summary>
         public readonly Queue<Publication> Pending = new();
     }
 
@@ -142,14 +202,21 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
     private readonly IOptions<NavigationOptions> options;
     private readonly ConditionalWeakTable<Navigator, RootState> states = new();
 
+    /// <inheritdoc />
     public event EventHandler<RouteChangedEventArgs>? RouteChanged;
 
+    /// <summary>
+    /// Creates the notifier of an application.
+    /// </summary>
+    /// <param name="logger">Gets the failures of the listeners and the trace of the routes.</param>
+    /// <param name="options">The options of the navigation, which say whether dialogs are kept in the history.</param>
     public RouteNotifier(ILogger<RouteNotifier> logger, IOptions<NavigationOptions> options)
     {
         this.logger = logger;
         this.options = options;
     }
 
+    /// <inheritdoc />
     public RouteNavigation StartNavigation(Navigator navigator, HistoryMode historyMode, NavigationMode mode, bool supersedes = false)
     {
         var root = navigator.RootNavigator;
@@ -184,6 +251,11 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
         return new RouteNavigation(this, root, state, overlap, historyMode, decides);
     }
 
+    /// <summary>
+    /// Makes the end of the navigations record the route that is shown, also when they would record nothing.
+    /// </summary>
+    /// <param name="state">The navigations of the window.</param>
+    /// <param name="overlap">The navigations that overlap.</param>
     internal void RecordShownRoute(RootState state, Overlap overlap)
     {
         lock (state)
@@ -192,6 +264,14 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
         }
     }
 
+    /// <summary>
+    /// Makes a change, unless a move in the history has given the navigations up. No move can start while the change is
+    /// made.
+    /// </summary>
+    /// <param name="state">The navigations of the window.</param>
+    /// <param name="overlap">The navigations that overlap.</param>
+    /// <param name="change">The change, which must not call code of others.</param>
+    /// <returns><see langword="false"/> if the change was not made.</returns>
     internal bool TryCommit(RootState state, Overlap overlap, Action change)
     {
         lock (state)
@@ -202,6 +282,15 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
         }
     }
 
+    /// <summary>
+    /// Marks the end of a navigation. The end of the last one of those that overlap updates the history and announces
+    /// the change on the thread of the user interface.
+    /// </summary>
+    /// <param name="navigation">The navigation that has ended.</param>
+    /// <param name="root">The root navigator of the window.</param>
+    /// <param name="state">The navigations of the window.</param>
+    /// <param name="overlap">The navigations that overlap.</param>
+    /// <param name="response">The outcome of the navigation.</param>
     internal async ValueTask CompleteAsync(RouteNavigation navigation, Navigator root, RootState state, Overlap overlap, NavigationResponse response)
     {
         // Read now: the publication can wait for the thread of the user interface while another navigation changes
@@ -244,6 +333,7 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
         }
     }
 
+    /// <inheritdoc />
     public ValueTask PublishPendingAsync(Navigator navigator)
     {
         var root = navigator.RootNavigator;
@@ -256,8 +346,10 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
         return root.Dispatcher.EnqueueAsync(() => PublishPending(root, state));
     }
 
-    // Publishes the ones that wait, the oldest first. Whoever gets the thread of the user interface publishes them all,
-    // so the history keeps the order in which the navigations ended
+    /// <summary>
+    /// Publishes the ones that wait, the oldest first. Whoever gets the thread of the user interface publishes them
+    /// all, so the history keeps the order in which the navigations ended.
+    /// </summary>
     private void PublishPending(Navigator root, RootState state)
     {
         while (true)
