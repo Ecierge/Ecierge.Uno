@@ -631,15 +631,22 @@ public static class NavigatorExtensions
 
                 if (tail.IsEmpty)
                 {
-                    // A page that the target does not have must not stay, or the history would show another page than the screen
-                    if (extra is not null && !await extra.Dispatcher.EnqueueAsync(() => extra.TryClear()))
-                        return new NavigationFailedResponse(root.ActualRoute, root)
+                    if (extra is null) return new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode };
+
+                    // A page that the target does not have must not stay, or the history would show another page than
+                    // the screen. Whether the user went on is asked again on the thread of the user interface: a later
+                    // move may have shown its page in the region while this one waited for the thread
+                    var isEmptied = await extra.Dispatcher.EnqueueAsync(() => navigation.IsSuperseded ? (bool?)null : extra.TryClear());
+                    return isEmptied switch
+                    {
+                        true => new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode },
+                        false => new NavigationFailedResponse(root.ActualRoute, root)
                         {
                             Mode = mode,
                             Errors = [$"The region that shows '{extra.Route.ToPath()}' cannot be emptied to show '{target.ToPath()}'"]
-                        };
-
-                    return new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode };
+                        },
+                        null => new NavigationSupersededResponse(target, root) { Mode = mode }
+                    };
                 }
 
                 if (hasNoRegion && !tail[0].IsDialog)

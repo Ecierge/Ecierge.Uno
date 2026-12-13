@@ -40,7 +40,18 @@ internal sealed class ImmediateDispatcher : INavigationDispatcher
     }
 
     public ValueTask<T> EnqueueAsync<T>(Func<T> function, NavigationDispatcherPriority priority = NavigationDispatcherPriority.Normal)
-     => ValueTask.FromResult(function());
+    {
+        if (HoldNextAction is not { } hold) return ValueTask.FromResult(function());
+
+        HoldNextAction = null;
+        return new(RunAfter(hold, function));
+    }
+
+    private static async Task<T> RunAfter<T>(Task hold, Func<T> function)
+    {
+        await hold;
+        return function();
+    }
 
     public ValueTask EnqueueAsync(Func<ValueTask> function, NavigationDispatcherPriority priority = NavigationDispatcherPriority.Normal)
      => function();
