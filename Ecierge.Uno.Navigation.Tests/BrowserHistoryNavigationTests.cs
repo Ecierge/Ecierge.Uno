@@ -301,4 +301,38 @@ public class BrowserHistoryNavigationTests
         Assert.AreEqual(1, dialog.CloseCount, "Expected the back button of the browser to close the dialog.");
         Assert.AreEqual("Building/b1/Assets", host.Root.Journal.Current!.Path, "Expected the page below the dialog to be the current entry.");
     }
+
+    [TestMethod]
+    public async Task A_start_at_the_address_of_a_dialog_must_give_the_page_below_it_an_entry_of_its_own()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(host, browser);
+
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Assets/!AddAsset");
+        var dialog = (FakeDialogNavigator)host.Root.LeafNavigator;
+        browser.UserGoes(-1);
+        await sync.HandlePopAsync(browser.TakeNextPop());
+
+        Assert.AreSequenceEqual(new[] { "replace /Building/b1/Assets", "push /Building/b1/Assets/!AddAsset" }, browser.Log, "Expected the page in the entry of the load, and the dialog after it.");
+        Assert.AreEqual(1, dialog.CloseCount, "Expected the back button of the browser to close the dialog, not to leave the application.");
+        Assert.AreEqual("Building/b1/Assets", host.Root.ActualRoute.ToPath(), "Expected the page below the dialog to stay.");
+    }
+
+    [TestMethod]
+    public async Task An_address_that_names_no_page_while_a_dialog_is_open_must_keep_the_page_below_the_dialog()
+    {
+        var browser = new FakeBrowserHistory(("/Nowhere", null));
+        var (host, layout, _, sync) = await OpenMenuThenAssets(browser);
+        using var _h = host;
+        using var _s = sync;
+        await layout.NavigateRouteAsync(this, "!AddAsset");
+
+        browser.UserGoes(-3);
+        await sync.HandlePopAsync(browser.TakeNextPop());
+
+        Assert.AreSequenceEqual(new[] { "/Building/b1/Assets", "/Building/b1/Assets/!AddAsset" }, browser.Paths, "Expected the history to start anew with the page and the dialog over it.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Assets", "Building/b1/Assets/!AddAsset" }, host.Root.Journal.Entries.Select(entry => entry.Path), "Expected the journal to have the same entries.");
+        Assert.AreEqual("Building/b1/Assets/!AddAsset", host.Root.ActualRoute.ToPath(), "Expected the dialog to stay open.");
+    }
 }
