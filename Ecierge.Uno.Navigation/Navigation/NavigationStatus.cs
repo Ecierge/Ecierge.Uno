@@ -50,13 +50,19 @@ public sealed class NavigationEntityLoadingEventArgs : EventArgs
         Task = task;
     }
 
-    /// <summary>Gets the navigator that the navigation was started on.</summary>
+    /// <summary>
+    /// Gets the navigator that the navigation was started on.
+    /// </summary>
     public Navigator Navigator { get; }
 
-    /// <summary>Gets the handle of the entity.</summary>
+    /// <summary>
+    /// Gets the handle of the entity.
+    /// </summary>
     public INavigationEntity Entity { get; }
 
-    /// <summary>Gets the task that loads the entity; it faults if the load fails.</summary>
+    /// <summary>
+    /// Gets the task that loads the entity; it faults if the load fails.
+    /// </summary>
     public Task Task { get; }
 }
 

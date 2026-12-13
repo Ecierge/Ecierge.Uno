@@ -66,10 +66,14 @@ public class ByNameNavigationViewItemSelector : ItemSelector<NavigationView>
 /// </summary>
 public class NavigationViewNavigator : SelectorNavigator<NavigationView>
 {
-    /// <summary>Name of the segment that was navigated to.</summary>
+    /// <summary>
+    /// Name of the segment that was navigated to.
+    /// </summary>
     protected string navigatedName = string.Empty;
 
-    /// <summary>Item that was navigated to. Used to prevent navigation on an item that is already selected.</summary>
+    /// <summary>
+    /// Item that was navigated to. Used to prevent navigation on an item that is already selected.
+    /// </summary>
     protected object? navigatedItem = null;
 
     /// <inheritdoc/>
@@ -194,13 +198,19 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
 /// </summary>
 public class NavigationViewContentNavigator : ContentControlNavigatorBase<NavigationView>
 {
-    /// <summary>Name of the segment that was navigated to.</summary>
+    /// <summary>
+    /// Name of the segment that was navigated to.
+    /// </summary>
     protected string navigatedName = string.Empty;
 
-    /// <summary>Item that was navigated to.</summary>
+    /// <summary>
+    /// Item that was navigated to.
+    /// </summary>
     protected object? navigatedItem = null;
 
-    /// <summary>Gets the name of the segment that was navigated to.</summary>
+    /// <summary>
+    /// Gets the name of the segment that was navigated to.
+    /// </summary>
     protected string SelectedName => navigatedName;
 
     private readonly ItemSelector<NavigationView> itemSelector;

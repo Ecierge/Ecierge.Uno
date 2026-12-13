@@ -44,7 +44,8 @@ public static class NavigatorExtensions
         string text,
         INavigationData? navigationData,
         [NotNullWhen(true)] out ResolvedRoute? resolved,
-        [NotNullWhen(false)] out Exception? error)
+        [NotNullWhen(false)] out Exception? error
+    )
     {
         resolved = null;
         if (!RoutePath.TryParse(text, out var path))
@@ -94,7 +95,8 @@ public static class NavigatorExtensions
         IReadOnlyList<string> tokens,
         INavigationData? navigationData,
         [NotNullWhen(true)] out Routing.Route? route,
-        [NotNullWhen(false)] out Exception? error)
+        [NotNullWhen(false)] out Exception? error
+    )
     {
         route = null;
         error = null;
@@ -176,7 +178,8 @@ public static class NavigatorExtensions
         try
         {
             var (withDefaults, missing) = NameSegment.AppendDefaultSegments(
-                current, parent => parent.Nested.FirstOrDefault(s => s.IsDefault), navigator.ServiceProvider, instances, data);
+                current, parent => parent.Nested.FirstOrDefault(s => s.IsDefault), navigator.ServiceProvider, instances, data
+            );
             if (missing is not null)
             {
                 // A page that needs data cannot be shown without it
@@ -247,7 +250,8 @@ public static class NavigatorExtensions
         object initiator,
         string route,
         INavigationData? navigationData = null,
-        HistoryMode historyMode = HistoryMode.Push)
+        HistoryMode historyMode = HistoryMode.Push
+    )
     {
         if (!RoutePath.TryParse(route, out var path))
             throw new FormatException($"'{route}' is not a well formed route.");
@@ -271,7 +275,8 @@ public static class NavigatorExtensions
                 return await root.RunAsNavigationAsync(
                     HistoryMode.Reset,
                     NavigationMode.New,
-                    _ => new(new NavigationSuccessfulResponse(root.ActualRoute, navigator)));
+                    _ => new(new NavigationSuccessfulResponse(root.ActualRoute, navigator))
+                );
             }
 
             // TODO: Consider another response
@@ -309,7 +314,8 @@ public static class NavigatorExtensions
         object initiator,
         Routing.Route route,
         HistoryMode historyMode = HistoryMode.Push,
-        NavigationMode mode = NavigationMode.New)
+        NavigationMode mode = NavigationMode.New
+    )
     {
         navigator = navigator ?? throw new ArgumentNullException(nameof(navigator));
         route = route ?? throw new ArgumentNullException(nameof(route));
@@ -376,7 +382,8 @@ public static class NavigatorExtensions
         object initiator,
         Routing.Route route,
         HistoryMode historyMode,
-        NavigationMode mode)
+        NavigationMode mode
+    )
     {
         // What the routes above hold is shared with this route: the handle of a building is the same for all its pages
         route = route with { Data = (navigator.Parent?.Route.Data ?? NavigationData.Empty).Union(route.Data) };
@@ -442,12 +449,14 @@ public static class NavigatorExtensions
                 {
                     case NameSegmentInstance nameSegmentInstance:
                         result = await currentNavigator.NavigateAsync(
-                            new NameSegmentNavigationRequest(initiator, nameSegmentInstance.NameSegment, route) { Superseded = navigation.Superseded });
+                            new NameSegmentNavigationRequest(initiator, nameSegmentInstance.NameSegment, route) { Superseded = navigation.Superseded }
+                        );
                         break;
                     case DataSegmentInstance dataSegmentInstance:
                         // The route holds the handle of the entity, so the navigator creates the page with the shared handle
                         result = await currentNavigator.NavigateAsync(
-                            new PrimitiveDataSegmentNavigationRequest(initiator, dataSegmentInstance.DataSegment, dataSegmentInstance.Primitive, route) { Superseded = navigation.Superseded });
+                            new PrimitiveDataSegmentNavigationRequest(initiator, dataSegmentInstance.DataSegment, dataSegmentInstance.Primitive, route) { Superseded = navigation.Superseded }
+                        );
                         if (result.Success)
                             route = route with { Data = result.Request.Route.Data };
                         break;
@@ -461,7 +470,8 @@ public static class NavigatorExtensions
                             {
                                 Superseded = navigation.Superseded,
                                 DataStep = stepIndex + 1 < route.Segments.Length ? route.Segments[stepIndex + 1] as DataSegmentInstance : null
-                            });
+                            }
+                        );
                         // The dialog is attached below the last navigator, and the next navigator must be inside the
                         // dialog instead of the navigator of the dialog
                         if (result.Success)
@@ -509,7 +519,8 @@ public static class NavigatorExtensions
                 if (navigation.IsSuperseded) return Superseded();
                 return Failed(
                     currentNavigator.ActualRoute,
-                    [$"The page '{currentNavigator.ActualRoute.ToPath()}' has no region to show '{navigatableSegments[i + 1].Segment.Name}'"]);
+                    [$"The page '{currentNavigator.ActualRoute.ToPath()}' has no region to show '{navigatableSegments[i + 1].Segment.Name}'"]
+                );
             }
         }
 
@@ -549,7 +560,8 @@ public static class NavigatorExtensions
         object initiator,
         Routing.Route target,
         HistoryMode historyMode = HistoryMode.Push,
-        NavigationMode mode = NavigationMode.New)
+        NavigationMode mode = NavigationMode.New
+    )
     {
         navigator = navigator ?? throw new ArgumentNullException(nameof(navigator));
         target = target ?? throw new ArgumentNullException(nameof(target));
@@ -695,7 +707,8 @@ public static class NavigatorExtensions
         HistoryMode historyMode,
         NavigationMode mode,
         Func<RouteNavigation, ValueTask<NavigationResponse>> steps,
-        bool supersedes = false)
+        bool supersedes = false
+    )
     {
         var root = navigator.RootNavigator;
         var navigation = root.ServiceProvider.GetRequiredService<IRouteUpdater>().StartNavigation(root, historyMode, mode, supersedes);

@@ -89,7 +89,8 @@ public static class Navigation
         {
             nestedSegment = parentNavigationRegion.Navigator.Route.LastNamedSegment?.NameSegment
                 ?? throw new InvalidOperationException(
-                    $"The region '{parentNavigationRegion.Segment.Name}' has not navigated to a segment yet, so the segment of the nested region '{element.Name}' is unknown.");
+                    $"The region '{parentNavigationRegion.Segment.Name}' has not navigated to a segment yet, so the segment of the nested region '{element.Name}' is unknown."
+                );
         }
         else
         {

@@ -10,22 +10,34 @@ using System.Linq;
 /// </summary>
 public enum RoutePathStart
 {
-    /// <summary>The route starts in the region of the navigator that reads it: <c>Menu</c>.</summary>
+    /// <summary>
+    /// The route starts in the region of the navigator that reads it: <c>Menu</c>.
+    /// </summary>
     Local,
 
-    /// <summary>The route starts in the root region: <c>/Building/id</c>.</summary>
+    /// <summary>
+    /// The route starts in the root region: <c>/Building/id</c>.
+    /// </summary>
     Root,
 
-    /// <summary>The route starts in the region inside the content of the navigator: <c>./Info</c>.</summary>
+    /// <summary>
+    /// The route starts in the region inside the content of the navigator: <c>./Info</c>.
+    /// </summary>
     Nested,
 
-    /// <summary>The route starts in the region that contains the navigator: <c>../Menu</c>, with a number of levels.</summary>
+    /// <summary>
+    /// The route starts in the region that contains the navigator: <c>../Menu</c>, with a number of levels.
+    /// </summary>
     Parent,
 
-    /// <summary>The route goes back in the history: <c>-</c>, with a number of entries.</summary>
+    /// <summary>
+    /// The route goes back in the history: <c>-</c>, with a number of entries.
+    /// </summary>
     Back,
 
-    /// <summary>The route clears the history and then navigates: <c>-/Login</c>.</summary>
+    /// <summary>
+    /// The route clears the history and then navigates: <c>-/Login</c>.
+    /// </summary>
     ClearHistory
 }
 
