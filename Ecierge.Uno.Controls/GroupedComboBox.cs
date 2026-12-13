@@ -8,7 +8,10 @@ public partial class GroupedComboBox : ListView
     private Popup? popup;
     private TextBox? textBox;
     private bool isDropDownOpenedOnce = false;
-    // The content of the window that a press closes the drop-down in, while the control is in the window
+
+    /// <summary>
+    /// The root element of the window. While the control is loaded, a pointer press anywhere in it closes the drop-down.
+    /// </summary>
     private UIElement? pointerSource;
 
     #region IsDropDownOpen
