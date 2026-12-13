@@ -2,6 +2,7 @@ namespace Ecierge.Uno.Navigation;
 
 using System;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 
 using Ecierge.Uno.Navigation;
@@ -13,6 +14,32 @@ using Microsoft.UI.Xaml.Controls;
 
 public static partial class WindowExtensions
 {
+    /// <summary>
+    /// What keeps <see cref="Navigation.CanGoBackProperty"/> and <see cref="Navigation.CanGoForwardProperty"/> of the
+    /// windows in step with their history.
+    /// </summary>
+    private static readonly ConditionalWeakTable<Window, IDisposable> JournalTrackings = new();
+
+    /// <summary>
+    /// Follows the history until the window is closed or gets another root navigator.
+    /// </summary>
+    private static void TrackJournal(Window window, NavigationJournal journal)
+    {
+        if (JournalTrackings.TryGetValue(window, out var previous)) previous.Dispose();
+        else window.Closed += (_, args) =>
+        {
+            void Release()
+            {
+                // Another handler of the event can keep the window open
+                if (!args.Handled && JournalTrackings.TryGetValue(window, out var current)) current.Dispose();
+            }
+
+            // After all the handlers of the event, or at once when the thread takes no more work
+            if (!window.DispatcherQueue.TryEnqueue(Release)) Release();
+        };
+        JournalTrackings.AddOrUpdate(window, ((FrameworkElement)window.Content!).TrackJournal(journal));
+    }
+
     public static async Task NavigateAsync<TShell>(
         [NotNull] this Window window,
         IServiceProvider serviceProvider,
@@ -56,7 +83,7 @@ public static partial class WindowExtensions
 
         var navigator = navigationScope.ServiceProvider.GetRequiredService<Navigator>();
         Navigation.SetRootNavigator(window.Content!, navigator);
-        ((FrameworkElement)window.Content!).TrackJournal(navigator.Journal);
+        TrackJournal(window, navigator.Journal);
         if (initialNavigate is not null)
         {
             await initialNavigate.Invoke(navigationScope.ServiceProvider, navigator).ConfigureAwait(true);
