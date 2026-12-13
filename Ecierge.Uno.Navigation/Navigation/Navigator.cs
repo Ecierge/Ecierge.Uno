@@ -473,7 +473,9 @@ public abstract class Navigator
     /// </summary>
     private async ValueTask TakeBackUnloadedPageAsync()
     {
-        if (attempts.TakeWithdrawal() is { } withdraw) await Dispatcher.EnqueueAsync(withdraw);
+        // Whether the page is still the one to remove is asked on the thread of the user interface: a newer navigation
+        // may show its page while this waits for the thread
+        if (attempts.HasWithdrawal) await Dispatcher.EnqueueAsync(() => attempts.TakeWithdrawal()?.Invoke());
     }
 
     /// <summary>

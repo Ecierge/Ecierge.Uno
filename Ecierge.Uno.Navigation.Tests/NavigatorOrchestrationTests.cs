@@ -155,6 +155,26 @@ public class NavigatorOrchestrationTests
     }
 
     [TestMethod]
+    public async Task A_view_that_is_not_loaded_in_time_must_not_remove_a_page_that_is_shown_while_its_removal_waits()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        host.Plan.CanClear = _ => true;
+        var load = new TaskCompletionSource();
+        host.Plan.Loading = segment => segment.Name == "Login" ? load.Task : null;
+        var overtaken = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+        var queue = new TaskCompletionSource();
+        host.Services.GetRequiredService<ImmediateDispatcher>().HoldNextAction = queue.Task;
+        load.SetException(new TimeoutException("The view of 'Login' was not loaded."));
+
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        queue.SetResult();
+        await overtaken;
+
+        Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page of the newer navigation to stay.");
+        Assert.AreEqual(0, ((FakeNavigator)host.Root).ClearCount, "Expected the region not to be emptied after the newer page was shown.");
+    }
+
+    [TestMethod]
     public async Task A_view_that_is_not_loaded_in_time_must_be_forgotten_when_the_newer_navigation_does_not_happen()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer());
