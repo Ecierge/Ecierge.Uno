@@ -1,7 +1,9 @@
 namespace Ecierge.Uno.Navigation;
 
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Threading;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -21,12 +23,12 @@ internal static class WindowIntegration
     /// process, so a handler that stays when a window gets another root navigator, or is closed, would keep that
     /// navigation alive and drive it.
     /// </summary>
-    private static readonly ConditionalWeakTable<Window, List<Action>> Connections = new();
+    private static readonly ConditionalWeakTable<Window, Connection> Connections = new();
 
     /// <summary>
-    /// The sources whose launch link was taken, so that it is opened once whatever the number of windows.
+    /// What takes the links of a source for all the windows.
     /// </summary>
-    private static readonly ConditionalWeakTable<IDeepLinkSource, Uri> TakenLaunches = new();
+    private static readonly ConditionalWeakTable<IDeepLinkSource, DeepLinkReceiver> Receivers = new();
 
     /// <summary>
     /// Connects the window. It runs before the first navigation, so that the first page is already recorded in the
@@ -39,70 +41,80 @@ internal static class WindowIntegration
         var options = services.GetRequiredService<IOptions<NavigationOptions>>().Value;
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("Ecierge.Uno.Navigation.SystemIntegration");
         var window = services.GetInstance<Window>();
-        var removals = Reconnect(window);
-        if (window?.Content is FrameworkElement content) removals.Add(content.TrackJournal(root.Journal).Dispose);
-        AttachDeepLinks(root, options, logger, removals);
-        AttachBackButton(root, options, logger, removals);
+        var connection = Reconnect(window);
+        if (window?.Content is FrameworkElement content) connection.Removals.Add(content.TrackJournal(root.Journal).Dispose);
+        AttachDeepLinks(root, options, logger, connection);
+        AttachBackButton(root, options, logger, connection.Removals);
+    }
+
+    /// <summary>
+    /// What connects one window with the system around it. The window keeps it when it gets another root navigator.
+    /// </summary>
+    private sealed class Connection
+    {
+        private static int lastNumber;
+
+        /// <summary>
+        /// Gets the number of the window. A window that was connected later has a greater one.
+        /// </summary>
+        public int Number { get; } = Interlocked.Increment(ref lastNumber);
+
+        /// <summary>
+        /// Gets the actions that remove what connects the window.
+        /// </summary>
+        public List<Action> Removals { get; } = new();
+
+        /// <summary>
+        /// Removes what connects the window.
+        /// </summary>
+        public void Remove()
+        {
+            foreach (var remove in Removals) remove();
+            Removals.Clear();
+        }
     }
 
     /// <summary>
     /// Removes what connected the window before, and gives the place for the removals of the new connections, which
     /// are removed when the window has closed.
     /// </summary>
-    private static List<Action> Reconnect(Window? window)
+    private static Connection Reconnect(Window? window)
     {
-        var removals = new List<Action>();
-        if (window is null) return removals;
+        if (window is null) return new Connection();
 
-        if (Connections.TryGetValue(window, out var previous)) Disconnect(previous);
-        else window.Closed += (_, args) =>
+        if (Connections.TryGetValue(window, out var connection))
+        {
+            connection.Remove();
+            return connection;
+        }
+
+        connection = new Connection();
+        Connections.Add(window, connection);
+        window.Closed += (_, args) =>
         {
             void Release()
             {
                 // Another handler of the event can keep the window open, and an open window keeps its connections
-                if (!args.Handled && Connections.TryGetValue(window, out var current)) Disconnect(current);
+                if (!args.Handled) connection.Remove();
             }
 
             // After all the handlers of the event, or at once when the thread takes no more work
             if (!window.DispatcherQueue.TryEnqueue(Release)) Release();
         };
-        Connections.AddOrUpdate(window, removals);
-        return removals;
+        return connection;
     }
 
-    private static void Disconnect(List<Action> removals)
-    {
-        foreach (var remove in removals) remove();
-        removals.Clear();
-    }
-
-    private static void AttachDeepLinks(Navigator root, NavigationOptions options, ILogger logger, List<Action> removals)
+    private static void AttachDeepLinks(Navigator root, NavigationOptions options, ILogger logger, Connection connection)
     {
         if (root.ServiceProvider.GetService<IDeepLinkSource>() is not { } source) return;
 
-        if (source.LaunchUri is { } launch && TakenLaunches.TryAdd(source, launch) && DeepLinkMapper.ToRoutePath(launch, options) is { } path)
+        var receiver = Receivers.GetValue(source, key => new DeepLinkReceiver(key, logger));
+        if (receiver.TakeLaunch() is { } launch && DeepLinkMapper.ToRoutePath(launch, options) is { } path)
         {
             root.ServiceProvider.GetRequiredService<IPendingNavigation>().Set(path);
         }
 
-        async void OnReceived(object? sender, Uri link)
-        {
-#pragma warning disable CA1031 // Do not catch general exception types
-            try
-            {
-                var response = await root.NavigateToLinkAsync(source, link).ConfigureAwait(true);
-                if (!response.Success)
-                    logger.LogWarning("The link {Link} could not be opened", link);
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Failed to open the link {Link}", link);
-            }
-#pragma warning restore CA1031 // Do not catch general exception types
-        }
-
-        source.Received += OnReceived;
-        removals.Add(() => source.Received -= OnReceived);
+        connection.Removals.Add(receiver.Connect(root, connection.Number));
     }
 
     private static void AttachBackButton(Navigator root, NavigationOptions options, ILogger logger, List<Action> removals)
