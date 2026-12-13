@@ -30,7 +30,8 @@ using Microsoft.Extensions.Logging;
 /// <para>
 /// Until the page of such a move is shown, the browser and the journal are at different places. What the journal
 /// records meanwhile waits: when the page cannot be shown, the browser returns first, and when it is shown, the journal
-/// has entries that the browser does not, so it starts anew from the page.
+/// has entries that the browser does not, so it starts anew from the page. The same happens when the user moves on
+/// before the browser got what waits for it.
 /// </para>
 /// </remarks>
 internal sealed class BrowserHistorySync : IDisposable
@@ -206,16 +207,9 @@ internal sealed class BrowserHistorySync : IDisposable
     /// </summary>
     private bool TryTakeAnswer(string? token)
     {
-        if (awaitedToken is not { } awaited) return false;
+        if (awaitedToken is null || !string.Equals(token, awaitedToken, StringComparison.Ordinal)) return false;
 
         awaitedToken = null;
-        if (!string.Equals(token, awaited, StringComparison.Ordinal))
-        {
-            // The user moved before the browser did: what waited was written for a place that the user has left
-            delayedWrites.Clear();
-            return false;
-        }
-
         WriteDelayed();
         return true;
     }
@@ -278,7 +272,13 @@ internal sealed class BrowserHistorySync : IDisposable
         // The answer is not a move of the user, and what waits for it does not wait for a page that is being shown
         if (TryTakeAnswer(e.Token)) return;
 
-        var isKnown = TryFindEntry(e.Token, out var entry);
+        // The user moved on before the browser did what it was asked to, so what waits was written for a place that the
+        // user has left. When a page is lost with it, the journal has an entry that the browser does not have, and the
+        // distances between the entries are not true any more: the entry is opened from its address like one that the
+        // journal does not know, and the journal starts anew from it
+        awaitedToken = null;
+        var isAhead = StopFollowing();
+        var isKnown = TryFindEntry(e.Token, out var entry) && !isAhead;
         var delta = isKnown ? journal.IndexOf(entry.Id) - journal.CurrentIndex : 0;
         // The echo of a move that the application made itself, unless a page of another entry is on its way
         if (isKnown && delta == 0 && pagesUnderWay == 0) return;
