@@ -12,7 +12,7 @@ using Windows.UI.Core;
 
 /// <summary>
 /// Connects the root navigator of a window with the system around it: the links that open the application, the history
-/// of the browser and the back button of the system.
+/// of the browser and the back button of the system. The content of the window is told whether it can go back or forward.
 /// </summary>
 internal static class WindowIntegration
 {
@@ -33,12 +33,15 @@ internal static class WindowIntegration
         var services = root.ServiceProvider;
         var options = services.GetRequiredService<IOptions<NavigationOptions>>().Value;
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("Ecierge.Uno.Navigation.SystemIntegration");
-        var removals = Reconnect(services.GetInstance<Window>());
+        var window = services.GetInstance<Window>();
+        var removals = Reconnect(window);
+        if (window?.Content is FrameworkElement content) removals.Add(content.TrackJournal(root.Journal).Dispose);
         AttachBackButton(root, options, logger, removals);
     }
 
     /// <summary>
-    /// Removes what connected the window before, and gives the place for the removals of the new connections.
+    /// Removes what connected the window before, and gives the place for the removals of the new connections, which
+    /// are removed when the window has closed.
     /// </summary>
     private static List<Action> Reconnect(Window? window)
     {
@@ -46,9 +49,16 @@ internal static class WindowIntegration
         if (window is null) return removals;
 
         if (Connections.TryGetValue(window, out var previous)) Disconnect(previous);
-        else window.Closed += (_, _) =>
+        else window.Closed += (_, args) =>
         {
-            if (Connections.TryGetValue(window, out var current)) Disconnect(current);
+            void Release()
+            {
+                // Another handler of the event can keep the window open, and an open window keeps its connections
+                if (!args.Handled && Connections.TryGetValue(window, out var current)) Disconnect(current);
+            }
+
+            // After all the handlers of the event, or at once when the thread takes no more work
+            if (!window.DispatcherQueue.TryEnqueue(Release)) Release();
         };
         Connections.AddOrUpdate(window, removals);
         return removals;
