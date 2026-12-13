@@ -7,44 +7,42 @@ using System.Diagnostics.CodeAnalysis;
 /// <summary>
 /// The result of one navigator navigating to one segment.
 /// </summary>
-public record struct NavigationResult
+public readonly record struct NavigationResult
 {
-    private IReadOnlyList<string>? errors;
+    private readonly IReadOnlyList<string>? errors;
 
     /// <summary>
     /// Gets the segment that the navigator navigated to, or <see langword="null"/> if the navigation failed.
     /// </summary>
-    public RouteSegment? SegmentNavigated { get; private set; }
+    public RouteSegment? SegmentNavigated { get; }
 
     /// <summary>
     /// Gets the object that the navigation produced, for example the new view.
     /// </summary>
-    public object? Result { get; private set; }
+    public object? Result { get; }
 
     /// <summary>
     /// Gets a value that tells that the route already corresponds to the current route, so no navigation was necessary.
     /// </summary>
-    public bool IsSkipped { get; private set; }
+    public bool IsSkipped { get; }
 
     /// <summary>
     /// Gets a value that tells that the navigation rules refused the route.
     /// </summary>
-    public bool IsDenied { get; private set; }
+    public bool IsDenied { get; private init; }
 
     /// <summary>
     /// Gets the reasons why the navigation failed, or an empty list if it did not.
     /// </summary>
-    public IReadOnlyList<string> Errors
-    {
-        readonly get => errors ?? Array.Empty<string>();
-        private set => errors = value;
-    }
+    public IReadOnlyList<string> Errors => errors ?? [];
 
     /// <summary>
     /// Gets a value that tells that the navigator navigated to the segment.
     /// </summary>
+    // Lets a caller that has checked this property use the segment and the request without a null check: the compiler
+    // takes them as not null there
     [MemberNotNullWhen(true, nameof(SegmentNavigated), nameof(Request))]
-    public readonly bool Success => SegmentNavigated is not null;
+    public bool Success => SegmentNavigated is not null;
 
     /// <summary>
     /// Gets the request that was navigated, with the data that the navigation added to it, or
@@ -64,21 +62,13 @@ public record struct NavigationResult
         SegmentNavigated = request.RouteSegment;
         Result = result;
         IsSkipped = isSkipped;
-        errors = null;
-        IsDenied = false;
     }
 
     /// <summary>
     /// Creates the result of a failed navigation.
     /// </summary>
     /// <param name="errors">The reasons of the failure.</param>
-    public NavigationResult(params string[] errors) => this.errors = errors ?? throw new ArgumentNullException(nameof(errors));
-
-    /// <summary>
-    /// Creates the result of a failed navigation.
-    /// </summary>
-    /// <param name="errors">The reasons of the failure.</param>
-    public NavigationResult(IReadOnlyList<string> errors) => this.errors = errors ?? throw new ArgumentNullException(nameof(errors));
+    public NavigationResult(params IReadOnlyList<string> errors) => this.errors = errors ?? throw new ArgumentNullException(nameof(errors));
 
     /// <summary>
     /// Creates the result of a navigation that the navigation rules refused.
@@ -93,34 +83,32 @@ public record struct NavigationResult
 /// The result of one navigator navigating to one segment, with a typed result object.
 /// </summary>
 /// <typeparam name="T">The type of the object that the navigation produced.</typeparam>
-public record struct NavigationResult<T>
+public readonly record struct NavigationResult<T>
 {
-    private IReadOnlyList<string>? errors;
+    private readonly IReadOnlyList<string>? errors;
 
     /// <summary>
     /// Gets the segment that the navigator navigated to, or <see langword="null"/> if the navigation failed.
     /// </summary>
-    public RouteSegment? SegmentNavigated { get; private set; }
+    public RouteSegment? SegmentNavigated { get; }
 
     /// <summary>
     /// Gets the object that the navigation produced.
     /// </summary>
-    public T? Result { get; private set; }
+    public T? Result { get; }
 
     /// <summary>
     /// Gets the reasons why the navigation failed, or an empty list if it did not.
     /// </summary>
-    public IReadOnlyList<string> Errors
-    {
-        readonly get => errors ?? Array.Empty<string>();
-        private set => errors = value;
-    }
+    public IReadOnlyList<string> Errors => errors ?? [];
 
     /// <summary>
     /// Gets a value that tells that the navigator navigated to the segment.
     /// </summary>
+    // Lets a caller that has checked this property use the segment and the request without a null check: the compiler
+    // takes them as not null there
     [MemberNotNullWhen(true, nameof(SegmentNavigated), nameof(Request))]
-    public readonly bool Success => SegmentNavigated is not null;
+    public bool Success => SegmentNavigated is not null;
 
     /// <summary>
     /// Gets the request that was navigated, or <see langword="null"/> if the navigation failed.
@@ -137,20 +125,13 @@ public record struct NavigationResult<T>
         Request = request ?? throw new ArgumentNullException(nameof(request));
         SegmentNavigated = request.RouteSegment;
         Result = result;
-        errors = null;
     }
 
     /// <summary>
     /// Creates the result of a failed navigation.
     /// </summary>
-    /// <param name="args">The reasons of the failure.</param>
-    public NavigationResult(params string[] args) => errors = args ?? throw new ArgumentNullException(nameof(args));
-
-    /// <summary>
-    /// Creates the result of a failed navigation.
-    /// </summary>
-    /// <param name="args">The reasons of the failure.</param>
-    public NavigationResult(IReadOnlyList<string> args) => errors = args ?? throw new ArgumentNullException(nameof(args));
+    /// <param name="errors">The reasons of the failure.</param>
+    public NavigationResult(params IReadOnlyList<string> errors) => this.errors = errors ?? throw new ArgumentNullException(nameof(errors));
 
     /// <summary>
     /// Converts a typed result to an untyped one.
