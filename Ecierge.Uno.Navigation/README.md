@@ -104,7 +104,8 @@ The options are bound from the `NavigationOptions` section of the configuration,
 - A segment that owns a data segment is one breadcrumb together with its value. It shows the name that the data map gives for the loaded entity (`NavigationDataMap<T>.GetDisplayName`), and the title of the segment while the entity loads the first time or when its load failed. While the entity loads again the breadcrumb keeps the last name.
 - A dialog is not a breadcrumb: the breadcrumbs stand for the page under it.
 - `NameSegment.Breadcrumb` tells what a segment does to the breadcrumbs. `Visible` is the default. `Hidden` leaves the segment out and the bar shows the other levels, for example for the default page of a level that needs no breadcrumb of its own; a segment that owns a data segment is left out together with its value, and the breadcrumbs after it still lead through it. `BarHidden` hides the bar while the route passes through the segment, for example for a page that shows a web site. Space around the bar is given with `Padding`, which collapses with it.
-- A click on a breadcrumb opens its level with its default pages and adds an entry to the history. A default page that needs data gets the value that the page shown has for it. A level opens nothing when its page is the page that is shown, when it has no default page, or when its default page needs a value that the page shown does not have. The last breadcrumb is text and cannot be clicked, as in every `BreadcrumbBar`.
+- A click on a breadcrumb opens its level with its default pages and adds an entry to the history. A default page that needs data gets the value that the page shown has for it. A level opens nothing when it has no default page, or when its default page needs a value that the page shown does not have.
+- A click on the last breadcrumb, or on a level whose default page is the page that is shown, asks the page to load its data again (see below). The `BreadcrumbBar` of WinUI shows its last item as text; the bar of this library has a style of its own for the items, in which the last one is a button too.
 
 ```csharp
 new NameSegment("Building", views[typeof(BuildingShell)],
@@ -120,6 +121,8 @@ new DataSegment("BuildingInfo", data[typeof(BuildingInfo)], true,
 public override string? GetDisplayName(BuildingInfo entity) => entity.Name;
 ```
 
+A page loads its data again when the page itself or its view model implements `IRefreshable`, which gives the `RefreshCommand` that the bar runs if it can execute. The page decides what that means: a list keeps its filter, an editor with changes that are not saved asks first. `Navigator.TryRefreshPage()` runs the command of the innermost such page below a navigator, outside a dialog, for example from a keyboard accelerator. The library never creates a page again.
+
 When segments of the same name are registered by several modules, the merged segment keeps the title that one registration has, and the greater `BreadcrumbVisibility`: one registration that hides the breadcrumb or the bar hides it for the merged segment. Two different titles are refused.
 
 ## Tests
@@ -133,7 +136,7 @@ dotnet build Ecierge.Uno.Navigation.Tests
 
 ## Known limits
 
-- `NavigationViewContentNavigator` and `SelectorBarNavigator` skip a navigation to the segment that is already shown, also when the value of its data segment differs. A page that was created from an older load refreshes through its own refresh action, or takes `NavigationEntity<T>` and listens to `Changed`.
+- `NavigationViewContentNavigator` and `SelectorBarNavigator` skip a navigation to the segment that is already shown, also when the value of its data segment differs. A page that was created from an older load refreshes through `IRefreshable` (the last breadcrumb runs it), or takes `NavigationEntity<T>` and listens to `Changed`.
 - A link that reaches an application that is already running is not handed to it on Windows and on the desktop, where the system starts another process with the link.
 - A dialog is a step of the route, but the entries of the browser before the first page of a session cannot be removed, so Back of the browser can leave the application.
 - Navigation guards (a confirmation before the user leaves a page with unsaved changes) are not part of the library yet.
