@@ -44,7 +44,7 @@ Every window has one `NavigationJournal`, a list of the whole routes from the ro
 - Going back or forward while pages are still opening gives those navigations up: after the entity they wait for has loaded they create no more pages, record nothing, are not announced and answer with `NavigationSupersededResponse`, which is not a failure.
 - `NavigationMode` (`New`, `Back`, `Forward`, `Refresh`) tells a page why it is shown.
 - The history keeps `NavigationOptions.JournalCapacity` entries.
-- An open dialog is an entry of the history by default, so Back closes it. Closing it with its own buttons moves the history back when the page below it is the entry before it, as when the dialog was opened over that page. A dialog that was opened together with its page, in one navigation, has its entry replaced by the page: the position stays and Forward does not open the dialog again. `NavigationOptions.DialogsInHistory = false` keeps the page below the dialog in the history instead. Closing a dialog with its buttons raises `RouteChanged` either way.
+- An open dialog is an entry of the history by default, and the entry before it is the page below it. It makes no difference whether the dialog was opened over the page or one navigation opened both: `Second/!Edit` is recorded as `Second` and then `Second/!Edit`. Back closes the dialog, closing it with its own buttons moves the history back to the page, and Forward opens it again. `NavigationOptions.DialogsInHistory = false` keeps only the page below the dialog in the history. Closing a dialog with its buttons raises `RouteChanged` either way.
 
 ## Options
 

@@ -287,12 +287,8 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
         var response = publication.Response;
         if (response.Success && publication.HistoryMode != HistoryMode.Skip)
         {
-            var route = publication.Route;
-            if (!options.Value.DialogsInHistory) route = route.WithoutDialog();
-            if (!route.Segments.IsEmpty)
-            {
-                root.Journal.Record(route, publication.HistoryMode);
-            }
+            var route = options.Value.DialogsInHistory ? publication.Route : publication.Route.WithoutDialog();
+            if (!route.Segments.IsEmpty) root.Journal.RecordShown(route, publication.HistoryMode);
         }
 
         if (logger.IsEnabled(LogLevel.Trace))

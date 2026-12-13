@@ -200,64 +200,117 @@ public sealed class NavigationJournal
         route = route ?? throw new ArgumentNullException(nameof(route));
         if (mode == HistoryMode.Skip) return null;
 
-        var path = route.ToPath();
+        var changes = new List<JournalChangedEventArgs>();
         JournalEntry entry;
-        JournalChangedEventArgs args;
-        JournalChangedEventArgs? cleared = null;
         lock (gate)
         {
-            if (mode == HistoryMode.Reset)
-            {
-                // Nothing is left to replace, so the route is pushed as the first entry
-                if (entries.Count > 0)
-                {
-                    cleared = new JournalChangedEventArgs(JournalChange.Cleared, null, -1, currentIndex);
-                    entries.Clear();
-                    currentIndex = -1;
-                }
+            entry = RecordCore(route, mode, changes);
+        }
 
+        foreach (var change in changes) Announce(change);
+        return entry;
+    }
+
+    /// <summary>
+    /// Records what a navigation has shown. A route with a dialog gets two entries, the page below the dialog and then
+    /// the dialog, so the history is the same whether one navigation opened both or the dialog was opened later: going
+    /// back from the dialog, or closing it, leads to its page.
+    /// </summary>
+    /// <remarks>
+    /// The entry of the page is not repeated when it is before the dialog already, or when the dialog stays open and
+    /// only a page inside it changes.
+    /// </remarks>
+    /// <param name="route">The whole route from the root to the page or the dialog.</param>
+    /// <param name="mode">What to do with the history, as in <see cref="Record"/>.</param>
+    internal void RecordShown(Routing.Route route, HistoryMode mode)
+    {
+        if (mode == HistoryMode.Skip) return;
+
+        var page = route.WithoutDialog();
+        var changes = new List<JournalChangedEventArgs>();
+        lock (gate)
+        {
+            var hasDialog = page.Segments.Length < route.Segments.Length;
+            if (hasDialog && !page.Segments.IsEmpty && (mode == HistoryMode.Reset || !HasPageBefore(page, route, mode)))
+            {
+                RecordCore(page, mode, changes);
                 mode = HistoryMode.Push;
             }
 
-            var current = currentIndex >= 0 ? entries[currentIndex] : null;
-            if (current is not null && current.Route.IsSameLocationAs(route))
-            {
-                // The same location again, for example a dialog that the history does not keep: only the route is
-                // fresher, and the browser history needs no new entry
-                entry = current with { Route = route };
-                entries[currentIndex] = entry;
-                return entry;
-            }
-
-            var previous = currentIndex;
-            entry = new JournalEntry(nextId++, path, route);
-            if (mode == HistoryMode.Replace && current is not null)
-            {
-                entries[currentIndex] = entry;
-                args = new JournalChangedEventArgs(JournalChange.Replaced, entry, currentIndex, previous);
-            }
-            else
-            {
-                if (currentIndex < entries.Count - 1)
-                {
-                    entries.RemoveRange(currentIndex + 1, entries.Count - currentIndex - 1);
-                }
-
-                entries.Add(entry);
-                currentIndex = entries.Count - 1;
-                if (entries.Count > capacity)
-                {
-                    entries.RemoveAt(0);
-                    currentIndex--;
-                    previous--;
-                }
-
-                args = new JournalChangedEventArgs(JournalChange.Pushed, entry, currentIndex, previous);
-            }
+            RecordCore(route, mode, changes);
         }
 
-        if (cleared is not null) Changed?.Invoke(this, cleared);
-        Changed?.Invoke(this, args);
+        foreach (var change in changes) Announce(change);
+    }
+
+    /// <summary>
+    /// Tells whether the entries before the one that a dialog gets lead to its page already. Called with the gate held.
+    /// </summary>
+    private bool HasPageBefore(Routing.Route page, Routing.Route dialog, HistoryMode mode)
+    {
+        if (currentIndex < 0) return false;
+
+        // The step of the dialog, and the one of its data
+        var steps = page.Segments.Length + 1;
+        if (steps < dialog.Segments.Length && dialog.Segments[steps] is Routing.DataSegmentInstance) steps++;
+        if (entries[currentIndex].Route.CommonPrefixLength(dialog) >= steps) return true;
+
+        return mode == HistoryMode.Replace && currentIndex > 0 && entries[currentIndex - 1].Route.IsSameLocationAs(page);
+    }
+
+    /// <summary>
+    /// Records one route and adds what has to be announced to the changes. Called with the gate held.
+    /// </summary>
+    private JournalEntry RecordCore(Routing.Route route, HistoryMode mode, List<JournalChangedEventArgs> changes)
+    {
+        if (mode == HistoryMode.Reset)
+        {
+            // Nothing is left to replace, so the route is pushed as the first entry
+            if (entries.Count > 0)
+            {
+                changes.Add(new JournalChangedEventArgs(JournalChange.Cleared, null, -1, currentIndex));
+                entries.Clear();
+                currentIndex = -1;
+            }
+
+            mode = HistoryMode.Push;
+        }
+
+        JournalEntry entry;
+        var current = currentIndex >= 0 ? entries[currentIndex] : null;
+        if (current is not null && current.Route.IsSameLocationAs(route))
+        {
+            // The same location again, for example a dialog that the history does not keep: only the route is
+            // fresher, and the browser history needs no new entry
+            entry = current with { Route = route };
+            entries[currentIndex] = entry;
+            return entry;
+        }
+
+        var previous = currentIndex;
+        entry = new JournalEntry(nextId++, route.ToPath(), route);
+        if (mode == HistoryMode.Replace && current is not null)
+        {
+            entries[currentIndex] = entry;
+            changes.Add(new JournalChangedEventArgs(JournalChange.Replaced, entry, currentIndex, previous));
+            return entry;
+        }
+
+        if (currentIndex < entries.Count - 1)
+        {
+            entries.RemoveRange(currentIndex + 1, entries.Count - currentIndex - 1);
+        }
+
+        entries.Add(entry);
+        currentIndex = entries.Count - 1;
+        if (entries.Count > capacity)
+        {
+            entries.RemoveAt(0);
+            currentIndex--;
+            previous--;
+        }
+
+        changes.Add(new JournalChangedEventArgs(JournalChange.Pushed, entry, currentIndex, previous));
         return entry;
     }
 

@@ -31,7 +31,8 @@ public class NavigationOwnershipTests
                 "Login",
                 v[typeof(PageView)],
                 nested: [new DialogSegment("Edit", v[typeof(PageView)], new DataSegment("EditedBuilding", d[typeof(Building)]))]),
-            new DialogSegment("Welcome", v[typeof(PageView)])
+            new DialogSegment("Welcome", v[typeof(PageView)]),
+            new DialogSegment("News", v[typeof(PageView)])
         ]);
     }
 
@@ -252,11 +253,11 @@ public class NavigationOwnershipTests
         await host.Root.NavigateRouteAsync(this, "Building/b1/Menu/!AddAsset");
         isLoginRefused = true;
 
-        var response = await host.Root.GoBackAsync(this);
+        var response = await host.Root.GoBackAsync(this, 2);
 
         Assert.IsInstanceOfType<NavigationDeniedResponse>(response, "Expected the move to be refused.");
         Assert.EndsWith("!AddAsset", host.Root.ActualRoute.ToPath(), "Expected the dialog to stay open.");
-        Assert.AreEqual(1, host.Root.Journal.CurrentIndex, "Expected the position to stay at the dialog.");
+        Assert.AreEqual(2, host.Root.Journal.CurrentIndex, "Expected the position to stay at the dialog.");
     }
 
     [TestMethod]
@@ -267,7 +268,7 @@ public class NavigationOwnershipTests
         await host.Root.NavigateRouteAsync(this, "Building/b1/Menu/!AddAsset");
         host.Plan.Intercept = (_, request) => request.NameSegment.Name == TestRoutes.Login ? new NavigationResult("No page") : null;
 
-        var response = await host.Root.GoBackAsync(this);
+        var response = await host.Root.GoBackAsync(this, 2);
 
         Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the move to fail.");
         Assert.AreEqual(host.Root.ActualRoute.ToPath(), host.Root.Journal.Current!.Path, "Expected the entry of what is shown.");
@@ -301,6 +302,19 @@ public class NavigationOwnershipTests
         var model = ((FakeDialogNavigator)host.Root.LeafNavigator).ViewModel as ValueModel;
         Assert.IsNotNull(model, "Expected the view model of the dialog.");
         Assert.AreEqual("42", model.Id, "Expected the value of the route, as the view model of a page gets it.");
+    }
+
+    [TestMethod]
+    public async Task Closing_a_dialog_that_was_opened_after_another_one_without_a_page_must_move_the_history_back()
+    {
+        using var host = NavigationTestHost.Create(RegisterDialogs);
+        await host.Root.NavigateRouteAsync(this, "!Welcome");
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("!News"));
+
+        ((FakeDialogNavigator)host.Root.LeafNavigator).CloseByUser();
+
+        Assert.AreEqual("!Welcome", host.Root.Journal.Current!.Path, "Expected the dialog that is gone not to stay the current entry.");
+        Assert.IsTrue(host.Root.Journal.CanGoForward, "Expected the dialog to be available through Forward.");
     }
 
     [TestMethod]
