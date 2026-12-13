@@ -49,7 +49,8 @@ internal sealed class BrowserHistorySync : IDisposable
     private bool replaceNext = true;
 
     /// <summary>
-    /// Set while the synchronization moves the journal itself, so that the move is not written back to the browser.
+    /// Set while a move of the journal that follows the browser is announced, so that it is not written back to the
+    /// browser.
     /// </summary>
     private bool isMirroring;
 
@@ -240,7 +241,7 @@ internal sealed class BrowserHistorySync : IDisposable
                 () => navigation.ShowEntryAsync(
                     entry,
                     mode,
-                    () => TryFollow(entry),
+                    Mirror,
                     () =>
                     {
                         // A newer move of the user left the browser where it wants to be. A move of the application is
@@ -375,14 +376,15 @@ internal sealed class BrowserHistorySync : IDisposable
     }
 
     /// <summary>
-    /// Moves the journal to the entry that the browser moved to, which must not move the browser again.
+    /// Announces that the journal has moved to the entry that the browser moved to, which must not move the browser
+    /// again.
     /// </summary>
-    private bool TryFollow(JournalEntry entry)
+    private void Mirror(JournalChangedEventArgs? moved)
     {
         isMirroring = true;
         try
         {
-            return journal.TryMoveTo(entry.Id);
+            journal.Announce(moved);
         }
         finally
         {
