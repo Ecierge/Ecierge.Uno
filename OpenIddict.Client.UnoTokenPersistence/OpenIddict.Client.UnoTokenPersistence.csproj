@@ -51,6 +51,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Raises the version that OpenIddict brings in, which has a security advisory -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
     <PackageReference Include="Microsoft.Extensions.Caching.Memory" />
     <PackageReference Include="OpenIddict.Abstractions" />
     <PackageReference Include="OpenIddict.Client" />
