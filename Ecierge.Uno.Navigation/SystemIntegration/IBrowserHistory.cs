@@ -52,7 +52,9 @@ public sealed class BrowserHistoryPopEventArgs : EventArgs
     /// Creates the arguments.
     /// </summary>
     /// <param name="uri">The address of the entry.</param>
-    /// <param name="token">The token the application gave the entry, or <see langword="null"/> if it did not make the entry.</param>
+    /// <param name="token">
+    /// The token the application gave the entry, or <see langword="null"/> if it did not make the entry.
+    /// </param>
     public BrowserHistoryPopEventArgs(Uri uri, string? token)
     {
         Uri = uri ?? throw new ArgumentNullException(nameof(uri));
