@@ -275,6 +275,24 @@ public class NavigationOwnershipTests
     }
 
     [TestMethod]
+    public async Task A_page_that_fails_after_a_dialog_that_waits_to_be_recorded_was_closed_must_not_leave_the_history_at_the_dialog()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        var queue = new TaskCompletionSource();
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        host.Plan.Intercept = (_, request) => request.NameSegment.Name == TestRoutes.Login ? new NavigationResult("No page") : null;
+        host.Services.GetRequiredService<ImmediateDispatcher>().HoldNextAction = queue.Task;
+        var opening = host.Root.ChildNavigator!.NavigateRouteAsync(this, "!AddAsset").AsTask();
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Login"));
+        queue.SetResult();
+        await opening;
+
+        Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the page not to be shown.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.Journal.Current!.Path, "Expected the entry of what is shown.");
+    }
+
+    [TestMethod]
     public async Task A_dialog_with_data_must_be_opened_as_a_dialog()
     {
         using var host = NavigationTestHost.Create(RegisterDialogs, services => services.AddSingleton(new BuildingServer()));

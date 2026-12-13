@@ -23,6 +23,9 @@ internal static class DialogHistory
     public static async ValueTask OnClosedByUserAsync(Navigator dialogNavigator)
     {
         var root = dialogNavigator.RootNavigator;
+        // The opening of the dialog may still wait to be recorded: recorded after this, it would make a dialog that is
+        // gone the current entry
+        await root.ServiceProvider.GetRequiredService<IRouteUpdater>().PublishPendingAsync(root);
         await root.RunAsNavigationAsync(HistoryMode.Skip, NavigationMode.Back, _ =>
         {
             UpdateHistory(dialogNavigator);

@@ -666,10 +666,15 @@ public static class NavigatorExtensions
             }
             finally
             {
-                // A navigation that failed after a dialog was closed must not leave the history at the dialog
-                if (response is not { Success: true } && !navigation.IsSuperseded)
+                // A navigation that failed after a dialog was closed must not leave the history at the dialog, whose
+                // opening may still wait to be recorded
+                if (response is not { Success: true } && dialogs.Count > 0)
                 {
-                    foreach (var dialog in dialogs) DialogHistory.UpdateHistory(dialog);
+                    await root.ServiceProvider.GetRequiredService<IRouteUpdater>().PublishPendingAsync(root);
+                    if (!navigation.IsSuperseded)
+                    {
+                        foreach (var dialog in dialogs) DialogHistory.UpdateHistory(dialog);
+                    }
                 }
             }
         });
