@@ -63,7 +63,8 @@ internal sealed class RouteNavigation
     /// <param name="state">The navigations of the window.</param>
     /// <param name="overlap">The navigations that this one overlaps, with itself among them.</param>
     /// <param name="historyMode">What the navigation does to the history when it decides.</param>
-    /// <param name="decides">Whether the navigation decides for the ones that overlap it.</param>
+    /// <param name="started">The time the navigation started at, as the time provider of the notifier counts.</param>
+    /// <param name="description">The segment of the region that the navigation was started in, for the log.</param>
     internal RouteNavigation(
         RouteNotifier notifier,
         Navigator root,
@@ -83,8 +84,14 @@ internal sealed class RouteNavigation
         Description = description;
     }
 
+    /// <summary>
+    /// Gets the root navigator of the window.
+    /// </summary>
     internal Navigator Root { get; }
 
+    /// <summary>
+    /// Gets the navigations of the window.
+    /// </summary>
     internal RouteNotifier.RootState State { get; }
 
     /// <summary>
@@ -283,7 +290,11 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
     /// Creates the notifier of an application.
     /// </summary>
     /// <param name="logger">Gets the failures of the listeners and the trace of the routes.</param>
-    /// <param name="options">The options of the navigation, which say whether dialogs are kept in the history.</param>
+    /// <param name="options">
+    /// The options of the navigation, which say whether dialogs are kept in the history and how long a navigation may
+    /// stay open.
+    /// </param>
+    /// <param name="timeProvider">Measures how long a navigation is open; the system clock if it is not given.</param>
     public RouteNotifier(ILogger<RouteNotifier> logger, IOptions<NavigationOptions> options, TimeProvider? timeProvider = null)
     {
         this.logger = logger;

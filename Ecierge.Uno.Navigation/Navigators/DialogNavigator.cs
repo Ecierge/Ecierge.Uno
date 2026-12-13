@@ -252,9 +252,9 @@ public class ContentDialogNavigator : DialogNavigator<ContentDialog, ContentDial
 
     /// <summary>
     /// Builds the dialog around a view that is not a content dialog. The view has no buttons, so the dialog gets the
-    /// close button of <see cref="NavigationOptions.DialogCloseButtonText"/>: without a button nothing closes the dialog
-    /// on a platform where the escape key does not. It also gets the outline of <see cref="NavigationOptions.DialogBorderThickness"/>,
-    /// as a theme may draw a dialog without one.
+    /// close button of <see cref="NavigationOptions.DialogCloseButtonText"/>: without a button nothing closes the
+    /// dialog on a platform where the escape key does not. It also gets the outline of
+    /// <see cref="NavigationOptions.DialogBorderThickness"/>, as a theme may draw a dialog without one.
     /// </summary>
     /// <param name="view">The view to show in the dialog.</param>
     /// <returns>The dialog.</returns>
@@ -278,7 +278,9 @@ public class ContentDialogNavigator : DialogNavigator<ContentDialog, ContentDial
     /// <summary>
     /// Finds the brush that the theme of the application draws an outline with.
     /// </summary>
-    /// <returns>The brush, or <see langword="null"/> when the theme has none of the brushes the library knows.</returns>
+    /// <returns>
+    /// The brush, or <see langword="null"/> when the theme has none of the brushes the library knows.
+    /// </returns>
     private static Brush? FindOutlineBrush()
     {
         var resources = Application.Current?.Resources;
