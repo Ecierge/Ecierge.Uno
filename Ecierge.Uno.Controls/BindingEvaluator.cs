@@ -1,11 +1,10 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+namespace Ecierge.Uno.Controls;
+
 using Microsoft.UI.Xaml.Data;
 
-namespace Ecierge.Uno.Controls;
+/// <summary>
+/// Reads the value of a property path of an object as a text, the way a binding shows it.
+/// </summary>
 public class BindingEvaluator
 {
     public object? Evaluate(object source, string path)

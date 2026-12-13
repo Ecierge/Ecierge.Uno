@@ -102,7 +102,7 @@
                   PlaceholderForeground="Red" />
 
         <CheckBox x:Name="EditCheckBox" AutomationProperties.AutomationId="IsGroupedComboBoxEditableCheckBox" Content="Allow editing GroupedComboBox" IsChecked="False"/>
-        <!--For Editable GroupedComboBox only DisplayMemberPath, not ItemTemplate-->
+        <!-- An editable GroupedComboBox shows the DisplayMemberPath or the ToString of the selected item, not the ItemTemplate -->
         <ctrl:GroupedComboBox AutomationProperties.AutomationId="GroupedComboBox"
                               Width="200" ItemsSource="{Binding GropedItemsSource2.View}"
                               IsEditable="{Binding IsChecked, ElementName=EditCheckBox}"

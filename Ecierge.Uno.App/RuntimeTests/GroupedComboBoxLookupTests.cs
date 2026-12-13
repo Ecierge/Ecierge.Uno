@@ -1,0 +1,138 @@
+namespace Ecierge.Uno.App.RuntimeTests;
+
+using System.Collections.Generic;
+using System.Threading.Tasks;
+
+using Ecierge.Uno.Controls;
+
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using global::Uno.UI.RuntimeTests;
+
+/// <summary>
+/// The text of the items of <see cref="GroupedComboBox"/> with <see cref="Microsoft.UI.Xaml.Controls.ItemsControl.DisplayMemberPath"/>, and how the box finds an item by the typed text while its items change.
+/// </summary>
+[TestClass]
+[RunsOnUIThread]
+public sealed class GroupedComboBoxLookupTests
+{
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task DisplayMemberPath_must_give_the_text_of_the_selection(bool isEditable)
+    {
+        var page = await LoadByBuildingAsync(isEditable);
+
+        page.Box.SelectedItem = page.Floors[5];
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual("East", page.DisplayedText());
+        Assert.AreEqual(page.Floors[5], page.Box.SelectedItem);
+    }
+
+    [TestMethod]
+    public async Task Typed_text_must_select_the_item_whose_display_member_is_equal_ignoring_case()
+    {
+        var page = await LoadByBuildingAsync();
+
+        await EnterAsync(page, "eAST");
+
+        Assert.AreEqual(page.Floors[5], page.Box.SelectedItem);
+        Assert.AreEqual("eAST", page.TextBox.Text, "The typed text changed.");
+    }
+
+    [TestMethod]
+    public async Task Typed_text_of_several_items_must_select_the_first_of_them()
+    {
+        var page = await LoadByBuildingAsync();
+
+        await EnterAsync(page, "North");
+
+        Assert.AreEqual(page.Floors[0], page.Box.SelectedItem);
+    }
+
+    [TestMethod]
+    public async Task Selected_item_must_stay_selected_when_another_item_has_the_same_text()
+    {
+        var page = await LoadByBuildingAsync();
+
+        page.Box.SelectedItem = page.Floors[2];
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual("North", page.TextBox.Text);
+        Assert.AreEqual(page.Floors[2], page.Box.SelectedItem, "The text of the selected item selected another item.");
+    }
+
+    [TestMethod]
+    public async Task Removing_an_item_must_leave_the_other_items_with_its_text_to_be_found()
+    {
+        var page = await LoadByBuildingAsync();
+        var next = page.Floors[1];
+
+        page.Groups[0].RemoveAt(0);
+        await EnterAsync(page, "North");
+
+        Assert.AreEqual(next, page.Box.SelectedItem);
+    }
+
+    [TestMethod]
+    public async Task Changed_DisplayMemberPath_must_change_the_shown_and_the_searched_text()
+    {
+        var page = await LoadByBuildingAsync();
+        page.Box.SelectedItem = page.Floors[5];
+        await UIHelper.WaitForIdle();
+
+        page.Box.DisplayMemberPath = nameof(Floor.Name);
+        await UIHelper.WaitForIdle();
+        Assert.AreEqual("E1", page.TextBox.Text);
+        Assert.AreEqual(page.Floors[5], page.Box.SelectedItem);
+
+        await EnterAsync(page, "S2");
+        Assert.AreEqual(page.Floors[7], page.Box.SelectedItem);
+
+        await EnterAsync(page, "East");
+        Assert.IsNull(page.Box.SelectedItem, "The box found an item by its former text.");
+    }
+
+    [TestMethod]
+    public async Task Typed_text_must_find_an_added_item_and_not_a_removed_one()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable: true);
+        var added = new Floor("East", "E2");
+
+        page.Groups[1].Add(added);
+        await EnterAsync(page, "E2");
+        Assert.AreEqual(added, page.Box.SelectedItem);
+
+        page.Groups[1].Remove(added);
+        await EnterAsync(page, string.Empty);
+        await EnterAsync(page, "E2");
+        Assert.IsNull(page.Box.SelectedItem);
+    }
+
+    [TestMethod]
+    public async Task Typed_text_must_find_an_item_of_a_replaced_source()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable: true);
+        List<Floor> floors = [new("West", "W1"), new("West", "W2")];
+
+        page.Box.ItemsSource = floors;
+        await EnterAsync(page, "W2");
+        Assert.AreEqual(floors[1], page.Box.SelectedItem);
+
+        await EnterAsync(page, "N1");
+        Assert.IsNull(page.Box.SelectedItem);
+    }
+
+    private static Task<GroupedComboBoxPage> LoadByBuildingAsync(bool isEditable = true) =>
+        GroupedComboBoxPage.LoadAsync(isEditable, configure: box => box.DisplayMemberPath = nameof(Floor.Building));
+
+    /// <summary>
+    /// Replaces the text of the text box, as a user who types or pastes it does.
+    /// </summary>
+    private static async Task EnterAsync(GroupedComboBoxPage page, string text)
+    {
+        page.TextBox.Text = text;
+        await UIHelper.WaitForIdle();
+    }
+}
