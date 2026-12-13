@@ -52,6 +52,32 @@ public class SupersededNavigationTests
     }
 
     [TestMethod]
+    public async Task A_region_that_waits_to_be_emptied_must_keep_the_page_of_a_later_move()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var layout = (FakeNavigator)host.Root.ChildNavigator!;
+        host.Root.Journal.Record(host.Root.Journal.Current!.Route.Take(2), HistoryMode.Replace);
+        await layout.NavigateRouteAsync(this, "Assets");
+        await layout.NavigateRouteAsync(this, "Menu");
+        await layout.GoBackAsync(this);
+        var queue = new TaskCompletionSource();
+        host.Services.GetRequiredService<ImmediateDispatcher>().HoldNextAction = queue.Task;
+        var back = layout.GoBackAsync(this).AsTask();
+
+        var forward = await layout.GoForwardAsync(this);
+        queue.SetResult();
+        var response = await back;
+
+        Assert.IsTrue(forward.Success, "Expected the later move to show its page.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the earlier move to be given up.");
+        Assert.AreEqual(0, layout.ClearCount, "Expected the region not to be emptied after the later move.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page of the later move.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.Journal.Current!.Path, "Expected the entry of the page that is shown.");
+    }
+
+    [TestMethod]
     public async Task A_move_that_a_later_move_superseded_must_not_move_the_position()
     {
         var (host, slow) = CreateHost();
