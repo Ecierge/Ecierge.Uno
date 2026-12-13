@@ -3,6 +3,8 @@ namespace Ecierge.Uno.Navigation;
 using System;
 using System.Threading.Tasks;
 
+using Microsoft.UI.Dispatching;
+
 /// <summary>
 /// Announces the start and the end of every navigation of a route, wherever it was started from.
 /// </summary>
@@ -82,7 +84,7 @@ internal static class NavigationStatusExtensions
         if (dispatcher.HasThreadAccess)
             status.OnNavigationStarted(route);
         else
-            dispatcher.TryEnqueue(NavigationDispatcherPriority.High, () => status.OnNavigationStarted(route));
+            dispatcher.TryEnqueue(DispatcherQueuePriority.High, () => status.OnNavigationStarted(route));
     }
 
     public static void RaiseNavigationStarted(this Navigator navigator, Func<Routing.Route> routeFactory)
@@ -96,7 +98,7 @@ internal static class NavigationStatusExtensions
         if (dispatcher.HasThreadAccess)
             status.OnEntityLoading(args);
         else
-            dispatcher.TryEnqueue(NavigationDispatcherPriority.High, () => status.OnEntityLoading(args));
+            dispatcher.TryEnqueue(DispatcherQueuePriority.High, () => status.OnEntityLoading(args));
     }
 
     public static void RaiseNavigationCompleted(this Navigator navigator, NavigationResponse response)
@@ -106,6 +108,6 @@ internal static class NavigationStatusExtensions
         if (dispatcher.HasThreadAccess)
             status.OnNavigationCompleted(response);
         else
-            dispatcher.TryEnqueue(NavigationDispatcherPriority.High, () => status.OnNavigationCompleted(response));
+            dispatcher.TryEnqueue(DispatcherQueuePriority.High, () => status.OnNavigationCompleted(response));
     }
 }

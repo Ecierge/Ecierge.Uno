@@ -9,6 +9,7 @@ using Ecierge.Uno.Navigation;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.UI.Dispatching;
 
 using RouteProperties = Ecierge.Uno.Navigation.Route;
 
@@ -164,7 +165,7 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
                 return;
             }
 
-            dispatcher.TryEnqueue(NavigationDispatcherPriority.Normal, () =>
+            dispatcher.TryEnqueue(DispatcherQueuePriority.Normal, () =>
             {
                 if (view.TryGetTarget(out var target)) target.IsBackEnabled = journal.CanGoBack;
             });
