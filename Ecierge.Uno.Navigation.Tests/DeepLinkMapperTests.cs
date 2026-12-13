@@ -30,6 +30,17 @@ public class DeepLinkMapperTests
     }
 
     [TestMethod]
+    [DataRow("ecierge-console:Building/3f2a/Assets")]
+    [DataRow("ecierge-console:/Building/3f2a/Assets")]
+    [DataRow("ecierge-console:Building/3f2a/Assets?redirect=https://Login")]
+    [DataRow("ecierge-console://Building/3f2a/Assets?redirect=https://Login")]
+    [DataRow("ecierge-console:Building/3f2a/Assets#https://Login")]
+    public void An_address_after_the_path_must_not_replace_the_route(string link)
+    {
+        Assert.AreEqual("Building/3f2a/Assets", Map(link), "Expected the route to be what follows the scheme, with or without slashes.");
+    }
+
+    [TestMethod]
     public void A_dialog_and_an_escaped_value_must_be_decoded()
     {
         Assert.AreEqual("Building/3f2a/Menu/!AddAsset", Map("ecierge-console://Building/3f2a/Menu/%21AddAsset"), "Expected the escaped dialog qualifier to be read.");

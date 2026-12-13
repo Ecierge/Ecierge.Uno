@@ -1,6 +1,7 @@
 namespace Ecierge.Uno.Navigation;
 
 using System;
+using System.Buffers;
 using System.Linq;
 
 using Ecierge.Uno.Navigation.Routing;
@@ -22,14 +23,16 @@ using Ecierge.Uno.Navigation.Routing;
 /// </remarks>
 public static class DeepLinkMapper
 {
-    private static readonly char[] QueryOrFragment = ['?', '#'];
+    private static readonly SearchValues<char> QueryOrFragment = SearchValues.Create("?#");
 
     /// <summary>
     /// Reads the route that a link names.
     /// </summary>
     /// <param name="uri">The link.</param>
     /// <param name="options">The scheme and the base path that identify the links of the application.</param>
-    /// <returns>The text of the route, or <see langword="null"/> if the link does not name a page of the application.</returns>
+    /// <returns>
+    /// The text of the route, or <see langword="null"/> if the link does not name a page of the application.
+    /// </returns>
     public static string? ToRoutePath(Uri uri, NavigationOptions options)
     {
         uri = uri ?? throw new ArgumentNullException(nameof(uri));
@@ -89,11 +92,12 @@ public static class DeepLinkMapper
 
     private static string ReadCustomSchemePath(Uri uri)
     {
-        // The name of the first segment is read as a host and Uri writes a host in lower case, so the text of the link is read
-        var text = uri.OriginalString;
-        var start = text.IndexOf("://", StringComparison.Ordinal);
-        text = start >= 0 ? text[(start + 3)..] : text[(uri.Scheme.Length + 1)..];
+        // The name of the first segment is read as a host and Uri writes a host in lower case, so the text of the link
+        // is read. What follows the scheme is cut off first: the query may hold an address with slashes of its own.
+        // The slashes before the route are removed by the caller
+        var text = uri.OriginalString.AsSpan();
+        text = text[(text.IndexOf(':') + 1)..];
         var end = text.IndexOfAny(QueryOrFragment);
-        return end >= 0 ? text[..end] : text;
+        return (end >= 0 ? text[..end] : text).ToString();
     }
 }
