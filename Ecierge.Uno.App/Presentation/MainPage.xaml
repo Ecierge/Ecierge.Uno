@@ -101,9 +101,10 @@
                   IsEditable="{Binding IsChecked, ElementName=EditCheckBox}"
                   PlaceholderForeground="Red" />
 
-        <CheckBox x:Name="EditCheckBox" Content="Allow editing GroupedComboBox" IsChecked="True"/>
+        <CheckBox x:Name="EditCheckBox" AutomationProperties.AutomationId="IsGroupedComboBoxEditableCheckBox" Content="Allow editing GroupedComboBox" IsChecked="True"/>
 
-        <ctrl:GroupedComboBox Width="200" ItemsSource="{Binding GropedItemsSource.View}"
+        <ctrl:GroupedComboBox AutomationProperties.AutomationId="GroupedComboBox"
+                              Width="200" ItemsSource="{Binding GropedItemsSource.View}"
                               PlaceholderText="Select Floor"
                               IsEditable="{Binding IsChecked, ElementName=EditCheckBox}"
                               Header="GroupedComboBox" Description=""
