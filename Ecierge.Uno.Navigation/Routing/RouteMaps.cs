@@ -52,6 +52,27 @@ namespace Ecierge.Uno.Navigation
         public override ImmutableArray<NameSegment> NestedAfterData => DataSegment is not null ? DataSegment.Nested : Nested;
 
         /// <summary>
+        /// Gets the text that the user sees for the segment, for example in a breadcrumb, or the key of a localized
+        /// resource with that text. Without a title the user sees the name of the segment.
+        /// </summary>
+        /// <remarks>
+        /// When the application registers an <see cref="Microsoft.Extensions.Localization.IStringLocalizer"/>, the
+        /// title is looked up in it first: a resource found under the title is shown instead of it.
+        /// </remarks>
+        /// <example>
+        /// <code>
+        /// new NameSegment("Staff", views[typeof(StaffPage)]) { Title = "Account users" }
+        /// </code>
+        /// </example>
+        public string? Title { get; init; }
+
+        /// <summary>
+        /// Gets a value that tells whether the segment is a breadcrumb, is left out of the breadcrumbs or hides all of
+        /// them. A segment is a breadcrumb by default.
+        /// </summary>
+        public BreadcrumbVisibility Breadcrumb { get; init; }
+
+        /// <summary>
         /// Creates a segment that carries data.
         /// </summary>
         /// <exception cref="ArgumentNullException">
@@ -360,11 +381,12 @@ namespace Ecierge.Uno.Navigation.Helpers
         }
 
         /// <summary>
-        /// Merges two segments of the same name into one that has the nested segments of both.
+        /// Merges two segments of the same name into one that has the nested segments of both. The merged segment has
+        /// the title that one of them or both have, and the greater <see cref="BreadcrumbVisibility"/> of the two.
         /// </summary>
         /// <exception cref="InvalidOperationException">
-        /// One of the segments is a dialog, the names differ, only one of the segments has data, both have view maps
-        /// that differ, or both have data and their data maps differ.
+        /// One of the segments is a dialog, the names differ, only one of the segments has data, both have view maps or
+        /// titles that differ, or both have data and their data maps differ.
         /// </exception>
         public static NameSegment Merge(NameSegment a, NameSegment b)
         {
@@ -376,17 +398,23 @@ namespace Ecierge.Uno.Navigation.Helpers
                 throw new InvalidOperationException("Segments must both have data or nested to be merged.");
             if (a.ViewMap is not null && b.ViewMap is not null && a.ViewMap != b.ViewMap)
                 throw new InvalidOperationException("Segments must have the same view map to be merged.");
+            if (a.Title is not null && b.Title is not null && !string.Equals(a.Title, b.Title, StringComparison.Ordinal))
+                throw new InvalidOperationException($"Segments must have the same title to be merged: the segment '{a.Name}' is registered as '{a.Title}' and as '{b.Title}'.");
 
             var viewMap = a.ViewMap ?? b.ViewMap;
+            // The constructors do not take these, so the merged segment would lose them
+            var title = a.Title ?? b.Title;
+            // A registration that says nothing is Visible, so the one that hides something wins
+            var breadcrumb = a.Breadcrumb > b.Breadcrumb ? a.Breadcrumb : b.Breadcrumb;
             if (a.HasData)
             {
                 var dataSegment = Merge(a.DataSegment!, b.DataSegment!);
-                return new NameSegment(a.Name, viewMap!, dataSegment);
+                return new NameSegment(a.Name, viewMap!, dataSegment) { Title = title, Breadcrumb = breadcrumb };
             }
             else
             {
                 var nested = a.Nested.Concat(b.Nested).ToImmutableArray();
-                return new NameSegment(a.Name, viewMap, a.IsDefault, default, nested);
+                return new NameSegment(a.Name, viewMap, a.IsDefault, default, nested) { Title = title, Breadcrumb = breadcrumb };
             }
 
         }
