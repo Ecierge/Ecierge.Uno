@@ -95,6 +95,36 @@ An open `ContentDialog` takes the back button of the system before the navigatio
 
 The options are bound from the `NavigationOptions` section of the configuration, and the callback of `AddNavigation` adjusts them after that.
 
+## Breadcrumbs
+
+`NavigationBreadcrumbBar` (namespace `Ecierge.Uno.Navigation.Controls`) shows the route of the window in a WinUI `BreadcrumbBar`, from the root down to the page. Put one bar into the shell or into the layout of a group of pages; it follows the root navigator of the window, also from outside the navigation regions.
+
+```xml
+<navc:NavigationBreadcrumbBar xmlns:navc="using:Ecierge.Uno.Navigation.Controls" Padding="16,8" />
+```
+
+- A named segment is a breadcrumb with its `Title`, else with its name. The title is first looked up as the key of a resource of the `IStringLocalizer` of the application (`UseLocalization`); a missing or empty resource leaves the title as it is written.
+- A segment that owns a data segment is one breadcrumb together with its value. It shows the name that the data map gives for the loaded entity (`NavigationDataMap<T>.GetDisplayName`), and the title of the segment while the entity loads the first time or when its load failed. While the entity loads again the breadcrumb keeps the last name.
+- A dialog is not a breadcrumb: the breadcrumbs stand for the page under it.
+- `NameSegment.Breadcrumb` tells what a segment does to the breadcrumbs. `Visible` is the default. `Hidden` leaves the segment out and the bar shows the other levels, for example for the default page of a level that needs no breadcrumb of its own; a segment that owns a data segment is left out together with its value, and the breadcrumbs after it still lead through it. `BarHidden` hides the bar while the route passes through the segment, for example for a page that shows a web site. Space around the bar is given with `Padding`, which collapses with it.
+- A click on a breadcrumb opens its level with its default pages and adds an entry to the history. A default page that needs data gets the value that the page shown has for it. A level opens nothing when its page is the page that is shown, when it has no default page, or when its default page needs a value that the page shown does not have. The last breadcrumb is text and cannot be clicked, as in every `BreadcrumbBar`.
+
+```csharp
+new NameSegment("Building", views[typeof(BuildingShell)],
+new DataSegment("BuildingInfo", data[typeof(BuildingInfo)], true,
+    new NameSegment("Assets", views[typeof(AssetsPage)]) { Title = "Assets" },
+    new NameSegment("Overview", views[typeof(OverviewPage)], isDefault: true) { Breadcrumb = BreadcrumbVisibility.Hidden },
+    new NameSegment("Web", views[typeof(WebPage)]) { Breadcrumb = BreadcrumbVisibility.BarHidden })
+)
+{
+    Title = "Building"
+};
+
+public override string? GetDisplayName(BuildingInfo entity) => entity.Name;
+```
+
+When segments of the same name are registered by several modules, the merged segment keeps the title that one registration has and the permissions of all of them, is the default segment when one registration is, and has the greater `BreadcrumbVisibility`: one registration that hides the breadcrumb or the bar hides it for the merged segment. Two different titles or views, two dialogs of one name, and two data segments that differ in the name, in the data map or in whether the value is mandatory are refused when the registry is built. The segments nested in it, also those in its data segment, are merged by the same rules on every level.
+
 ## Tests
 
 `Ecierge.Uno.Navigation.Tests` runs on plain `net10.0` with MSTest on Microsoft.Testing.Platform. It needs no user interface: a fake navigator stands for the control of a region and an immediate dispatcher stands for the thread of the user interface.
