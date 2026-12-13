@@ -27,6 +27,11 @@ using Microsoft.Extensions.Logging;
 /// opened from its address instead. The journal starts anew from it, because the browser stands at a position that
 /// the entries of the journal cannot be measured from any more.
 /// </para>
+/// <para>
+/// Until the page of such a move is shown, the browser and the journal are at different places. What the journal
+/// records meanwhile waits: when the page cannot be shown, the browser returns first, and when it is shown, the journal
+/// has entries that the browser does not, so it starts anew from the page.
+/// </para>
 /// </remarks>
 internal sealed class BrowserHistorySync : IDisposable
 {
@@ -55,12 +60,36 @@ internal sealed class BrowserHistorySync : IDisposable
     private bool isMirroring;
 
     /// <summary>
-    /// The browser moves some time after it is asked to. What the application writes meanwhile waits for the move: an
-    /// entry that is added before would be added at the place that the browser is about to leave.
+    /// The move of the user whose page is being shown, or <see langword="null"/> when the browser and the journal are
+    /// at the same place.
     /// </summary>
-    private readonly Queue<Action> delayedWrites = new();
+    private FollowedMove? followed;
+
+    /// <summary>
+    /// The browser moves some time after it is asked to, and the journal follows a move of the user some time after it.
+    /// What the application writes meanwhile waits: an entry that is added before would be added at the place that the
+    /// browser is about to leave.
+    /// </summary>
+    private readonly Queue<DelayedWrite> delayedWrites = new();
     private string? awaitedToken;
     private int requestedMoves;
+
+    /// <summary>
+    /// The browser is at the place that the user moved to, and the journal is not there yet.
+    /// </summary>
+    /// <param name="Origin">The entry of the journal that the browser returns to when the page cannot be shown.</param>
+    /// <param name="Distance">
+    /// The number of the entries from the origin to the browser, negative when the user went back, or
+    /// <see langword="null"/> when the journal has no entry for the place of the browser.
+    /// </param>
+    private sealed record FollowedMove(JournalEntry Origin, int? Distance);
+
+    /// <summary>
+    /// A change of the browser history that waits for the browser and the journal to be at the same place.
+    /// </summary>
+    /// <param name="Run">Makes the change.</param>
+    /// <param name="ChangesEntries">Whether an entry is added or replaced, and not only the position moves.</param>
+    private readonly record struct DelayedWrite(Action Run, bool ChangesEntries);
 
     /// <summary>
     /// Gets how long the writes wait for the browser to answer a move.
@@ -100,6 +129,7 @@ internal sealed class BrowserHistorySync : IDisposable
         isDisposed = true;
         journal.Changed -= OnJournalChanged;
         history.PopState -= OnPopState;
+        followed = null;
         awaitedToken = null;
         delayedWrites.Clear();
     }
@@ -118,47 +148,57 @@ internal sealed class BrowserHistorySync : IDisposable
             case JournalChange.Pushed when e.Entry is { } pushed:
                 var replaces = replaceNext;
                 replaceNext = false;
-                Write(() =>
-                {
-                    if (replaces)
-                        history.Replace(PathOf(pushed), TokenOf(pushed));
-                    else
-                        history.Push(PathOf(pushed), TokenOf(pushed));
-                });
+                Write(new(
+                    () =>
+                    {
+                        if (replaces)
+                            history.Replace(PathOf(pushed), TokenOf(pushed));
+                        else
+                            history.Push(PathOf(pushed), TokenOf(pushed));
+                    },
+                    ChangesEntries: true
+                ));
                 break;
             case JournalChange.Replaced when e.Entry is { } replaced:
                 replaceNext = false;
-                Write(() => history.Replace(PathOf(replaced), TokenOf(replaced)));
+                Write(new(() => history.Replace(PathOf(replaced), TokenOf(replaced)), ChangesEntries: true));
                 break;
             case JournalChange.Moved when e.Entry is { } reached:
-                Move(e.Index - e.PreviousIndex, reached);
+                var delta = e.Index - e.PreviousIndex;
+                // The browser has left the entry that the journal leaves, as when a dialog is closed before the page
+                // that the user went back to is shown. It is not moved, only its way back changes
+                if (followed is { } move && delayedWrites.Count == 0)
+                    followed = new(reached, move.Distance - delta);
+                else
+                    Write(new(() => Go(delta, TokenOf(reached)), ChangesEntries: false));
                 break;
             case JournalChange.Cleared:
-                // The browser cannot forget its entries, so the page that follows takes the place of the current one
+                // The browser cannot forget its entries, so the page that follows takes the place of the current one,
+                // wherever the browser is
                 replaceNext = true;
+                if (followed is not null) StopFollowing();
                 break;
         }
     }
 
-    private void Write(Action write)
+    private void Write(DelayedWrite write)
     {
         // A page that was loading when the synchronization ended must not move the browser of the next one
         if (isDisposed) return;
 
-        if (awaitedToken is null) write();
+        if (awaitedToken is null && followed is null) write.Run();
         else delayedWrites.Enqueue(write);
     }
 
-    private void Move(int delta, JournalEntry reached)
+    /// <summary>
+    /// Asks the browser to move. What is written meanwhile waits for its answer.
+    /// </summary>
+    private void Go(int delta, string token)
     {
-        var token = TokenOf(reached);
-        Write(() =>
-        {
-            awaitedToken = token;
-            var move = ++requestedMoves;
-            history.Go(delta);
-            GiveUpAfterTimeout(move);
-        });
+        awaitedToken = token;
+        var move = ++requestedMoves;
+        history.Go(delta);
+        GiveUpAfterTimeout(move);
     }
 
     /// <summary>
@@ -182,7 +222,22 @@ internal sealed class BrowserHistorySync : IDisposable
 
     private void WriteDelayed()
     {
-        while (awaitedToken is null && delayedWrites.TryDequeue(out var write)) write();
+        while (awaitedToken is null && delayedWrites.TryDequeue(out var write)) write.Run();
+    }
+
+    /// <summary>
+    /// The journal is at the place of the browser from here on, so what it records next is written at once.
+    /// </summary>
+    /// <returns>
+    /// <see langword="true"/> if something waited that the browser will not get, so that the journal has entries that
+    /// the browser does not have.
+    /// </returns>
+    private bool StopFollowing()
+    {
+        followed = null;
+        var isAhead = delayedWrites.Any(write => write.ChangesEntries);
+        delayedWrites.Clear();
+        return isAhead;
     }
 
     /// <summary>
@@ -237,11 +292,12 @@ internal sealed class BrowserHistorySync : IDisposable
             // The journal follows inside the navigation that shows the page, so the change of the route is announced
             // after the journal moved
             var mode = delta < 0 ? NavigationMode.Back : NavigationMode.Forward;
+            followed = new(journal.Current!, delta);
             var shown = await ShowAsync(
                 () => navigation.ShowEntryAsync(
                     entry,
                     mode,
-                    Mirror,
+                    moved => Arrive(entry, moved),
                     () =>
                     {
                         // A newer move of the user left the browser where it wants to be. A move of the application is
@@ -249,7 +305,7 @@ internal sealed class BrowserHistorySync : IDisposable
                         // is written to it
                         if (!IsLatest()) return;
                         isGivenUp = true;
-                        Return(delta);
+                        Return();
                     }
                 ),
                 entry.Path
@@ -258,7 +314,7 @@ internal sealed class BrowserHistorySync : IDisposable
             {
                 // The page could not be shown, so the browser returns to the entry that the journal still has
                 logger.LogWarning("The page {Path} could not be shown, so the browser returns to the current page", entry.Path);
-                Return(delta);
+                Return();
                 if (journal.Current is { } current) await RestorePageAsync(current.Route, IsLatest).ConfigureAwait(true);
             }
 
@@ -266,6 +322,7 @@ internal sealed class BrowserHistorySync : IDisposable
         }
 
         // Not an entry of this journal: a reload, an address typed by hand, or an entry of an earlier run
+        followed = journal.Current is { } left ? new(left, null) : null;
         if (DeepLinkMapper.ToRoutePath(e.Uri, options) is not { } routePath)
         {
             logger.LogDebug("The address {Uri} is not a page of the application", e.Uri);
@@ -287,19 +344,32 @@ internal sealed class BrowserHistorySync : IDisposable
             ),
             routePath
         ).ConfigureAwait(true);
-        if (!opened && !isGivenUp && IsLatest())
+        if (isGivenUp || !IsLatest()) return;
+
+        if (!opened)
         {
             logger.LogWarning("The page {Path} of the address could not be opened", routePath);
             await RestoreAsync(IsLatest).ConfigureAwait(true);
         }
+        else if (followed is not null)
+        {
+            // The journal has not recorded what was opened: a dialog over no page, when the history keeps no dialogs
+            RestoreAddress();
+        }
     }
 
     /// <summary>
-    /// Moves the browser back to the entry of the journal. A move by nothing would load the application again.
+    /// Moves the browser back to the entry that the journal still has, and writes what the journal recorded meanwhile.
+    /// A move by nothing would load the application again.
     /// </summary>
-    private void Return(int delta)
+    private void Return()
     {
-        if (delta != 0 && journal.Current is { } current) Move(-delta, current);
+        // The journal started anew at the place of the browser, so there is nowhere to return to
+        if (isDisposed || followed is not { } move) return;
+
+        followed = null;
+        if (move.Distance is { } distance && distance != 0) Go(-distance, TokenOf(move.Origin));
+        else WriteDelayed();
     }
 
     private async Task RestoreAsync(Func<bool> isLatest)
@@ -354,6 +424,7 @@ internal sealed class BrowserHistorySync : IDisposable
     /// </summary>
     private void RestoreAddress()
     {
+        _ = StopFollowing();
         if (journal.Current is { } current) journal.Record(current.Route, HistoryMode.Reset);
     }
 
@@ -379,8 +450,17 @@ internal sealed class BrowserHistorySync : IDisposable
     /// Announces that the journal has moved to the entry that the browser moved to, which must not move the browser
     /// again.
     /// </summary>
-    private void Mirror(JournalChangedEventArgs? moved)
+    private void Arrive(JournalEntry entry, JournalChangedEventArgs? moved)
     {
+        var isAhead = StopFollowing();
+        if (journal.IndexOf(entry.Id) < 0)
+        {
+            // The journal dropped the entry while its page was shown. The page is recorded as a new one after this, and
+            // takes the place where the browser is
+            journal.Clear();
+            return;
+        }
+
         isMirroring = true;
         try
         {
@@ -390,6 +470,8 @@ internal sealed class BrowserHistorySync : IDisposable
         {
             isMirroring = false;
         }
+
+        if (isAhead) RestoreAddress();
     }
 }
 

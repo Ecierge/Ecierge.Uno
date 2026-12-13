@@ -148,8 +148,9 @@ internal sealed class FakeHistoryNavigation(NavigationJournal journal) : IHistor
         if (Delay is { } delay) await delay();
         if (superseded.IsCancellationRequested || !CanShowEntry(entry)) return false;
 
-        journal.TryMoveQuietlyTo(entry.Id, out var moved);
+        var isFound = journal.TryMoveQuietlyTo(entry.Id, out var moved);
         onMoved(moved);
+        if (!isFound) journal.Record(entry.Route, HistoryMode.Push);
         return true;
     }
 
@@ -160,7 +161,10 @@ internal sealed class FakeHistoryNavigation(NavigationJournal journal) : IHistor
         var superseded = Supersede();
         using var registration = superseded.Register(onSuperseded);
         if (Delay is { } delay) await delay();
-        return !superseded.IsCancellationRequested && CanShowPath(routePath);
+        if (superseded.IsCancellationRequested || !CanShowPath(routePath)) return false;
+
+        journal.Record(Routing.Route.Empty.Add(new NameSegment(routePath)), HistoryMode.Reset);
+        return true;
     }
 
     /// <inheritdoc />
