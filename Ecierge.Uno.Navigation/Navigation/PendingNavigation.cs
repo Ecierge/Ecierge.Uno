@@ -27,11 +27,15 @@ public interface IPendingNavigation
     string? Consume();
 }
 
+/// <summary>
+/// Holds the route for the whole application. The link may arrive on another thread than the one that takes the route.
+/// </summary>
 internal sealed class PendingNavigation : IPendingNavigation
 {
     private readonly object gate = new();
     private string? path;
 
+    /// <inheritdoc />
     public string? Path
     {
         get
@@ -43,6 +47,7 @@ internal sealed class PendingNavigation : IPendingNavigation
         }
     }
 
+    /// <inheritdoc />
     public void Set(string path)
     {
         if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("A route that waits has a text.", nameof(path));
@@ -52,6 +57,7 @@ internal sealed class PendingNavigation : IPendingNavigation
         }
     }
 
+    /// <inheritdoc />
     public string? Consume()
     {
         lock (gate)
