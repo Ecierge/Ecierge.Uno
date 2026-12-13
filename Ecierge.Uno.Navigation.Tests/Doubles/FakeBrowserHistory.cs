@@ -98,7 +98,8 @@ internal sealed class FakeBrowserHistory : IBrowserHistory
 /// <summary>
 /// The application side of the browser history: it records the pages it was asked to show, and says whether it could.
 /// </summary>
-internal sealed class FakeHistoryNavigation : IHistoryNavigation
+/// <param name="journal">The journal that follows the pages that are shown.</param>
+internal sealed class FakeHistoryNavigation(NavigationJournal journal) : IHistoryNavigation
 {
     /// <summary>Gets the pages that were shown, in order.</summary>
     public List<string> Shown { get; } = new();
@@ -134,7 +135,12 @@ internal sealed class FakeHistoryNavigation : IHistoryNavigation
     }
 
     /// <inheritdoc />
-    public async ValueTask<bool> ShowEntryAsync(JournalEntry entry, NavigationMode mode, Func<bool> onShown, Action onSuperseded)
+    public async ValueTask<bool> ShowEntryAsync(
+        JournalEntry entry,
+        NavigationMode mode,
+        Action<JournalChangedEventArgs?> onMoved,
+        Action onSuperseded
+    )
     {
         Shown.Add($"{mode} {entry.Path}");
         var superseded = Supersede();
@@ -142,7 +148,8 @@ internal sealed class FakeHistoryNavigation : IHistoryNavigation
         if (Delay is { } delay) await delay();
         if (superseded.IsCancellationRequested || !CanShowEntry(entry)) return false;
 
-        onShown();
+        journal.TryMoveQuietlyTo(entry.Id, out var moved);
+        onMoved(moved);
         return true;
     }
 
