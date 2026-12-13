@@ -403,6 +403,17 @@ public static class NavigatorExtensions
                 : new NavigationFailedResponse(routeSoFar, navigator) { Mode = mode, Errors = reasons, Error = error, RequestedRoute = requested, Retry = Retry };
         }
 
+        // The navigator of the dialog that this navigation opened
+        Navigator? dialog = null;
+        // The user closed the dialog before the page inside it was shown. Nothing failed: the page below it is shown
+        NavigationSuccessfulResponse DialogClosed() => new(navigator.RootNavigator.ActualRoute, navigator) { Mode = mode };
+        // The response when nobody waits for the rest of the route any more, or null
+        NavigationResponse? Left()
+        {
+            if (navigation.IsSuperseded) return Superseded();
+            return dialog is not null && !ReferenceEquals(dialog.Parent?.ChildNavigator, dialog) ? DialogClosed() : null;
+        }
+
         var segmentsAbove = navigator.Parent?.Route.Segments ?? ImmutableArray<RouteSegmentInstance>.Empty;
         var navigatableSegments = route.GetNavigatableSegments();
         var currentNavigator = navigator;
@@ -435,13 +446,12 @@ public static class NavigatorExtensions
 #pragma warning restore CA1031 // Do not catch general exception types
                 {
                     // The load of a page that the user left is not reported
-                    if (navigation.IsSuperseded) return Superseded();
-                    return Failed(route.Take(Math.Max(stepIndex, 0)), error: ex);
+                    return Left() ?? Failed(route.Take(Math.Max(stepIndex, 0)), error: ex);
                 }
             }
 
-            // The user went back or forward meanwhile, so no more pages are created
-            if (navigation.IsSuperseded) return Superseded();
+            // The user went back or forward or closed the dialog meanwhile, so no more pages are created
+            if (Left() is { } leftBefore) return leftBefore;
 
             try
             {
@@ -472,26 +482,35 @@ public static class NavigatorExtensions
                                 DataStep = stepIndex + 1 < route.Segments.Length ? route.Segments[stepIndex + 1] as DataSegmentInstance : null
                             }
                         );
-                        // The dialog is attached below the last navigator, and the next navigator must be inside the
-                        // dialog instead of the navigator of the dialog
                         if (result.Success)
-                            currentNavigator = currentNavigator.LeafNavigator;
+                        {
+                            // The dialog is over the innermost region, which can be below the one that it was requested
+                            // through. The region inside the dialog is taken below, as the one inside a page: it is
+                            // attached already, because the dialog has loaded
+                            dialog = currentNavigator.ChildNavigator;
+                            while (dialog is not null && !ReferenceEquals(dialog.Region.Segment, dialogSegmentInstance.DialogSegment))
+                            {
+                                dialog = dialog.ChildNavigator;
+                            }
+
+                            if (dialog is null) return DialogClosed();
+                            currentNavigator = dialog;
+                        }
                         break;
                     default:
                         throw new NotSupportedException("Unknown segment type.");
                 }
             }
-#pragma warning disable CA1031 // Do not catch general exception types
-            catch (Exception) when (navigation.IsSuperseded)
-#pragma warning restore CA1031 // Do not catch general exception types
+            catch (Exception)
             {
                 // The failure of a page that the user left is not reported
-                return Superseded();
+                if (Left() is { } leftMeanwhile) return leftMeanwhile;
+                throw;
             }
 
             if (!result.Success)
             {
-                if (navigation.IsSuperseded) return Superseded();
+                if (Left() is { } leftMeanwhile) return leftMeanwhile;
                 var effectiveRoute = route.TrimTill(segment);
                 var parentRoute = currentNavigator.Parent?.Route ?? new Routing.Route();
                 Routing.Route fullRoute;
@@ -516,17 +535,14 @@ public static class NavigatorExtensions
             else if (i + 1 < navigatableSegments.Length && navigatableSegments[i + 1] is not DialogSegmentInstance)
             {
                 // The next page would replace this one in its region
-                if (navigation.IsSuperseded) return Superseded();
-                return Failed(
+                return Left() ?? Failed(
                     currentNavigator.ActualRoute,
                     [$"The page '{currentNavigator.ActualRoute.ToPath()}' has no region to show '{navigatableSegments[i + 1].Segment.Name}'"]
                 );
             }
         }
 
-        return navigation.IsSuperseded
-            ? Superseded()
-            : new NavigationSuccessfulResponse(currentNavigator.ActualRoute, navigator) { Mode = mode };
+        return Left() ?? new NavigationSuccessfulResponse(currentNavigator.ActualRoute, navigator) { Mode = mode };
     }
 
     /// <summary>
@@ -794,8 +810,10 @@ public static class NavigatorExtensions
                     return new NavigationSupersededResponse(entry.Route, root) { Mode = mode };
 
                 root.Journal.Announce(moved);
-                // The entry can be dropped while its page is shown, so the page is recorded as a new one then
-                if (!isFound) navigation.RecordShownRoute();
+                // While the page of the entry was shown, the user can have closed its dialog, and the history can have
+                // dropped the entry; the page is recorded as a new one then
+                if (isFound) DialogHistory.LeaveClosedDialog(root, entry);
+                else navigation.RecordShownRoute();
             }
             else if (response is NavigationFailedResponse failed)
             {

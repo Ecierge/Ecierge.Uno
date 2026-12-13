@@ -57,17 +57,35 @@ internal static class DialogHistory
     /// </remarks>
     /// <param name="dialogNavigator">The navigator of the dialog that was closed.</param>
     internal static void UpdateHistory(Navigator dialogNavigator)
+     => UpdateHistory(dialogNavigator.RootNavigator, dialogNavigator.Region.Segment.Name);
+
+    /// <summary>
+    /// Moves on from the entry of a dialog that the history has just reached, when the user closed the dialog before
+    /// that. The history was at another entry when the dialog was closed, so nothing has moved it yet.
+    /// </summary>
+    /// <remarks>
+    /// Going back or forward moves the history only after everything of the entry is shown, and the dialog is open
+    /// while the page inside it loads.
+    /// </remarks>
+    /// <param name="root">The root navigator of the window.</param>
+    /// <param name="reached">The entry that the history has reached.</param>
+    internal static void LeaveClosedDialog(Navigator root, JournalEntry reached)
     {
-        var options = dialogNavigator.ServiceProvider.GetService<IOptions<NavigationOptions>>()?.Value;
+        if (reached.Route.Segments.FirstOrDefault(step => step.IsDialog) is { } dialog && !root.ActualRoute.Segments.Any(step => step.IsDialog))
+            UpdateHistory(root, dialog.Segment.Name);
+    }
+
+    private static void UpdateHistory(Navigator root, string dialogName)
+    {
+        var options = root.ServiceProvider.GetService<IOptions<NavigationOptions>>()?.Value;
         if (options is null || !options.DialogsInHistory) return;
 
-        var dialogName = dialogNavigator.Region.Segment.Name;
         bool IsOfDialog(JournalEntry entry) => entry.Route.Segments.Any(step => step.IsDialog && step.Segment.Name == dialogName);
 
-        var journal = dialogNavigator.Journal;
+        var journal = root.Journal;
         if (journal.Current is not { } current || !IsOfDialog(current)) return;
 
-        var shown = dialogNavigator.RootNavigator.ActualRoute;
+        var shown = root.ActualRoute;
         var entries = journal.Entries;
         // A dialog with pages of its own has an entry for each of them
         var before = journal.CurrentIndex - 1;
