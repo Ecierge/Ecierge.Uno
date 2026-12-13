@@ -124,6 +124,61 @@ public class BrowserHistorySyncTests
     }
 
     [TestMethod]
+    public void A_move_of_the_user_before_a_page_is_written_must_start_the_history_anew()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+        Visit("A", "B", "C");
+
+        journal.Move(-1);
+        Visit("D");
+        browser.UserGoes(-2);
+        browser.DeliverPops();
+
+        Assert.AreSequenceEqual(new[] { "path A" }, navigation.Shown, "Expected the page to be opened from its address, as the browser never got the page D of the journal.");
+        Assert.AreEqual("A", Assert.ContainsSingle(journal.Entries, "Expected no entry that the browser does not have.").Path, "Expected the page that the user went to.");
+        Assert.AreEqual("/A", browser.Paths[browser.Index], "Expected the browser to stay where the user moved it.");
+    }
+
+    [TestMethod]
+    public void A_move_of_the_user_before_a_second_move_is_written_must_keep_the_history()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+        Visit("A", "B", "C", "D");
+
+        journal.Move(-1);
+        journal.Move(-1);
+        browser.UserGoes(-3);
+        browser.DeliverPops();
+
+        Assert.AreSequenceEqual(new[] { "Back A" }, navigation.Shown, "Expected the page of the entry that the user went to.");
+        Assert.AreSequenceEqual(new[] { "A", "B", "C", "D" }, journal.Entries.Select(entry => entry.Path), "Expected the entries, which the browser has as well, to stay.");
+        Assert.AreEqual(0, journal.CurrentIndex, "Expected the journal to follow the browser.");
+    }
+
+    [TestMethod]
+    public async Task A_move_of_the_user_after_a_page_was_recorded_during_the_last_one_must_start_the_history_anew()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+        Visit("A", "B", "C");
+        var release = HoldFirstPage();
+        browser.UserGoes(-1);
+        var first = sync.HandlePopAsync(browser.TakeNextPop());
+        Visit("D");
+
+        browser.UserGoes(-1);
+        await sync.HandlePopAsync(browser.TakeNextPop());
+        release.SetResult();
+        await first;
+
+        Assert.AreSequenceEqual(new[] { "Back B", "path A" }, navigation.Shown, "Expected the page to be opened from its address, as the browser never got the page D of the journal.");
+        Assert.AreEqual("A", Assert.ContainsSingle(journal.Entries, "Expected no entry that the browser does not have.").Path, "Expected the page that the user went to.");
+        Assert.AreEqual("/A", browser.Paths[browser.Index], "Expected the browser to stay where the user moved it.");
+    }
+
+    [TestMethod]
     public async Task A_move_that_the_browser_does_not_answer_must_not_hold_the_writes_back_for_ever()
     {
         var browser = new FakeBrowserHistory { IgnoresMoves = true };
