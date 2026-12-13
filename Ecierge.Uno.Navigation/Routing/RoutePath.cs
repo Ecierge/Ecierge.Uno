@@ -51,7 +51,14 @@ public enum RoutePathStart
 /// <param name="Query">The text after the query separator, which is not used yet.</param>
 public readonly record struct RoutePath(RoutePathStart Start, int Levels, ImmutableArray<string> Segments, string? Query = null)
 {
-    private const char QuerySeparator = '?';
+    private const string QuerySeparator = "?";
+    private const string EscapeSign = "%";
+
+    // The characters of the syntax as a value writes them
+    private const string EscapedEscapeSign = EscapeSign + "25";
+    private const string EscapedSeparator = EscapeSign + "2F";
+    private const string EscapedQuerySeparator = EscapeSign + "3F";
+    private const string EscapedDialog = EscapeSign + "21";
 
     /// <summary>
     /// Writes the value of a data segment so that the text of a route reads it back as one value.
@@ -60,13 +67,13 @@ public readonly record struct RoutePath(RoutePathStart Start, int Levels, Immuta
     {
         // The escape sign first, so that the escapes added after it are not escaped again
         var escaped = value
-            .Replace("%", "%25", StringComparison.Ordinal)
-            .Replace(Qualifiers.Separator, "%2F", StringComparison.Ordinal)
-            .Replace("?", "%3F", StringComparison.Ordinal);
+            .Replace(EscapeSign, EscapedEscapeSign, StringComparison.Ordinal)
+            .Replace(Qualifiers.Separator, EscapedSeparator, StringComparison.Ordinal)
+            .Replace(QuerySeparator, EscapedQuerySeparator, StringComparison.Ordinal);
 
         // A value must not look like a dialog
         return escaped.StartsWith(Qualifiers.Dialog, StringComparison.Ordinal)
-            ? "%21" + escaped[Qualifiers.Dialog.Length..]
+            ? $"{EscapedDialog}{escaped[Qualifiers.Dialog.Length..]}"
             : escaped;
     }
 
@@ -87,10 +94,10 @@ public readonly record struct RoutePath(RoutePathStart Start, int Levels, Immuta
         if (text is null) return false;
 
         string? query = null;
-        var queryIndex = text.IndexOf(QuerySeparator);
+        var queryIndex = text.IndexOf(QuerySeparator, StringComparison.Ordinal);
         if (queryIndex >= 0)
         {
-            query = text[(queryIndex + 1)..];
+            query = text[(queryIndex + QuerySeparator.Length)..];
             text = text[..queryIndex];
         }
 
@@ -177,6 +184,6 @@ public readonly record struct RoutePath(RoutePathStart Start, int Levels, Immuta
             _ => string.Empty
         };
         var text = prefix + string.Join(Qualifiers.Separator, Segments.IsDefault ? [] : Segments);
-        return Query is null ? text : text + QuerySeparator + Query;
+        return Query is null ? text : $"{text}{QuerySeparator}{Query}";
     }
 }
