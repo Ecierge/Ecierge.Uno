@@ -661,15 +661,24 @@ public static class NavigatorExtensions
             }
 
             // Child navigator is created after UI is created and attached to a visual tree
+            var shown = currentNavigator.Route;
             await currentNavigator.WaitForVisualTreeAsync();
-            if (currentNavigator.ChildNavigator is { } childNavigator)
+            if (i + 1 >= navigatableSegments.Length || navigatableSegments[i + 1] is DialogSegmentInstance)
+            {
+                currentNavigator = currentNavigator.ChildNavigator ?? currentNavigator;
+            }
+            else if (await currentNavigator.WaitForChildNavigatorAsync(shown, navigation.Superseded) is { } childNavigator)
             {
                 currentNavigator = childNavigator;
             }
-            else if (i + 1 < navigatableSegments.Length && navigatableSegments[i + 1] is not DialogSegmentInstance)
+            else
             {
+                if (Left() is { } leftMeanwhile) return leftMeanwhile;
+                // A newer navigation has replaced the page, so nobody waits for what is below it
+                if (!currentNavigator.IsShowing(shown)) return Superseded();
+
                 // The next page would replace this one in its region
-                return Left() ?? Failed(
+                return Failed(
                     currentNavigator.ActualRoute,
                     [$"The page '{currentNavigator.ActualRoute.ToPath()}' has no region to show '{navigatableSegments[i + 1].Segment.Name}'"]
                 );
@@ -789,7 +798,8 @@ public static class NavigatorExtensions
             return new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode };
 
         // When every navigator shows its step, or the navigator that has to change is a dialog that was closed, the
-        // route goes on below the last page. Only a dialog can be shown there: the page has no region for another page.
+        // route goes on below the last page. A dialog can be shown there, and another page only when the region of the
+        // last page is still to be attached.
         var hasNoRegion = changed >= chain.Count || chain[changed] is IDialogNavigator;
         var start = hasNoRegion ? chain[Math.Max(changed - 1, 0)] : chain[changed];
 
@@ -875,14 +885,26 @@ public static class NavigatorExtensions
                     };
                 }
 
+                var current = start;
                 if (hasNoRegion && !tail[0].IsDialog)
-                    return Failed($"The page '{start.Route.ToPath()}' has no region to show '{tail[0].Segment.Name}'");
+                {
+                    var shown = start.Route;
+                    if (await start.WaitForChildNavigatorAsync(shown, navigation.Superseded) is not { } childNavigator)
+                    {
+                        if (navigation.IsSuperseded || !start.IsShowing(shown))
+                            return new NavigationSupersededResponse(target, root) { Mode = mode };
+
+                        return Failed($"The page '{shown.ToPath()}' has no region to show '{tail[0].Segment.Name}'");
+                    }
+
+                    current = childNavigator;
+                }
 
                 var data = changed == 0 ? target.Data : target.Data.SharedWith(chain[changed - 1].Route, tail);
                 // What the caller gave a dialog stays over what the pages that stay hold, as when the dialog was opened,
                 // so the handles that were made with it are kept. Pages that are shown again keep their own values
                 if (tail is [{ IsDialog: true }, ..]) data = data.Union(target.Given);
-                return await NavigateSegmentsAsync(navigation, start, initiator, new Routing.Route(tail, data) { Given = target.Given }, historyMode, mode);
+                return await NavigateSegmentsAsync(navigation, current, initiator, new Routing.Route(tail, data) { Given = target.Given }, historyMode, mode);
             }
 
             return await ShowRestAsync();
@@ -1291,7 +1313,8 @@ public static class NavigatorExtensions
     /// </summary>
     /// <remarks>
     /// The item is navigated alone first: an item that was selected before can still have its region with the pages
-    /// that the user left there, and these stay.
+    /// that the user left there, and these stay. The page of an item may attach its region only when it is laid out,
+    /// after the item was selected, so the default pages wait for it as long as <see cref="NavigationOptions.RegionTimeout"/>.
     /// </remarks>
     /// <param name="selector">The navigator of the selector.</param>
     /// <param name="initiator">The object that starts the navigation.</param>
@@ -1306,9 +1329,9 @@ public static class NavigatorExtensions
         {
             var response = await NavigateSegmentsAsync(navigation, selector, initiator, item, historyMode, mode);
             if (!response.Success
-                || selector.ChildNavigator is not { } content
-                || (selector.Route.IsPrefixOf(content.Route) && content.Route.Segments.Length > selector.Route.Segments.Length)
-                || DefaultPagesBelow(segment, selector) is not { } defaultPages)
+                || DefaultPagesBelow(segment, selector) is not { } defaultPages
+                || await selector.WaitForChildNavigatorAsync(selector.Route, navigation.Superseded) is not { } content
+                || (selector.Route.IsPrefixOf(content.Route) && content.Route.Segments.Length > selector.Route.Segments.Length))
                 return response;
 
             return await NavigateSegmentsAsync(navigation, content, initiator, defaultPages, historyMode, mode);

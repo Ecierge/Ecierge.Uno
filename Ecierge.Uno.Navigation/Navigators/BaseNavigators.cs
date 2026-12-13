@@ -180,6 +180,13 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
     where TTarget : FrameworkElement
 {
     /// <summary>
+    /// The regions inside the pages of the items by the names of their segments. A selector only shows and hides the
+    /// pages, so a page attaches its region once, and the region is found here when the page is shown again. The
+    /// control of the region keeps it alive.
+    /// </summary>
+    private readonly Dictionary<string, WeakReference<Navigator>> childNavigators = new();
+
+    /// <summary>
     /// Gets the name of the segment that is selected.
     /// </summary>
     protected abstract string SelectedName { get; }
@@ -199,6 +206,41 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
 
     /// <inheritdoc/>
     internal override bool KeepsContent(NavigationRequest request) => SelectedName == request.NameSegment.Name;
+
+    /// <inheritdoc/>
+    internal override void AttachChildNavigator(Navigator navigator)
+    {
+        // A dialog is over the page that is shown, not inside the page of an item
+        if (navigator is IDialogNavigator)
+        {
+            base.AttachChildNavigator(navigator);
+            return;
+        }
+
+        var segmentName = navigator.Region.Segment.Name;
+        childNavigators[segmentName] = new(navigator);
+        // A hidden page can attach its region too. It is found when its item is selected
+        if (Route.LastNamedSegment?.NameSegment.Name == segmentName) base.AttachChildNavigator(navigator);
+    }
+
+    /// <inheritdoc/>
+    private protected override void FindChildNavigator(NameSegment segment)
+    {
+        if (ChildNavigator is IDialogNavigator) return;
+
+        if (!childNavigators.TryGetValue(segment.Name, out var reference)
+            || !reference.TryGetTarget(out var navigator)
+            || navigator.Region.IsDetached)
+        {
+            // The page that was hidden can have attached its region while the item was selected
+            if (ChildNavigator is not null) ChildNavigator = null;
+            return;
+        }
+
+        // The page still shows what it showed when it was hidden, so that stays in the route
+        if (navigator.Route.CommonPrefixLength(Route) == Route.Segments.Length) RestoreChildNavigator(navigator);
+        else ChildNavigator = navigator;
+    }
 
     /// <summary>
     /// Empties the region inside the selector, which is where the pages of the items are shown. A selector that
