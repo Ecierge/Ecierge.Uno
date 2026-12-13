@@ -6,6 +6,7 @@ using Ecierge.Uno.Navigation.Tests.Doubles;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging.Abstractions;
 
 /// <summary>
 /// Opening the page that a link names: the common part of what is shown stays, the rules still decide, and a link that
@@ -69,6 +70,108 @@ public class DeepLinkNavigationTests
         WindowIntegration.Attach(host.Root);
 
         Assert.IsNull(pending.Path, "Expected the second window to open its first page.");
+    }
+
+    /// <summary>
+    /// Hands links to an application that runs.
+    /// </summary>
+    private sealed class RunningSource : IDeepLinkSource
+    {
+        public Uri? LaunchUri => null;
+
+        public event EventHandler<Uri>? Received;
+
+        public bool IsListenedTo => Received is not null;
+
+        public void Receive(string link) => Received?.Invoke(this, new Uri(link));
+    }
+
+    private static FakeNavigator OpenAnotherWindow(NavigationTestHost host)
+     => (FakeNavigator)NavigationScope.CreateRoot(
+            host.Services.CreateScope(),
+            host.Services.GetRequiredService<ImmediateDispatcher>(),
+            host.Services.GetRequiredService<IRouteRegistry>().RootSegment,
+            typeof(FakeNavigator)
+        ).Region.Navigator;
+
+    [TestMethod]
+    public void A_link_that_reaches_two_windows_must_be_opened_by_the_first()
+    {
+        var source = new RunningSource();
+        using var host = CreateHost(services => services.AddSingleton<IDeepLinkSource>(source));
+        var second = OpenAnotherWindow(host);
+        WindowIntegration.Attach(host.Root);
+        WindowIntegration.Attach(second);
+
+        source.Receive("ecierge-console://Building/b1/Assets");
+
+        Assert.AreEqual("Building/b1/Assets", host.Root.Journal.Current?.Path, "Expected the window that was connected first to open the page.");
+        Assert.IsEmpty(second.Requests, "Expected the other window to keep what it shows.");
+    }
+
+    [TestMethod]
+    public void The_next_window_must_open_a_link_after_the_first_is_closed()
+    {
+        var source = new RunningSource();
+        using var host = CreateHost();
+        var second = OpenAnotherWindow(host);
+        var receiver = new DeepLinkReceiver(source, NullLogger.Instance);
+        var closeFirst = receiver.Connect(host.Root, 1);
+        var closeSecond = receiver.Connect(second, 2);
+
+        closeFirst();
+        source.Receive("ecierge-console://Building/b1/Assets");
+
+        Assert.IsEmpty(host.Root.Requests, "Expected a window that is closed to open nothing.");
+        Assert.AreEqual("Building/b1/Assets", second.Journal.Current?.Path, "Expected the window that is left to open the page.");
+
+        closeSecond();
+
+        Assert.IsFalse(source.IsListenedTo, "Expected the source not to keep the windows that are closed.");
+    }
+
+    [TestMethod]
+    public void A_window_that_gets_another_root_navigator_must_keep_its_place()
+    {
+        var source = new RunningSource();
+        using var host = CreateHost();
+        var second = OpenAnotherWindow(host);
+        var replacement = OpenAnotherWindow(host);
+        var receiver = new DeepLinkReceiver(source, NullLogger.Instance);
+        var disconnect = receiver.Connect(host.Root, 1);
+        receiver.Connect(second, 2);
+
+        disconnect();
+        receiver.Connect(replacement, 1);
+        source.Receive("ecierge-console://Building/b1/Assets");
+
+        Assert.AreEqual("Building/b1/Assets", replacement.Journal.Current?.Path, "Expected the first window to stay the first after it was initialized again.");
+        Assert.IsEmpty(second.Requests, "Expected the other window to keep what it shows.");
+    }
+
+    private sealed class LastWindows(int count) : IDeepLinkTargetSelector
+    {
+        public IEnumerable<Navigator> Select(Uri link, IReadOnlyList<Navigator> roots) => roots.TakeLast(count);
+    }
+
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(1)]
+    [DataRow(2)]
+    public void The_selector_of_the_application_must_choose_the_windows_that_open_a_link(int count)
+    {
+        var source = new RunningSource();
+        using var host = CreateHost(services => services
+            .AddSingleton<IDeepLinkSource>(source)
+            .AddSingleton<IDeepLinkTargetSelector>(new LastWindows(count)));
+        var second = OpenAnotherWindow(host);
+        WindowIntegration.Attach(host.Root);
+        WindowIntegration.Attach(second);
+
+        source.Receive("ecierge-console://Building/b1/Assets");
+
+        Assert.AreEqual(count > 0, second.Requests.Count > 0, "Expected the last window to open the page when the selector gives one.");
+        Assert.AreEqual(count > 1, host.Root.Requests.Count > 0, "Expected the first window to open the page only when the selector gives both.");
     }
 
     [TestMethod]

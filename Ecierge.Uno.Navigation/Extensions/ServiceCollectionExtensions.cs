@@ -6,6 +6,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.UI.Dispatching;
 
@@ -55,6 +56,9 @@ public static class ServiceCollectionExtensions
                 configure,
                 provider.GetServices<IValidateOptions<NavigationOptions>>()));
         }
+
+        // An application that has its own rule may register it before or after this call
+        services.TryAddSingleton<IDeepLinkTargetSelector, FirstWindowDeepLinkTargetSelector>();
 
         return
             services
