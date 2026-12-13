@@ -120,7 +120,7 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
         public HistoryMode HistoryMode;
         public bool HasDecisionFailed;
         public bool MustRecordShownRoute;
-        public (NavigationResponse Response, HistoryMode HistoryMode)? Success;
+        public (NavigationResponse Response, HistoryMode HistoryMode, Routing.Route Route, Navigator Leaf)? Success;
         public readonly CancellationTokenSource Superseded = new();
     }
 
@@ -211,7 +211,9 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
         lock (state)
         {
             if (navigation.Decides && !response.Success) overlap.HasDecisionFailed = true;
-            if (response.Success) overlap.Success = (response, navigation.HistoryMode);
+            // Kept for the case that the one that ends last fails: what is shown then is the page of this one, so its
+            // response, route and effect on the history are published instead
+            if (response.Success) overlap.Success = (response, navigation.HistoryMode, route, leaf);
             // Navigations that were superseded record and announce nothing
             if (--overlap.Depth > 0 || overlap != state.Current) return;
 
@@ -222,6 +224,8 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
             if (!response.Success && overlap.Success is { } success)
             {
                 response = success.Response;
+                route = success.Route;
+                leaf = success.Leaf;
                 if (overlap.HasDecisionFailed) historyMode = success.HistoryMode;
             }
 
