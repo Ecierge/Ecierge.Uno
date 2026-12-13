@@ -136,7 +136,23 @@ internal sealed class NavigationAttempts
     }
 
     /// <summary>
+    /// Gets a value that tells whether there is a page to take back, now or after the navigations under way.
+    /// </summary>
+    public bool HasWithdrawal
+    {
+        get
+        {
+            lock (gate)
+            {
+                return withdrawal is not null;
+            }
+        }
+    }
+
+    /// <summary>
     /// Gets what has to be taken back now. Nothing is due while a navigation that may replace the page is under way.
+    /// The caller is on the thread of the user interface and takes it back at once: a navigation that shows its page
+    /// later could not stop it any more.
     /// </summary>
     /// <returns>What takes the page back, only once, or <see langword="null"/>.</returns>
     public Action? TakeWithdrawal()
