@@ -190,7 +190,8 @@ public class BrowserHistorySyncTests
 
         journal.Move(-1);
         Visit("C");
-        for (var attempt = 0; attempt < 250 && browser.Log.Count < 4; attempt++) await Task.Delay(20, TestContext.CancellationToken);
+        // The page is written on another thread, and the number of the items grows before the item is there
+        for (var attempt = 0; attempt < 250 && browser.Log.LastOrDefault() != "push /C"; attempt++) await Task.Delay(20, TestContext.CancellationToken);
 
         Assert.AreEqual("push /C", browser.Log[^1], "Expected the page to be written when the browser did not answer.");
     }
