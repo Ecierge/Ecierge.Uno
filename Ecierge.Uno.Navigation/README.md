@@ -123,6 +123,8 @@ new DataSegment("BuildingInfo", data[typeof(BuildingInfo)], true,
 public override string? GetDisplayName(BuildingInfo entity) => entity.Name;
 ```
 
+A page loads its data again when the page itself or its view model implements `IRefreshable`, which gives the `RefreshCommand` that the bar runs if it can execute. The page decides what that means: a list keeps its filter, an editor with changes that are not saved asks first. `Navigator.TryRefreshPage()` runs the command of the innermost such page below a navigator, outside a dialog, for example from a keyboard accelerator. The library never creates a page again.
+
 When segments of the same name are registered by several modules, the merged segment keeps the title that one registration has and the permissions of all of them, is the default segment when one registration is, and has the greater `BreadcrumbVisibility`: one registration that hides the breadcrumb or the bar hides it for the merged segment. Two different titles or views, two dialogs of one name, and two data segments that differ in the name, in the data map or in whether the value is mandatory are refused when the registry is built. The segments nested in it, also those in its data segment, are merged by the same rules on every level.
 
 ## Tests

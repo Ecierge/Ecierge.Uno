@@ -178,6 +178,12 @@ public abstract class Navigator
     public Routing.Route RequestedRoute { get; private set; } = Routing.Route.Empty;
 
     /// <summary>
+    /// Gets what the navigator shows in its region since its last navigation: the view of a page, or what a selector
+    /// selected. A navigation that was skipped keeps what was shown.
+    /// </summary>
+    internal object? Content { get; private set; }
+
+    /// <summary>
     /// Gets the order in which the navigation that has shown the page of the region was started in the window, or 0 if the
     /// region shows none that a navigation of a route has shown.
     /// </summary>
@@ -468,9 +474,10 @@ public abstract class Navigator
 
         // A navigation that was left while its page was created, and after which a newer one has shown a page, records
         // nothing in the region
-        return attempts.Succeed(attempt, isLeft: request.Superseded.IsCancellationRequested, RemovesPage)
-            ? (result, attempt)
-            : (SupersededResult(), attempts.Page);
+        if (!attempts.Succeed(attempt, isLeft: request.Superseded.IsCancellationRequested, RemovesPage)) return (SupersededResult(), attempts.Page);
+
+        Content = result.Result;
+        return (result, attempt);
     }
 
     /// <summary>
@@ -686,7 +693,8 @@ public abstract class Navigator
         ChildNavigator = null;
         Route = Parent?.Route ?? Routing.Route.Empty;
         RequestedRoute = Routing.Route.Empty;
-        // The next page does not get the entities of the page that is gone
+        // What was shown is gone, so nobody asks it to load its data again, and the next page does not get its entities
+        Content = null;
         Route.ApplyScopedInstanceServices(ServiceProvider);
         Target?.ClearNestedSegmentName();
     }
