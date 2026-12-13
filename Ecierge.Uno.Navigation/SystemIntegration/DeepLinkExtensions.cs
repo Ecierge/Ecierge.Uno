@@ -23,10 +23,14 @@ public static class DeepLinkExtensions
     /// <param name="historyMode">What the navigation does to the history.</param>
     /// <returns>
     /// The response of the navigation. It is a failure when the link does not name a page of the application, with the
-    /// reason; a link of the application that names no page is a failure too, with the exception.
+    /// reason; a link of the application that names no page is a failure too, with the exception. A page that the link
+    /// names and that is registered in a wrong way is a mistake of the application and throws.
     /// </returns>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="navigator"/> or <paramref name="link"/> is <see langword="null"/>.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// A dialog of the link has no view, or no navigator is registered for its view.
     /// </exception>
     public static async ValueTask<NavigationResponse> NavigateToLinkAsync(
         this Navigator navigator,

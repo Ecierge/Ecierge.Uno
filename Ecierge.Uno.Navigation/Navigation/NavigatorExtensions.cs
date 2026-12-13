@@ -918,6 +918,11 @@ public static class NavigatorExtensions
     /// <param name="initiator">The object that starts the navigation.</param>
     /// <param name="steps">The number of the entries to go back.</param>
     /// <returns>The response of the navigation; a failure if there is no entry to go back to.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="navigator"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A dialog of the entry has no view, or no navigator is registered for its view.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A segment of the entry is of a kind that is not known.</exception>
     public static ValueTask<NavigationResponse> GoBackAsync([NotNull] this Navigator navigator, object initiator, int steps = 1)
      => navigator.GoAsync(initiator, -steps);
 
@@ -928,6 +933,11 @@ public static class NavigatorExtensions
     /// <param name="initiator">The object that starts the navigation.</param>
     /// <param name="steps">The number of the entries to go forward.</param>
     /// <returns>The response of the navigation; a failure if there is no entry to go forward to.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="navigator"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A dialog of the entry has no view, or no navigator is registered for its view.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A segment of the entry is of a kind that is not known.</exception>
     public static ValueTask<NavigationResponse> GoForwardAsync([NotNull] this Navigator navigator, object initiator, int steps = 1)
      => navigator.GoAsync(initiator, steps);
 
@@ -941,6 +951,10 @@ public static class NavigatorExtensions
     /// <param name="delta">The number of the entries to move; negative goes back.</param>
     /// <returns>The response of the navigation; a failure if there is no entry at the new position.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="navigator"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A dialog of the entry has no view, or no navigator is registered for its view.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A segment of the entry is of a kind that is not known.</exception>
     public static async ValueTask<NavigationResponse> GoAsync([NotNull] this Navigator navigator, object initiator, int delta)
     {
         var root = (navigator ?? throw new ArgumentNullException(nameof(navigator))).RootNavigator;

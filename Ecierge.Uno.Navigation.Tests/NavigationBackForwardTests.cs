@@ -314,6 +314,29 @@ public class NavigationBackForwardTests
     }
 
     [TestMethod]
+    [DataRow(-1, DisplayName = "back")]
+    [DataRow(1, DisplayName = "forward")]
+    public async Task Going_to_a_dialog_that_has_no_view_must_throw_and_leave_the_position(int delta)
+    {
+        using var host = NavigationTestHost.Create((views, _, routes) =>
+        {
+            views.Register(new ViewMap<PageView>());
+            routes.Register((v, _) => [new NameSegment(TestRoutes.Login, v[typeof(PageView)]), new DialogSegment("Broken")]);
+        });
+        var journal = host.Root.Journal;
+        journal.Record(host.Root.ParseRoute("!Broken"), HistoryMode.Push);
+        await host.Root.NavigateRouteAsync(this, TestRoutes.Login);
+        journal.Record(host.Root.ParseRoute("!Broken"), HistoryMode.Push);
+        journal.MoveTo(1);
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            async () => await host.Root.GoAsync(this, delta),
+            "Expected the mistake in the registration not to be hidden behind a failed response.");
+
+        Assert.AreEqual(1, journal.CurrentIndex, "Expected the history to stay at the page that is shown.");
+    }
+
+    [TestMethod]
     public async Task Going_back_to_a_page_that_had_nothing_below_it_must_empty_the_region_below()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer());
