@@ -110,8 +110,14 @@ internal sealed class RouteNavigation
         Description = description;
     }
 
+    /// <summary>
+    /// Gets the root navigator of the window.
+    /// </summary>
     internal Navigator Root { get; }
 
+    /// <summary>
+    /// Gets the navigations of the window.
+    /// </summary>
     internal RouteNotifier.RootState State { get; }
 
     /// <summary>
@@ -398,7 +404,11 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
     /// Creates the notifier of an application.
     /// </summary>
     /// <param name="logger">Gets the failures of the listeners and the trace of the routes.</param>
-    /// <param name="options">The options of the navigation, which say whether dialogs are kept in the history.</param>
+    /// <param name="options">
+    /// The options of the navigation, which say whether dialogs are kept in the history and how long a navigation may
+    /// stay open.
+    /// </param>
+    /// <param name="timeProvider">Measures how long a navigation is open; the system clock if it is not given.</param>
     public RouteNotifier(ILogger<RouteNotifier> logger, IOptions<NavigationOptions> options, TimeProvider? timeProvider = null)
     {
         this.logger = logger;
