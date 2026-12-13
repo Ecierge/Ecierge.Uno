@@ -5,7 +5,18 @@
     See https://aka.platform.uno/using-uno-sdk for more information.
     See https://aka.platform.uno/using-uno-sdk#implicit-packages for more information regarding the Implicit Packages.
   -->
+  <PropertyGroup>
+    <!-- A preview from the CI feed of the Windows Community Toolkit, see nuget.config -->
+    <CommunityToolkitUnoVersion>8.3.261209-build.1999</CommunityToolkitUnoVersion>
+  </PropertyGroup>
   <ItemGroup>
+    <PackageVersion Include="CommunityToolkit.Uno.Behaviors" Version="$(CommunityToolkitUnoVersion)" />
+    <PackageVersion Include="CommunityToolkit.Uno.Controls.HeaderedControls" Version="$(CommunityToolkitUnoVersion)" />
+    <PackageVersion Include="CommunityToolkit.Uno.Controls.Primitives" Version="$(CommunityToolkitUnoVersion)" />
+    <PackageVersion Include="CommunityToolkit.Uno.Controls.TokenizingTextBox" Version="$(CommunityToolkitUnoVersion)" />
+    <PackageVersion Include="CommunityToolkit.Uno.Converters" Version="$(CommunityToolkitUnoVersion)" />
+    <PackageVersion Include="CommunityToolkit.Uno.DeveloperTools" Version="$(CommunityToolkitUnoVersion)" />
+    <PackageVersion Include="CommunityToolkit.Uno.Triggers" Version="$(CommunityToolkitUnoVersion)" />
     <PackageVersion Include="CommunityToolkit.WinUI.Behaviors" Version="8.2.251219" />
     <PackageVersion Include="CommunityToolkit.WinUI.Controls.HeaderedControls" Version="8.2.251219" />
     <PackageVersion Include="CommunityToolkit.WinUI.Controls.Primitives" Version="8.2.251219" />

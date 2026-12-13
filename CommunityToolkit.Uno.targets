@@ -1,0 +1,14 @@
+<Project>
+  <!--
+    The Windows Community Toolkit publishes its builds for Uno Platform 7 as CommunityToolkit.Uno.* packages: the
+    CommunityToolkit.WinUI.* ones are built for Uno Platform 6, which is binary incompatible with 7. On the Windows
+    heads CommunityToolkit.WinUI.* are plain WinUI libraries and stay. The projects reference CommunityToolkit.WinUI.*
+    and this swaps them on every other target framework, so each CommunityToolkit.Uno.* package needs a version in
+    Directory.Packages.props.
+  -->
+  <ItemGroup Condition="!$(TargetFramework.Contains('-windows'))">
+    <_WinUIToolkitReference Include="@(PackageReference)" Exclude="@(PackageReference->Replace('CommunityToolkit.WinUI.', 'CommunityToolkit.Uno.'))" />
+    <PackageReference Include="@(_WinUIToolkitReference->Replace('CommunityToolkit.WinUI.', 'CommunityToolkit.Uno.'))" />
+    <PackageReference Remove="@(_WinUIToolkitReference)" />
+  </ItemGroup>
+</Project>

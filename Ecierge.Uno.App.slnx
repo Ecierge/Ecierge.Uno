@@ -5,11 +5,13 @@
   </Configurations>
   <Folder Name="/Solution Items/">
     <File Path=".gitignore" />
+    <File Path="CommunityToolkit.Uno.targets" />
     <File Path="copilot-instructions.md" />
     <File Path="Directory.Build.props" />
     <File Path="Directory.Build.targets" />
     <File Path="Directory.Packages.props" />
     <File Path="global.json" />
+    <File Path="nuget.config" />
   </Folder>
   <Folder Name="/Tests/">
     <Project Path="Ecierge.Uno.App.Tests/Ecierge.Uno.App.Tests.csproj">
