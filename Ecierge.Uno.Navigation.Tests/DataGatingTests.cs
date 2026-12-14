@@ -259,4 +259,57 @@ public class DataGatingTests
         Assert.IsTrue(((INavigationEntity)Layout(host).Requests[0].Route.Data[BuildingInfo]).TryGetLoadedEntity(out var loaded), "Expected the page to get the loaded building.");
         Assert.AreEqual("Hall", ((Building)loaded).Name, "Expected the building of the task of the caller.");
     }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "the new attempt is still running")]
+    [DataRow(false, DisplayName = "the new attempt has loaded")]
+    public async Task An_attempt_that_a_reload_replaced_must_not_fail_the_navigation(bool isPending)
+    {
+        var attempts = new List<TaskCompletionSource<Building>>();
+        var server = new BuildingServer
+        {
+            Answer = _ =>
+            {
+                attempts.Add(new TaskCompletionSource<Building>());
+                return attempts[^1].Task;
+            }
+        };
+        using var host = TestRoutes.CreateHost(server);
+        var navigation = host.Root.NavigateRouteAsync(this, "Building/b1/Menu").AsTask();
+        var building = (INavigationEntity)host.Root.Requests[0].Route.Data[BuildingInfo];
+
+        _ = building.ReloadAsync();
+        if (!isPending) attempts[1].SetResult(new Building("b1", "Hall"));
+        attempts[0].SetException(new HttpRequestException("The server is down"));
+        if (isPending) attempts[1].SetResult(new Building("b1", "Hall"));
+        var response = await navigation;
+
+        Assert.IsTrue(response.Success, "Expected the navigation to wait for the attempt that replaced the one that failed.");
+        Assert.AreEqual("Menu", Assert.ContainsSingle(Layout(host).Requests).NameSegment.Name, "Expected the page to be created with the building of the new attempt.");
+    }
+
+    [TestMethod]
+    public async Task An_attempt_that_replaced_another_and_fails_must_fail_the_navigation()
+    {
+        var attempts = new List<TaskCompletionSource<Building>>();
+        var server = new BuildingServer
+        {
+            Answer = _ =>
+            {
+                attempts.Add(new TaskCompletionSource<Building>());
+                return attempts[^1].Task;
+            }
+        };
+        using var host = TestRoutes.CreateHost(server);
+        var navigation = host.Root.NavigateRouteAsync(this, "Building/b1/Menu").AsTask();
+        var building = (INavigationEntity)host.Root.Requests[0].Route.Data[BuildingInfo];
+
+        _ = building.ReloadAsync();
+        attempts[0].SetException(new HttpRequestException("The first attempt failed"));
+        attempts[1].SetException(new HttpRequestException("The second attempt failed"));
+        var response = await navigation;
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the failure of the attempt that the page would read.");
+        Assert.AreEqual("The second attempt failed", failed.Error?.Message, "Expected the error of the last attempt.");
+    }
 }
