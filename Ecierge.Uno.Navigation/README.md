@@ -53,6 +53,8 @@ In XAML, `NavigateBackAction` and `NavigateForwardAction` go back and forward, a
 
 On Android and iOS the back button of the system goes back in the journal while there is an entry to go back to, and leaves the application otherwise. `NavigationOptions.UseNativeBackButton` turns it on or off explicitly. It is never used on WebAssembly.
 
+An open `ContentDialog` takes the back button of the system before the navigation does: Uno closes it the way its close button does, as every Android application closes a dialog first. The history then moves as it does for a dialog that is closed with its own buttons: back to the page below the dialog, also from the second page inside the dialog. With `DialogsInHistory = false` the back button only closes the dialog and does not go to the page before it.
+
 ## Options
 
 |Option|Default|Meaning|
