@@ -701,7 +701,8 @@ public abstract class Navigator
             for (var current = this; current is not null; current = current.Parent) current.ShownPageChanged += OnShownPageChanged;
             try
             {
-                if (ChildNavigator is null)
+                // A page that was replaced already is not waited for: nothing may announce it again
+                if (ChildNavigator is null && IsShowing(shown))
                 {
                     var timeout = ServiceProvider.GetRequiredService<IOptions<NavigationOptions>>().Value.RegionTimeout;
                     var timeProvider = ServiceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
