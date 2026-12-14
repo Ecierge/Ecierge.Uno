@@ -300,6 +300,22 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
+    public async Task A_page_that_was_replaced_already_must_not_be_waited_for()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical");
+        var selector = SelectorOf(host);
+        var shown = selector.Route;
+        // The page of this item has no region, so nothing is announced after it is shown
+        await SelectAsync(selector, "Mechanical");
+
+        var wait = selector.WaitForChildNavigatorAsync(shown, CancellationToken.None).AsTask();
+
+        Assert.IsTrue(wait.IsCompleted, "Expected nobody to wait for the region of a page that is gone.");
+        Assert.IsNull(await wait, "Expected no region.");
+    }
+
+    [TestMethod]
     public async Task A_navigation_that_was_given_up_must_not_get_the_region_of_its_page()
     {
         using var host = CreateHost();
