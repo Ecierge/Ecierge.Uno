@@ -35,7 +35,10 @@ public class SelectorRegionTests
                     new NameSegment("Login", v[typeof(PageView)]),
                     new NameSegment("Form", v[typeof(PageView)], nested: [
                         new NameSegment("Mechanical", isDefault: true),
-                        new NameSegment("Physical", nested: [new NameSegment("Owned", isDefault: true), new NameSegment("Leased")]),
+                        new NameSegment("Physical", nested: [
+                            new NameSegment("Owned", isDefault: true),
+                            new NameSegment("Leased", nested: [new NameSegment("Contract")])
+                        ]),
                         new NameSegment("Digital", nested: [new NameSegment("Domain", isDefault: true), new NameSegment("Website")])
                     ])
                 ]);
@@ -280,5 +283,114 @@ public class SelectorRegionTests
 
         Assert.IsTrue(response.Success, "Expected the rest of the route to be shown in the region.");
         Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected the whole route to be shown.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_was_replaced_must_not_get_the_region_of_the_new_page()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical");
+        var selector = SelectorOf(host);
+        var shown = selector.Route;
+        await selector.NavigateRouteAsync(this, "Digital/Website");
+
+        var region = await selector.WaitForChildNavigatorAsync(shown, CancellationToken.None);
+
+        Assert.IsNull(region, "Expected the region of the new page to be left alone.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_that_was_given_up_must_not_get_the_region_of_its_page()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical");
+        var selector = SelectorOf(host);
+
+        var region = await selector.WaitForChildNavigatorAsync(selector.Route, new CancellationToken(true));
+
+        Assert.IsNull(region, "Expected nothing to be shown for a navigation that was given up.");
+    }
+
+    [TestMethod]
+    public async Task A_region_that_is_emptied_while_a_region_is_waited_for_must_give_the_navigation_up_at_once()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Form");
+        var pending = SelectorOf(host).NavigateRouteAsync(this, "Physical/Leased").AsTask();
+
+        // Without the default item, so that the target ends above the pages of the items
+        var emptied = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form").Take(1));
+        var response = await pending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(emptied.Success, "Expected the region of the selector to be emptied.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected nobody to wait for the region of a page that is gone.");
+        Assert.AreEqual("Form", host.Root.ActualRoute.ToPath(), "Expected the page without the items.");
+    }
+
+    [TestMethod]
+    public async Task A_move_to_a_page_that_the_selector_shows_again_must_empty_what_the_target_does_not_have()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(this, "Physical/Leased");
+        await SelectorOf(host).NavigateRouteAsync(this, "Digital/Website");
+
+        var response = await host.Root.GoAsync(this, -2);
+
+        Assert.IsTrue(response.Success, "Expected the page of the entry to be shown.");
+        Assert.AreEqual("Form/Physical", host.Root.ActualRoute.ToPath(), "Expected only what the entry has.");
+        Assert.AreEqual("Form/Physical", host.Root.Journal.Current!.Path, "Expected the history to stand at the entry.");
+    }
+
+    [TestMethod]
+    public async Task A_move_must_empty_what_a_region_inside_a_restored_region_shows_below_the_target()
+    {
+        using var host = CreateHost();
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Physical" or "Leased" or "Digital" => typeof(FakeNavigator),
+            _ => null
+        };
+        // A page that is shown already is skipped, so the region inside it is not looked for again
+        host.Plan.Intercept = (navigator, request) => navigator.NavigatedName == request.NameSegment.Name
+            ? new NavigationResult(request, isSkipped: true)
+            : null;
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(this, "Physical/Leased");
+        await SelectorOf(host).NavigateRouteAsync(this, "Physical/Leased/Contract");
+        await SelectorOf(host).NavigateRouteAsync(this, "Digital/Website");
+
+        var response = await host.Root.GoAsync(this, -2);
+
+        Assert.IsTrue(response.Success, "Expected the page of the entry to be shown.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected only what the entry has.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.Journal.Current!.Path, "Expected the history to stand at the entry.");
+    }
+
+    [TestMethod]
+    public async Task A_move_must_fail_when_what_the_target_does_not_have_cannot_be_emptied()
+    {
+        using var host = CreateHost();
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Physical" or "Digital" => typeof(FakeNavigator),
+            _ => null
+        };
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(this, "Physical/Leased");
+        await SelectorOf(host).NavigateRouteAsync(this, "Digital/Website");
+
+        var response = await host.Root.GoAsync(this, -2);
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the move to fail.");
+        Assert.AreSequenceEqual(new[] { "The region that shows 'Form/Physical/Leased' cannot be emptied to show 'Form/Physical'" }, failed.Errors, "Expected the reason.");
+        Assert.AreEqual("Form/Digital/Website", host.Root.Journal.Current!.Path, "Expected the history to stay.");
     }
 }

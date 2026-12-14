@@ -864,6 +864,20 @@ public static class NavigatorExtensions
                     : Failed(reason);
             }
 
+            // A page that the target does not have must not stay, or the history would show another page than the
+            // screen. Whether the user went on is asked again on the thread of the user interface: a later move may have
+            // shown its page in the region while this one waited for the thread
+            async ValueTask<NavigationResponse> EmptyAsync(Navigator region)
+            {
+                var isEmptied = await region.Dispatcher.EnqueueAsync(() => IsGivenUp() ? (bool?)null : region.TryClear());
+                return isEmptied switch
+                {
+                    true => new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode },
+                    false => Failed($"The region that shows '{region.Route.ToPath()}' cannot be emptied to show '{target.ToPath()}'"),
+                    null => new NavigationSupersededResponse(target, root) { Mode = mode }
+                };
+            }
+
             async ValueTask<NavigationResponse> ShowRestAsync()
             {
                 // The user went back or forward or on to another page while the dialogs closed
@@ -871,18 +885,9 @@ public static class NavigatorExtensions
 
                 if (tail.IsEmpty)
                 {
-                    if (extra is null) return new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode };
-
-                    // A page that the target does not have must not stay, or the history would show another page than
-                    // the screen. Whether the user went on is asked again on the thread of the user interface: a later
-                    // move may have shown its page in the region while this one waited for the thread
-                    var isEmptied = await extra.Dispatcher.EnqueueAsync(() => IsGivenUp() ? (bool?)null : extra.TryClear());
-                    return isEmptied switch
-                    {
-                        true => new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode },
-                        false => Failed($"The region that shows '{extra.Route.ToPath()}' cannot be emptied to show '{target.ToPath()}'"),
-                        null => new NavigationSupersededResponse(target, root) { Mode = mode }
-                    };
+                    return extra is null
+                        ? new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode }
+                        : await EmptyAsync(extra);
                 }
 
                 var current = start;
@@ -904,7 +909,22 @@ public static class NavigatorExtensions
                 // What the caller gave a dialog stays over what the pages that stay hold, as when the dialog was opened,
                 // so the handles that were made with it are kept. Pages that are shown again keep their own values
                 if (tail is [{ IsDialog: true }, ..]) data = data.Union(target.Given);
-                return await NavigateSegmentsAsync(navigation, current, initiator, new Routing.Route(tail, data) { Given = target.Given }, historyMode, mode);
+                var rest = await NavigateSegmentsAsync(navigation, current, initiator, new Routing.Route(tail, data) { Given = target.Given }, historyMode, mode);
+                if (!rest.Success) return rest;
+
+                // A selector shows a page again with everything that the page showed when it was hidden, which can go
+                // further than the target
+                var isKept = false;
+                for (var region = root.ChildNavigator; region is not null; region = region.ChildNavigator)
+                {
+                    isKept |= region.IsRestored;
+                    if (isKept
+                        && region.Route.Segments.Length > target.Segments.Length
+                        && region.Route.CommonPrefixLength(target) == target.Segments.Length)
+                        return await EmptyAsync(region);
+                }
+
+                return rest;
             }
 
             return await ShowRestAsync();

@@ -238,7 +238,8 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
         }
 
         // The page still shows what it showed when it was hidden, so that stays in the route
-        if (navigator.Route.CommonPrefixLength(Route) == Route.Segments.Length) RestoreChildNavigator(navigator);
+        navigator.IsRestored = navigator.Route.CommonPrefixLength(Route) == Route.Segments.Length;
+        if (navigator.IsRestored) RestoreChildNavigator(navigator);
         else ChildNavigator = navigator;
     }
 
