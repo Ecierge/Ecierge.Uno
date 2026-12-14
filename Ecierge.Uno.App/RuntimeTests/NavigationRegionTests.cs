@@ -9,6 +9,8 @@ using Ecierge.Uno.Navigation;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Markup;
@@ -155,6 +157,70 @@ public sealed class NavigationRegionTests
         part.AttachRegion(MainSegment);
 
         Assert.AreSame(tree.RootRegion, RegionOf(part)?.Parent, $"Parent of the template part: {part.Parent?.GetType().Name ?? "null"}");
+    }
+
+    [TestMethod]
+    public async Task The_back_button_of_a_view_that_is_attached_again_must_go_back_once()
+    {
+        var tree = await CreateTreeAsync();
+        var view = await ShowInHostAsync(tree, new NavigationView { IsBackButtonVisible = NavigationViewBackButtonVisible.Visible });
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(view, MainSegment);
+        var first = RegionOf(view);
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(view, "Second");
+        var second = RegionOf(view);
+
+        var started = await ClickBackAsync(tree, view);
+
+        Assert.AreNotSame(first, second, "Expected the view to get a region of the other segment.");
+        Assert.AreSame(tree.RootRegion, second?.Parent, "Expected the region not to nest under the one that it replaced.");
+        Assert.AreEqual(1, started, "Expected one navigation for one click.");
+    }
+
+    [TestMethod]
+    public async Task The_back_button_of_a_view_that_was_detached_must_not_go_back()
+    {
+        var tree = await CreateTreeAsync();
+        var view = await ShowInHostAsync(tree, new NavigationView { IsBackButtonVisible = NavigationViewBackButtonVisible.Visible });
+        view.AttachRegion(MainSegment);
+        view.DetachRegion();
+        view.IsBackEnabled = true;
+
+        var started = await ClickBackAsync(tree, view);
+
+        Assert.AreEqual(0, started, "Expected the view to be let go by the region that it had.");
+    }
+
+    /// <summary>
+    /// Clicks the back button of the view while the history of the window has two entries to go back to, and gives the
+    /// number of the navigations that the click has started.
+    /// </summary>
+    private static async Task<int> ClickBackAsync(TestTree tree, NavigationView view)
+    {
+        var navigator = tree.RootRegion.Navigator;
+        foreach (var path in new[] { "Main/Tab1", "Main/Tab2", "Main/Tab1" })
+        {
+            Assert.IsTrue(navigator.TryResolveRoute(path, null, out var resolved, out var error), $"The route '{path}' is not read: {error}");
+            navigator.Journal.Record(resolved.Route, HistoryMode.Push);
+        }
+
+        await UIHelper.WaitForIdle();
+        var button = FindDescendant<Button>(view, "NavigationViewBackButton") ?? throw new InvalidOperationException("The view has no back button.");
+        var status = navigator.ServiceProvider.GetRequiredService<INavigationStatus>();
+        var started = 0;
+        void OnStarted(object? sender, object route) => started++;
+        status.NavigationStarted += OnStarted;
+        try
+        {
+            ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
+            await Task.Delay(200);
+            await UIHelper.WaitForIdle();
+        }
+        finally
+        {
+            status.NavigationStarted -= OnStarted;
+        }
+
+        return started;
     }
 
     private sealed record TestTree(ContentControl Root, Region RootRegion, StackPanel Panel, ContentControl Host);
