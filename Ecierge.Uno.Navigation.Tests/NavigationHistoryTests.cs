@@ -267,4 +267,75 @@ public class NavigationHistoryTests
         CollectionAssert.AreEqual(new[] { "Login", "Building/b1/Menu" }, Paths(host), "Expected the page that was shown to be recorded, and the next one too.");
         Assert.AreEqual(1, announced, "Expected the next navigation to be announced.");
     }
+
+    /// <summary>Follows what the window announces about its navigations.</summary>
+    private static List<string> FollowStatus(NavigationTestHost host)
+    {
+        var events = new List<string>();
+        host.Status.NavigationStarted += (_, route) => events.Add("started " + route.ToPath());
+        host.Status.NavigationFinished += (_, response) => events.Add("finished " + response.Success);
+        host.Status.NavigationFailed += (_, response) => events.Add("failed " + response.GetType().Name);
+        return events;
+    }
+
+    [TestMethod]
+    public async Task A_whole_route_must_be_announced_once()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var events = FollowStatus(host);
+
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Building/b1/Assets"));
+
+        Assert.AreSequenceEqual(new[] { "started Building/b1/Assets", "finished True" }, events, "Expected one start and one end of the whole route.");
+    }
+
+    [TestMethod]
+    public async Task A_whole_route_that_the_rules_refuse_before_anything_changes_must_be_announced()
+    {
+        var isAllowed = true;
+        using var host = TestRoutes.CreateHost(
+            new BuildingServer(),
+            services => services.RemoveAll<IAuthorizationService>().AddSingleton<IAuthorizationService>(new PredicateAuthorizationService(_ => isAllowed)));
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var target = host.Root.ActualRoute.Take(2);
+        var events = FollowStatus(host);
+        isAllowed = false;
+
+        await host.Root.NavigateToAsync(this, target);
+
+        Assert.AreSequenceEqual(new[] { "started Building/b1", "finished False", "failed NavigationDeniedResponse" }, events, "Expected listeners to learn that the route was refused.");
+    }
+
+    [TestMethod]
+    public async Task A_whole_route_whose_region_cannot_be_emptied_must_be_announced()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var events = FollowStatus(host);
+
+        await host.Root.NavigateToAsync(this, host.Root.ActualRoute.Take(2));
+
+        Assert.AreSequenceEqual(new[] { "started Building/b1", "finished False", "failed NavigationFailedResponse" }, events, "Expected listeners to learn that the page could not be removed.");
+    }
+
+    [TestMethod]
+    public async Task The_retry_that_is_announced_for_a_failed_move_must_move_the_history()
+    {
+        var server = new BuildingServer();
+        using var host = CreateHost(server);
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        await host.Root.NavigateRouteAsync(this, "Login");
+        host.Plan.Intercept = (_, request) => request.NameSegment.Name == "Menu" ? new NavigationResult("The page cannot be shown") : null;
+        NavigationFailedResponse? announced = null;
+        host.Status.NavigationFailed += (_, failed) => announced = failed;
+        await host.Root.GoBackAsync(this);
+        host.Plan.Intercept = null;
+
+        var response = await announced!.Retry!();
+
+        Assert.IsTrue(response.Success, "Expected the retry to show the page.");
+        Assert.AreEqual(0, host.Root.Journal.CurrentIndex, "Expected the retry of the announcement to go to the entry, as the one of the response does.");
+    }
 }

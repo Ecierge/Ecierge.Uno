@@ -367,34 +367,12 @@ public static class NavigatorExtensions
         navigator = navigator ?? throw new ArgumentNullException(nameof(navigator));
         route = route ?? throw new ArgumentNullException(nameof(route));
 
-        var navigation = navigator.ServiceProvider.GetRequiredService<IRouteUpdater>().StartNavigation(navigator, historyMode, mode);
-        NavigationResponse? response = null;
-        Exception? error = null;
-        try
-        {
-            // Inside the try, so that a listener that fails does not leave the navigation open: an open navigation
-            // keeps the history and the announcements of every route after it waiting for it
-            navigator.RaiseNavigationStarted(route);
-            response = await NavigateSegmentsAsync(navigation, navigator, initiator, route, historyMode, mode);
-            return response;
-        }
-        catch (Exception ex)
-        {
-            error = ex;
-            throw;
-        }
-        finally
-        {
-            response ??= new NavigationFailedResponse(route, navigator) { Mode = mode, Error = error };
-            try
-            {
-                navigator.RaiseNavigationCompleted(response);
-            }
-            finally
-            {
-                await navigation.CompleteAsync(response);
-            }
-        }
+        return await navigator.RunAsNavigationAsync(
+            historyMode,
+            mode,
+            navigation => NavigateSegmentsAsync(navigation, navigator, initiator, route, historyMode, mode),
+            announced: route
+        );
     }
 
     private static Routing.Route RequestedRouteFromRoot(Navigator navigator, Routing.Route route)
@@ -612,7 +590,9 @@ public static class NavigatorExtensions
     /// </para>
     /// <para>
     /// Closing the dialogs and showing the rest of the route are one navigation, so the change of the route is announced
-    /// once, also when the route only closes a dialog. Nothing is announced when the route is shown already.
+    /// once, also when the route only closes a dialog. <see cref="INavigationStatus"/> announces the start and the end
+    /// of the whole route, also when it is refused before anything changes. Nothing is announced when the route is
+    /// shown already.
     /// </para>
     /// </remarks>
     /// <param name="navigator">Any navigator of the window.</param>
@@ -632,7 +612,22 @@ public static class NavigatorExtensions
         navigator = navigator ?? throw new ArgumentNullException(nameof(navigator));
         target = target ?? throw new ArgumentNullException(nameof(target));
 
-        var root = navigator.RootNavigator;
+        return await ShowRouteAsync(navigator.RootNavigator, initiator, target, historyMode, mode, isAnnounced: true);
+    }
+
+    /// <summary>
+    /// Navigates to a whole route. A navigation that does more than show the route announces itself, and then the route
+    /// is not announced.
+    /// </summary>
+    private static async ValueTask<NavigationResponse> ShowRouteAsync(
+        Navigator root,
+        object initiator,
+        Routing.Route target,
+        HistoryMode historyMode,
+        NavigationMode mode,
+        bool isAnnounced
+    )
+    {
         if (target.Segments.IsEmpty)
             return new NavigationFailedResponse(root.ActualRoute, root) { Mode = mode, Errors = ["A route without segments names no page to show"] };
 
@@ -676,26 +671,31 @@ public static class NavigatorExtensions
         var hasNoRegion = changed >= chain.Count || chain[changed] is IDialogNavigator;
         var start = hasNoRegion ? chain[Math.Max(changed - 1, 0)] : chain[changed];
 
+        ValueTask<NavigationResponse> Retry() => root.NavigateToAsync(initiator, target, historyMode, NavigationMode.Refresh);
+        NavigationFailedResponse Failed(string error)
+         => new(root.ActualRoute, root) { Mode = mode, Errors = [error], RequestedRoute = target, Retry = Retry };
+
         // Closing the dialogs and showing the rest are one navigation, also when only dialogs close: the change is
         // announced once, after both
         return await root.RunAsNavigationAsync(historyMode, mode, async navigation =>
         {
             // A region that is emptied shows the target, which no page of a navigation is asked about. A dialog that is
             // closed is gone also when the page behind it is refused, so the rules are asked before it closes
-            if (extra is not null || (dialogs.Count > 0 && !tail.IsEmpty))
-            {
-                var rules = await root.IsAllowedToNavigateAsync(target);
-                if (!rules.IsAllowed)
-                    return new NavigationDeniedResponse(root.ActualRoute, root, rules.Reasons)
-                    {
-                        Mode = mode,
-                        Errors = rules.Reasons,
-                        RequestedRoute = target
-                    };
-            }
+            var rules = extra is not null || (dialogs.Count > 0 && !tail.IsEmpty)
+                ? await root.IsAllowedToNavigateAsync(target)
+                : null;
 
-            // The user went back or forward while the rules were asked
+            // The user went back or forward while the rules were asked, so what they answered does not matter any more
             if (navigation.IsSuperseded) return new NavigationSupersededResponse(target, root) { Mode = mode };
+
+            if (rules is { IsAllowed: false })
+                return new NavigationDeniedResponse(root.ActualRoute, root, rules.Reasons)
+                {
+                    Mode = mode,
+                    Errors = rules.Reasons,
+                    RequestedRoute = target,
+                    Retry = Retry
+                };
 
             foreach (var dialog in dialogs)
             {
@@ -718,24 +718,16 @@ public static class NavigatorExtensions
                     return isEmptied switch
                     {
                         true => new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode },
-                        false => new NavigationFailedResponse(root.ActualRoute, root)
-                        {
-                            Mode = mode,
-                            Errors = [$"The region that shows '{extra.Route.ToPath()}' cannot be emptied to show '{target.ToPath()}'"]
-                        },
+                        false => Failed($"The region that shows '{extra.Route.ToPath()}' cannot be emptied to show '{target.ToPath()}'"),
                         null => new NavigationSupersededResponse(target, root) { Mode = mode }
                     };
                 }
 
                 if (hasNoRegion && !tail[0].IsDialog)
-                    return new NavigationFailedResponse(root.ActualRoute, root)
-                    {
-                        Mode = mode,
-                        Errors = [$"The page '{start.Route.ToPath()}' has no region to show '{tail[0].Segment.Name}'"]
-                    };
+                    return Failed($"The page '{start.Route.ToPath()}' has no region to show '{tail[0].Segment.Name}'");
 
                 var data = changed == 0 ? target.Data : target.Data.SharedWith(chain[changed - 1].Route, tail);
-                return await start.NavigateRouteAsync(initiator, new Routing.Route(tail, data), historyMode, mode);
+                return await NavigateSegmentsAsync(navigation, start, initiator, new Routing.Route(tail, data), historyMode, mode);
             }
 
             NavigationResponse? response = null;
@@ -756,7 +748,7 @@ public static class NavigatorExtensions
                     }
                 }
             }
-        });
+        }, announced: isAnnounced ? target : null);
     }
 
     /// <summary>
@@ -768,13 +760,18 @@ public static class NavigatorExtensions
     /// <param name="mode">How the navigation was started.</param>
     /// <param name="steps">The steps, which get the navigation and give its response.</param>
     /// <param name="supersedes">Whether the navigations that have not ended are given up.</param>
+    /// <param name="announced">
+    /// The route whose start and end <see cref="INavigationStatus"/> announces, or <see langword="null"/> if the steps
+    /// announce what they navigate, or navigate nothing.
+    /// </param>
     /// <returns>The response of the steps.</returns>
     internal static async ValueTask<NavigationResponse> RunAsNavigationAsync(
         this Navigator navigator,
         HistoryMode historyMode,
         NavigationMode mode,
         Func<RouteNavigation, ValueTask<NavigationResponse>> steps,
-        bool supersedes = false
+        bool supersedes = false,
+        Routing.Route? announced = null
     )
     {
         var root = navigator.RootNavigator;
@@ -783,6 +780,9 @@ public static class NavigatorExtensions
         Exception? error = null;
         try
         {
+            // Inside the try, so that a listener that fails does not leave the navigation open: an open navigation
+            // keeps the history and the announcements of every route after it waiting for it
+            if (announced is not null) navigator.RaiseNavigationStarted(announced);
             response = await steps(navigation);
             return response;
         }
@@ -793,8 +793,15 @@ public static class NavigatorExtensions
         }
         finally
         {
-            response ??= new NavigationFailedResponse(root.ActualRoute, root) { Mode = mode, Error = error };
-            await navigation.CompleteAsync(response);
+            response ??= new NavigationFailedResponse(announced ?? root.ActualRoute, navigator) { Mode = mode, Error = error };
+            try
+            {
+                if (announced is not null) navigator.RaiseNavigationCompleted(response);
+            }
+            finally
+            {
+                await navigation.CompleteAsync(response);
+            }
         }
     }
 
@@ -848,7 +855,7 @@ public static class NavigatorExtensions
         // the move: whoever listens sees the entry of the page that is shown
         return await root.RunAsNavigationAsync(HistoryMode.Skip, mode, async navigation =>
         {
-            var response = await root.NavigateToAsync(initiator, entry.Route, HistoryMode.Skip, mode);
+            var response = await ShowRouteAsync(root, initiator, entry.Route, HistoryMode.Skip, mode, isAnnounced: false);
             // A later move gave this one up, so the position is its business
             if (navigation.IsSuperseded) return new NavigationSupersededResponse(entry.Route, root) { Mode = mode };
 
@@ -873,7 +880,7 @@ public static class NavigatorExtensions
             }
 
             return response;
-        }, supersedes: true);
+        }, supersedes: true, announced: entry.Route);
     }
 
     private static ValueTask<NavigationResponse> RetryEntryAsync(this Navigator root, object initiator, long id, NavigationMode mode)
