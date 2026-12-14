@@ -310,7 +310,8 @@ public class DataGatingTests
         var response = await navigation;
 
         var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the failure of the attempt that the page would read.");
-        Assert.AreEqual("The second attempt failed", failed.Error?.Message, "Expected the error of the last attempt.");
+        Assert.IsNotNull(failed.Error, "Expected the failure of the load to be reported.");
+        Assert.AreEqual("The second attempt failed", failed.Error.Message, "Expected the error of the last attempt.");
     }
 
     [TestMethod]

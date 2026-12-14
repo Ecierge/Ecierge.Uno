@@ -113,9 +113,8 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
                 return;
             }
 
-            // A route of one segment, so that the selection is announced and recorded like any other navigation
-            // and the segments below it keep what they show
-            await this.NavigateRouteAsync(s, Routing.Route.Empty.Add(segment));
+            // The selection is announced and recorded like any other navigation
+            await this.NavigateSelectedAsync(s, segment);
         };
     }
 
