@@ -312,4 +312,49 @@ public class DataGatingTests
         var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the failure of the attempt that the page would read.");
         Assert.AreEqual("The second attempt failed", failed.Error?.Message, "Expected the error of the last attempt.");
     }
+
+    [TestMethod]
+    public async Task A_page_shown_below_the_pages_that_stay_must_share_their_entity()
+    {
+        var server = new BuildingServer();
+        using var host = TestRoutes.CreateHost(server);
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var shown = host.Root.ActualRoute.Data[BuildingInfo];
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Building/b1/Assets"));
+
+        Assert.IsTrue(response.Success, "Expected the page to open.");
+        Assert.AreSame(shown, host.Root.ActualRoute.Data[BuildingInfo], "Expected the page to get the handle of the building page that stayed.");
+        Assert.ContainsSingle(server.Requests, "Expected the building not to be loaded again.");
+    }
+
+    [TestMethod]
+    [DataRow("b1", true, DisplayName = "the dialog has the building of the page")]
+    [DataRow("b2", false, DisplayName = "the dialog has another building")]
+    public async Task A_dialog_that_uses_the_name_of_the_data_of_the_page_must_get_its_own_value(string dialogBuilding, bool isShared)
+    {
+        using var host = NavigationTestHost.Create(
+            (views, data, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                data.Register<BuildingMap>();
+                routes.Register((v, d) => [
+                    new NameSegment(
+                        "Building",
+                        v[typeof(PageView)],
+                        new DataSegment(BuildingInfo, d[typeof(Building)], true, new NameSegment("Menu", v[typeof(PageView)], isDefault: true))),
+                    new DialogSegment("Edit", v[typeof(PageView)], new DataSegment(BuildingInfo, d[typeof(Building)]))
+                ]);
+            },
+            services => services.AddSingleton(new BuildingServer()));
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var shown = host.Root.ActualRoute.Data[BuildingInfo];
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Building/b1/Menu/!Edit/" + dialogBuilding));
+
+        Assert.IsTrue(response.Success, "Expected the dialog to open.");
+        var edited = Assert.IsInstanceOfType<INavigationEntity>(host.Root.ActualRoute.Data[BuildingInfo], "Expected the handle of the building of the dialog.");
+        Assert.AreEqual(dialogBuilding, edited.Primitive, "Expected the building that the route gives the dialog.");
+        Assert.AreEqual(isShared, ReferenceEquals(shown, edited), "Expected the handle of the page only for the same building.");
+    }
 }
