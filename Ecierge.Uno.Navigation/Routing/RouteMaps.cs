@@ -91,7 +91,9 @@ namespace Ecierge.Uno.Navigation
         /// <exception cref="ArgumentException">
         /// The data segment of this segment or of a default segment below is mandatory and the data of the route has no value for it.
         /// </exception>
-        /// <exception cref="InvalidOperationException">The data segment has no data map.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// The data segment has no data map and the value is not text, so it cannot be written in a route.
+        /// </exception>
         public Routing.Route BuildDefaultRoute(IServiceProvider serviceProvider, object? data = null)
         {
             var list = new List<RouteSegmentInstance> {
@@ -107,15 +109,18 @@ namespace Ecierge.Uno.Navigation
                 // The data is the value of the segment, or the data of a whole route that has a value for the segment
                 if (data is not null && (data is not INavigationData given || given.ContainsKey(dataSegment.Name)))
                 {
-                    // The route holds the handle of the entity, which is loaded when somebody needs the entity
-                    var dataMap = (INavigationDataMap)serviceProvider.GetRequiredService(
-                        dataSegment.DataMap ?? throw new InvalidOperationException($"The data segment '{dataSegment.Name}' has no data map.")
-                    );
-                    var entity = data is INavigationData navData
-                        ? dataMap.GetEntity(navData, dataSegment.Name)
-                        : dataMap.CreateEntity(data);
-                    navigationData = navigationData.SetItem(dataSegment.Name, entity);
-                    list.Add(new DataSegmentInstance(dataSegment, entity.Primitive, null));
+                    // A value that is given alone goes to where the data of a whole route has it
+                    if (data is not INavigationData)
+                    {
+                        navigationData = navigationData.SetItem(
+                            dataSegment.Name,
+                            dataSegment.DataMap is { } mapType
+                                ? ((INavigationDataMap)serviceProvider.GetRequiredService(mapType)).CreateEntity(data)
+                                : data
+                        );
+                    }
+
+                    navigationData = AppendValue(dataSegment, serviceProvider, list, navigationData);
                     AddDefaults(dataSegment);
                 }
                 else if (dataSegment.IsMandatory)
@@ -172,12 +177,7 @@ namespace Ecierge.Uno.Navigation
                     if (!data.ContainsKey(dataSegment.Name))
                         return (data, dataSegment.IsMandatory ? owner : null);
 
-                    var map = (INavigationDataMap)serviceProvider.GetRequiredService(
-                        dataSegment.DataMap ?? throw new InvalidOperationException($"The data segment '{dataSegment.Name}' has no data map.")
-                    );
-                    var entity = map.GetEntity(data, dataSegment.Name);
-                    data = data.SetItem(dataSegment.Name, entity);
-                    steps.Add(new DataSegmentInstance(dataSegment, entity.Primitive, null));
+                    data = AppendValue(dataSegment, serviceProvider, steps, data);
                     segment = dataSegment;
                 }
                 else if (defaultOf(segment) is { } defaultSegment)
@@ -190,6 +190,41 @@ namespace Ecierge.Uno.Navigation
                     return (data, null);
                 }
             }
+        }
+
+        /// <summary>
+        /// Adds the step of a data segment to a route with the value that the data of the route holds for it.
+        /// </summary>
+        /// <param name="dataSegment">The data segment, which the data holds a value for.</param>
+        /// <param name="serviceProvider">The services, which give the data map of the segment.</param>
+        /// <param name="steps">The steps of the route, to which the value is added.</param>
+        /// <param name="data">The data of the route.</param>
+        /// <returns>
+        /// The data of the route. It holds the handle of the entity, which is loaded when somebody needs the entity, or
+        /// the text as it is when the segment has no data map.
+        /// </returns>
+        /// <exception cref="InvalidOperationException">
+        /// The data segment has no data map and the value is not text, so it cannot be written in a route.
+        /// </exception>
+        internal static INavigationData AppendValue(
+            DataSegment dataSegment,
+            IServiceProvider serviceProvider,
+            List<RouteSegmentInstance> steps,
+            INavigationData data
+        )
+        {
+            if (dataSegment.DataMap is not { } mapType)
+            {
+                var text = data[dataSegment.Name] as string
+                    ?? throw new InvalidOperationException($"The data segment '{dataSegment.Name}' has no data map, so its value has to be text.");
+                steps.Add(new DataSegmentInstance(dataSegment, text, null));
+                return data;
+            }
+
+            var map = (INavigationDataMap)serviceProvider.GetRequiredService(mapType);
+            var entity = map.GetEntity(data, dataSegment.Name);
+            steps.Add(new DataSegmentInstance(dataSegment, entity.Primitive, null));
+            return data.SetItem(dataSegment.Name, entity);
         }
     }
 
