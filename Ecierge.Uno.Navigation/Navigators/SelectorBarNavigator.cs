@@ -15,7 +15,6 @@ using RouteProperties = Ecierge.Uno.Navigation.Route;
 /// </summary>
 internal class SelectorBarNavigator : SelectorNavigator<SelectorBar>
 {
-    private bool isFirstNavigation = true;
     protected string navigatedName = string.Empty;
     protected SelectorBarItem? navigatedItem = null;
 
@@ -41,17 +40,8 @@ internal class SelectorBarNavigator : SelectorNavigator<SelectorBar>
                 }
             }
 
-            if (isFirstNavigation)
-            {
-                isFirstNavigation = false;
-                _ = this.NavigateLocalSegmentAsync(s, segment);
-            }
-            else
-            {
-                // A route of one segment, so that the selection is announced and recorded like any other navigation
-                // and the segments below it keep what they show
-                await this.NavigateRouteAsync(s, Routing.Route.Empty.Add(segment));
-            }
+            // The selection is announced and recorded like any other navigation
+            await this.NavigateSelectedAsync(s, segment);
         };
     }
 

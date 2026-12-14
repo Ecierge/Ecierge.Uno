@@ -1009,6 +1009,52 @@ public static class NavigatorExtensions
     }
 
     /// <summary>
+    /// Navigates to the segment of the item that the user selected, and to the default pages below it when the region
+    /// inside the item shows no page.
+    /// </summary>
+    /// <remarks>
+    /// The item is navigated alone first: an item that was selected before can still have its region with the pages
+    /// that the user left there, and these stay.
+    /// </remarks>
+    /// <param name="selector">The navigator of the selector.</param>
+    /// <param name="initiator">The object that starts the navigation.</param>
+    /// <param name="segment">The segment of the item.</param>
+    /// <returns>The response of the navigation, which is one for the item and the pages below it.</returns>
+    internal static ValueTask<NavigationResponse> NavigateSelectedAsync(this Navigator selector, object initiator, NameSegment segment)
+    {
+        const HistoryMode historyMode = HistoryMode.Push;
+        const NavigationMode mode = NavigationMode.New;
+        var item = Routing.Route.Empty.Add(segment);
+        return selector.RunAsNavigationAsync(historyMode, mode, async navigation =>
+        {
+            var response = await NavigateSegmentsAsync(navigation, selector, initiator, item, historyMode, mode);
+            if (!response.Success
+                || selector.ChildNavigator is not { } content
+                || (selector.Route.IsPrefixOf(content.Route) && content.Route.Segments.Length > selector.Route.Segments.Length)
+                || DefaultPagesBelow(segment, selector) is not { } defaultPages)
+                return response;
+
+            return await NavigateSegmentsAsync(navigation, content, initiator, defaultPages, historyMode, mode);
+        }, announced: item);
+    }
+
+    /// <summary>
+    /// Gets the route of the default pages below the segment, relative to its region, or <see langword="null"/> if it
+    /// has none or one of them needs data that the route of the navigator does not have.
+    /// </summary>
+    private static Routing.Route? DefaultPagesBelow(NameSegment segment, Navigator navigator)
+    {
+        // The pages below a value are not shown without it, and an item is selected without one
+        if (segment.HasData) return null;
+
+        var steps = new List<RouteSegmentInstance>();
+        var (data, missing) = NameSegment.AppendDefaultSegments(
+            segment, parent => parent.Nested.FirstOrDefault(s => s.IsDefault), navigator.ServiceProvider, steps, navigator.Route.Data
+        );
+        return missing is not null || steps.Count == 0 ? null : new Routing.Route(steps.ToImmutableArray(), data);
+    }
+
+    /// <summary>
     /// Navigates to a dialog.
     /// </summary>
     /// <param name="navigator">The navigator that the dialog is requested through.</param>

@@ -120,7 +120,17 @@ internal sealed class FakeSelectorNavigator(IServiceProvider serviceProvider) : 
 
     public string Selected { get; private set; } = string.Empty;
 
+    /// <summary>
+    /// Gets or sets the name of the page that the region inside the selected item still shows, as a region that was
+    /// kept while another item was selected.
+    /// </summary>
+    public string? KeptPage { get; set; }
+
     protected override string SelectedName => Selected;
+
+    /// <summary>Does what a selector does when the user selects the item of a segment.</summary>
+    public ValueTask<NavigationResponse> SelectByUserAsync(string name)
+     => this.NavigateSelectedAsync(this, Region.Segment.Nested.Single(segment => segment.Name == name));
 
     protected override NavigationResult SelectItem(NavigationRequest request)
     {
@@ -136,14 +146,13 @@ internal sealed class FakeSelectorNavigator(IServiceProvider serviceProvider) : 
         return true;
     }
 
-    protected override ValueTask WaitForVisualTree()
+    protected override async ValueTask WaitForVisualTree()
     {
-        if (Route.LastNamedSegment?.NameSegment is { } segment && plan.ChildNavigatorType(segment) is { } navigatorType)
-        {
-            Scope.CreateScope(this, segment, navigatorType);
-        }
+        if (Route.LastNamedSegment?.NameSegment is not { } segment || plan.ChildNavigatorType(segment) is not { } navigatorType) return;
 
-        return ValueTask.CompletedTask;
+        var content = Scope.CreateScope(this, segment, navigatorType).Region.Navigator;
+        if (KeptPage is { } page && segment.Nested.FirstOrDefault(nested => nested.Name == page) is { } kept)
+            await content.NavigateAsync(new NameSegmentNavigationRequest(this, kept, Routing.Route.Empty.Add(kept)));
     }
 }
 
