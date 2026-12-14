@@ -3,6 +3,7 @@ namespace Ecierge.Uno.Navigation.Navigators;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 
 using Ecierge.Uno.Navigation;
@@ -66,43 +67,99 @@ public class ByNameNavigationViewItemSelector : ItemSelector<NavigationView>
 internal static class NavigationViewBackButton
 {
     /// <summary>
-    /// The button goes back in the history of the window and is enabled while there is a page to go back to.
+    /// The connection of every view. A view gets another navigator when its region is attached again, and the button
+    /// of a view that kept the connection of the old one would go back twice for one click.
+    /// </summary>
+    private static readonly ConditionalWeakTable<NavigationView, Connection> Connections = new();
+
+    /// <summary>
+    /// The button goes back in the history of the window and is enabled while there is a page to go back to. The
+    /// connection that the view had before is removed.
     /// </summary>
     /// <param name="navigator">The navigator of the region of the view.</param>
     /// <param name="target">The view.</param>
     public static void Attach(Navigator navigator, NavigationView target)
     {
-        var journal = navigator.Journal;
-        var dispatcher = navigator.Dispatcher;
-        // The journal lives as long as the window, and the view only as long as its shell, so the journal must not keep it
-        var view = new WeakReference<NavigationView>(target);
-        target.IsBackEnabled = journal.CanGoBack;
+        Detach(target);
+        Connections.Add(target, new Connection(navigator, target));
+    }
 
-        void OnJournalChanged(object? sender, JournalChangedEventArgs e)
+    /// <summary>
+    /// Removes the connection of the view, whose region is detached.
+    /// </summary>
+    /// <param name="target">The view.</param>
+    public static void Detach(NavigationView target)
+    {
+        if (!Connections.TryGetValue(target, out var connection)) return;
+
+        Connections.Remove(target);
+        connection.Dispose();
+    }
+
+    /// <summary>
+    /// The handler of the button and what keeps the button enabled.
+    /// </summary>
+    private sealed class Connection : IDisposable
+    {
+        private readonly Navigator navigator;
+        private readonly NavigationView target;
+        private readonly JournalTracking tracking;
+        private bool isDisposed;
+
+        /// <summary>
+        /// Connects the view.
+        /// </summary>
+        /// <param name="navigator">The navigator of the region of the view.</param>
+        /// <param name="target">The view.</param>
+        public Connection(Navigator navigator, NavigationView target)
         {
-            if (!view.TryGetTarget(out _))
+            this.navigator = navigator;
+            this.target = target;
+            target.BackRequested += OnBackRequested;
+            tracking = Follow(navigator.Journal, navigator.Dispatcher, new WeakReference<Connection>(this));
+        }
+
+        /// <summary>
+        /// Removes the handler and stops following the history.
+        /// </summary>
+        public void Dispose()
+        {
+            if (isDisposed) return;
+
+            isDisposed = true;
+            target.BackRequested -= OnBackRequested;
+            tracking.Dispose();
+        }
+
+        /// <summary>
+        /// Follows the history. The journal lives as long as the window, and the view only as long as its shell, so
+        /// the journal keeps only a weak reference to the connection, which keeps the view.
+        /// </summary>
+        private static JournalTracking Follow(NavigationJournal journal, INavigationDispatcher dispatcher, WeakReference<Connection> connection)
+        {
+            void Update()
             {
-                journal.Changed -= OnJournalChanged;
-                return;
+                if (connection.TryGetTarget(out var current)) current.UpdateButton();
             }
 
-            dispatcher.TryEnqueue(DispatcherQueuePriority.Normal, () =>
+            return new JournalTracking(journal, () =>
             {
-                if (view.TryGetTarget(out var current)) current.IsBackEnabled = journal.CanGoBack;
+                if (dispatcher.HasThreadAccess) Update();
+                else dispatcher.TryEnqueue(DispatcherQueuePriority.Normal, Update);
             });
         }
 
-        journal.Changed += OnJournalChanged;
-        // Subscribed in another method: a lambda here would share its closure with OnJournalChanged and so let the
-        // journal keep the navigator, and with it the view
-        GoBackOnRequest(navigator, target);
-    }
-
-    private static void GoBackOnRequest(Navigator navigator, NavigationView target)
-     => target.BackRequested += async (sender, _) => await navigator.HandleEventAsync(nameof(target.BackRequested), async () =>
+        private void UpdateButton()
         {
-            if (navigator.Journal.CanGoBack) await navigator.GoBackAsync(sender);
-        });
+            if (!isDisposed) target.IsBackEnabled = navigator.Journal.CanGoBack;
+        }
+
+        private async void OnBackRequested(NavigationView sender, NavigationViewBackRequestedEventArgs args)
+         => await navigator.HandleEventAsync(nameof(NavigationView.BackRequested), async () =>
+            {
+                if (navigator.Journal.CanGoBack) await navigator.GoBackAsync(sender);
+            });
+    }
 }
 
 /// <summary>

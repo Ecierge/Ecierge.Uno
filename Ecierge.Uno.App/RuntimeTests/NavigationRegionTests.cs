@@ -9,6 +9,8 @@ using Ecierge.Uno.Navigation;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Markup;
@@ -622,21 +624,13 @@ public sealed class NavigationRegionTests
 
         await UIHelper.WaitForIdle();
         var button = FindDescendant<Button>(view, "NavigationViewBackButton") ?? throw new InvalidOperationException("The view has no back button.");
-        return await CountNavigationsAsync(tree, () => ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke());
-    }
-
-    /// <summary>
-    /// Runs the action and gives the number of the navigations that it has started.
-    /// </summary>
-    private static async Task<int> CountNavigationsAsync(TestTree tree, Action action)
-    {
-        var status = tree.RootRegion.Navigator.ServiceProvider.GetRequiredService<INavigationStatus>();
+        var status = navigator.ServiceProvider.GetRequiredService<INavigationStatus>();
         var started = 0;
         void OnStarted(object? sender, object route) => started++;
         status.NavigationStarted += OnStarted;
         try
         {
-            action();
+            ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
             await Task.Delay(200);
             await UIHelper.WaitForIdle();
         }
@@ -646,27 +640,6 @@ public sealed class NavigationRegionTests
         }
 
         return started;
-    }
-
-    /// <summary>
-    /// Takes the content out of the host and waits until it is unloaded.
-    /// </summary>
-    private static async Task RemoveFromHostAsync(TestTree tree, FrameworkElement content)
-    {
-        var unloaded = new TaskCompletionSource();
-        void OnUnloaded(object sender, RoutedEventArgs e) => unloaded.TrySetResult();
-        content.Unloaded += OnUnloaded;
-        try
-        {
-            tree.Host.Content = null;
-            await unloaded.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        }
-        finally
-        {
-            content.Unloaded -= OnUnloaded;
-        }
-
-        await UIHelper.WaitForIdle();
     }
 
     private sealed record TestTree(ContentControl Root, Region RootRegion, StackPanel Panel, ContentControl Host);

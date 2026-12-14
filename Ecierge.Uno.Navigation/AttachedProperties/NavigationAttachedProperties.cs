@@ -124,7 +124,12 @@ public static class Navigation
         }
     }
 
-    public static void DetachRegion([NotNull] this FrameworkElement element) => element.ResetNavigationRegion();
+    public static void DetachRegion([NotNull] this FrameworkElement element)
+    {
+        // Before the region is looked up: a region nested below can have put its mark on the element
+        if (element is NavigationView view) NavigationViewBackButton.Detach(view);
+        element.ResetNavigationRegion();
+    }
 
     #endregion NavigationInfo
 
