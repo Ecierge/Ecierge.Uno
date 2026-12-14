@@ -205,7 +205,7 @@ public static class NavigatorExtensions
                     {
                         // The handle that the routes above already hold is shared when the value is the same
                         var map = (INavigationDataMap)navigator.ServiceProvider.GetRequiredService(mapType);
-                        data = data.SetItem(value.Name, map.GetOrCreateEntity(data.AsSeenBy(value), value.Name, primitive));
+                        data = data.SetItem(value.Name, map.GetOrCreateEntity(data.AsSeenBy(value, navigator.ServiceProvider), value.Name, primitive));
                     }
                     else
                     {
