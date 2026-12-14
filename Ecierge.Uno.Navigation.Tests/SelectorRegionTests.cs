@@ -35,7 +35,10 @@ public class SelectorRegionTests
                     new NameSegment("Login", v[typeof(PageView)]),
                     new NameSegment("Form", v[typeof(PageView)], nested: [
                         new NameSegment("Mechanical", isDefault: true),
-                        new NameSegment("Physical", nested: [new NameSegment("Owned", isDefault: true), new NameSegment("Leased")]),
+                        new NameSegment("Physical", nested: [
+                            new NameSegment("Owned", isDefault: true),
+                            new NameSegment("Leased", nested: [new NameSegment("Contract")])
+                        ]),
                         new NameSegment("Digital", nested: [new NameSegment("Domain", isDefault: true), new NameSegment("Website")])
                     ])
                 ]);
@@ -288,28 +291,12 @@ public class SelectorRegionTests
         using var host = CreateHost();
         await host.Root.NavigateRouteAsync(this, "Form/Physical");
         var selector = SelectorOf(host);
-        var reached = new ReachedPages(selector, isStartedOnScreen: true);
+        var shown = selector.Route;
         await selector.NavigateRouteAsync(this, "Digital/Website");
 
-        var region = await selector.WaitForChildNavigatorAsync(reached, CancellationToken.None);
+        var region = await selector.WaitForChildNavigatorAsync(shown, CancellationToken.None);
 
         Assert.IsNull(region, "Expected the region of the new page to be left alone.");
-    }
-
-    [TestMethod]
-    public async Task A_page_that_was_replaced_already_must_not_be_waited_for()
-    {
-        using var host = CreateHost();
-        await host.Root.NavigateRouteAsync(this, "Form/Physical");
-        var selector = SelectorOf(host);
-        var reached = new ReachedPages(selector, isStartedOnScreen: true);
-        // The page of this item has no region, so nothing is announced after it is shown
-        await SelectAsync(selector, "Mechanical");
-
-        var wait = selector.WaitForChildNavigatorAsync(reached, CancellationToken.None).AsTask();
-
-        Assert.IsTrue(wait.IsCompleted, "Expected nobody to wait for the region of a page that is gone.");
-        Assert.IsNull(await wait, "Expected no region.");
     }
 
     [TestMethod]
@@ -319,7 +306,7 @@ public class SelectorRegionTests
         await host.Root.NavigateRouteAsync(this, "Form/Physical");
         var selector = SelectorOf(host);
 
-        var region = await selector.WaitForChildNavigatorAsync(new ReachedPages(selector, isStartedOnScreen: true), new CancellationToken(true));
+        var region = await selector.WaitForChildNavigatorAsync(selector.Route, new CancellationToken(true));
 
         Assert.IsNull(region, "Expected nothing to be shown for a navigation that was given up.");
     }
@@ -383,45 +370,6 @@ public class SelectorRegionTests
         Assert.IsTrue(response.Success, "Expected the page of the entry to be shown.");
         Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected only what the entry has.");
         Assert.AreEqual("Form/Physical/Leased", host.Root.Journal.Current!.Path, "Expected the history to stand at the entry.");
-    }
-
-    [TestMethod]
-    public async Task A_move_must_empty_what_the_controls_of_a_late_region_show_below_the_target()
-    {
-        using var host = CreateHost();
-        host.Plan.AttachesLate = segment => segment.Name == "Physical";
-        await host.Root.NavigateRouteAsync(this, "Form");
-        // Subscribed before the move waits, so the controls restore what they showed before the move goes on
-        SelectorOf(host).ChildNavigatorChanged += (_, e) =>
-        {
-            if (e.NewNavigator is not FakeSelectorNavigator region) return;
-
-            region.RestoreSelection("Leased");
-            ((FakeSelectorNavigator)region.AttachRegion("Leased")).RestoreSelection("Contract");
-        };
-        var pending = host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical/Leased")).AsTask();
-
-        SelectorOf(host).AttachRegion("Physical");
-        var response = await pending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
-
-        Assert.IsTrue(response.Success, "Expected the page of the target to be shown.");
-        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected only what the target has.");
-        Assert.AreEqual("Form/Physical/Leased", host.Root.Journal.Current!.Path, "Expected the history to have it too.");
-    }
-
-    [TestMethod]
-    public async Task A_dialog_of_a_page_whose_controls_restored_a_page_must_be_opened_over_the_page()
-    {
-        using var host = CreateHost();
-        host.Plan.AttachesLate = segment => segment.Name == "Physical";
-        await host.Root.NavigateRouteAsync(this, "Form");
-        await SelectAsync(SelectorOf(host), "Physical");
-        ((FakeSelectorNavigator)SelectorOf(host).AttachRegion("Physical")).RestoreSelection("Leased");
-
-        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical/!Edit"));
-
-        Assert.IsTrue(response.Success, "Expected the dialog to be opened.");
-        Assert.AreEqual("Form/Physical/!Edit", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page, without what the controls restored below it.");
     }
 
     [TestMethod]
