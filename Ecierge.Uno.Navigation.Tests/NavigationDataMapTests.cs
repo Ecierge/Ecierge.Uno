@@ -27,6 +27,8 @@ public class NavigationDataMapTests
 
     private const string HallName = "HallInfo";
 
+    private const string HallTextName = "HallText";
+
     [ImplicitKeys(IsEnabled = false)]
     private sealed record Room(string BuildingId, string Id);
 
@@ -56,6 +58,7 @@ public class NavigationDataMapTests
                 views.Register(new ViewMap<PageView>());
                 data.Register<BuildingMap>();
                 data.Register<RoomMap>();
+                data.Register<HallNameMap>();
                 routes.Register((v, d) => [
                     new NameSegment(
                         "Building",
@@ -69,8 +72,11 @@ public class NavigationDataMapTests
                                 "Reports",
                                 v[typeof(PageView)],
                                 nested: [new NameSegment("Report", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])) { IsDefault = true }]),
-                            new NameSegment("Hall", v[typeof(PageView)], new DataSegment(HallName, d[typeof(Room)])))),
-                    new DialogSegment("EditRoom", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)]))
+                            new NameSegment("Hall", v[typeof(PageView)], new DataSegment(HallName, d[typeof(Room)])),
+                            new NameSegment("HallText", v[typeof(PageView)], new DataSegment(HallTextName, d[typeof(string)])))),
+                    new DialogSegment("EditRoom", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])),
+                    new DialogSegment("EditBuilding", v[typeof(PageView)], new DataSegment(Name, d[typeof(Building)])),
+                    new DialogSegment("Note", v[typeof(PageView)], new DataSegment("NoteInfo", d[typeof(Room)]))
                 ]);
             },
             services =>
@@ -501,6 +507,92 @@ public class NavigationDataMapTests
         Assert.ThrowsExactly<NotSupportedException>(() => map.GetEntity(data, Name), "Expected no handle of nothing.");
         Assert.ThrowsExactly<NotSupportedException>(() => map.GetEntityTask(data, Name), "Expected no task of nothing.");
         Assert.ThrowsExactly<NotSupportedException>(() => map.GetStringValue(data, Name), "Expected no value of nothing.");
+    }
+
+    [TestMethod]
+    [DataRow("b1", true)]
+    [DataRow("b2", false)]
+    public void A_parent_that_was_given_as_an_entity_must_be_compared_by_its_value(string buildingId, bool isShared)
+    {
+        using var host = CreateRoomHost([]);
+        var segment = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["Building"].DataSegment!["Room"];
+        var given = DataWith(new Building("b1", "Hall")).Add(RoomName, "r1");
+        var first = segment.BuildDefaultRoute(host.Services, given);
+
+        Assert.IsTrue(host.Root.TryResolveRoute($"Building/{buildingId}/Room/r1", first.Data, out var second, out _), "Expected the route to be read.");
+
+        Assert.AreEqual(isShared, ReferenceEquals(first.Data[RoomName], second.Route.Data[RoomName]), "Expected the handle to be shared only inside the same building.");
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task The_loader_must_get_the_handle_of_a_parent_that_was_given_as_something_else(bool asEntity)
+    {
+        using var host = CreateRoomHost([]);
+        var segment = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["Building"].DataSegment!["Room"];
+        var given = DataWith(asEntity ? new Building("b1", "Hall") : "b1").Add(RoomName, "r1");
+
+        var route = segment.BuildDefaultRoute(host.Services, given);
+        var room = await ((NavigationEntity<Room>)route.Data[RoomName]).GetAsync();
+
+        Assert.AreEqual("b1", room.BuildingId, "Expected the loader to find the handle of the building.");
+        Assert.AreSame(given[Name], route.Data[Name], "Expected the route to hold what was given.");
+    }
+
+    [TestMethod]
+    public async Task A_handle_under_a_parent_whose_value_is_not_known_must_not_be_reused()
+    {
+        using var host = CreateRoomHost([]);
+        var segment = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["Building"].DataSegment!["Room"];
+        var given = DataWith(new TaskCompletionSource<Building>().Task).Add(RoomName, "r1");
+        var first = segment.BuildDefaultRoute(host.Services, given);
+
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b2/Room/r1", first.Data, out var second, out _), "Expected the route to be read.");
+        var room = await ((NavigationEntity<Room>)second.Route.Data[RoomName]).GetAsync();
+
+        Assert.AreEqual("b2", room.BuildingId, "Expected the room of the building that the route names.");
+    }
+
+    [TestMethod]
+    public void A_loaded_text_given_outside_the_pages_must_not_be_requested_inside_a_parent()
+    {
+        using var host = CreateRoomHost([]);
+        var segment = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["Building"].DataSegment!["HallText"];
+        var outside = segment.BuildDefaultRoute(host.Services, new HallNameMap().CreateLoadedEntity("Hall h1", NavigationData.Empty));
+
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/HallText/h1", outside.Data, out var inside, out _), "Expected the route to be read.");
+        var hall = (NavigationEntity<string>)inside.Route.Data[HallTextName];
+
+        Assert.AreEqual("h1", hall.Primitive, "Expected the value that the route names.");
+        Assert.IsTrue(hall.IsLoaded, "Expected the text that was given to be kept.");
+        Assert.IsTrue(hall.Context!.ContainsKey(Name), "Expected a reload to look in the building that the route names.");
+    }
+
+    [TestMethod]
+    [DataRow("EditRoom", RoomName)]
+    [DataRow("Note", "NoteInfo")]
+    public async Task A_handle_of_a_dialog_made_outside_the_pages_must_be_made_again_over_a_page(string dialog, string name)
+    {
+        using var host = CreateRoomHost([]);
+        var segment = host.Services.GetRequiredService<IRouteRegistry>().RootSegment[dialog];
+        var outside = segment.BuildDefaultRoute(host.Services, "r1");
+
+        Assert.IsTrue(host.Root.TryResolveRoute($"Building/b1/!{dialog}/r1", outside.Data, out var inside, out _), "Expected the route to be read.");
+        var room = await ((NavigationEntity<Room>)inside.Route.Data[name]).GetAsync();
+
+        Assert.AreEqual("b1", room.BuildingId, "Expected the room to be looked for in the building that the dialog is opened over.");
+    }
+
+    [TestMethod]
+    public void A_dialog_must_share_the_handle_of_a_page_above_the_one_that_it_is_opened_over()
+    {
+        using var host = CreateRoomHost([]);
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/Room/r1", null, out var page, out _), "Expected the route to be read.");
+
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/Room/r1/!EditBuilding/b1", page.Route.Data, out var dialog, out _), "Expected the route to be read.");
+
+        Assert.AreSame(page.Route.Data[Name], dialog.Route.Data[Name], "Expected a page below the building not to make its handle unfit.");
     }
 
     [TestMethod]
