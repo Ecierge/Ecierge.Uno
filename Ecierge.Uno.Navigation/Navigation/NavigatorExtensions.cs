@@ -483,10 +483,13 @@ public static class NavigatorExtensions
                     {
                         loading = entity.LoadAsync();
                         navigator.RaiseEntityLoading(entity, loading);
-                        await loading;
+                        // Not thrown here: a failure counts only when nothing replaced the attempt
+                        await loading.ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
                     }
                     // A reload that started meanwhile replaced the attempt, and the pages read the new one
-                    while (!navigation.IsSuperseded && !entity.IsLoaded && !ReferenceEquals(entity.LoadTask, loading));
+                    while (Left() is null && !entity.IsLoaded && !ReferenceEquals(entity.LoadTask, loading));
+
+                    if (!entity.IsLoaded) await loading;
                 }
 #pragma warning disable CA1031 // Do not catch general exception types
                 catch (Exception ex)
