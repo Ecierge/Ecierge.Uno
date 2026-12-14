@@ -734,7 +734,8 @@ public static class NavigatorExtensions
                         Errors = [$"The page '{start.Route.ToPath()}' has no region to show '{tail[0].Segment.Name}'"]
                     };
 
-                return await start.NavigateRouteAsync(initiator, new Routing.Route(tail, target.Data), historyMode, mode);
+                var data = changed == 0 ? target.Data : target.Data.SharedWith(chain[changed - 1].Route, tail);
+                return await start.NavigateRouteAsync(initiator, new Routing.Route(tail, data), historyMode, mode);
             }
 
             NavigationResponse? response = null;

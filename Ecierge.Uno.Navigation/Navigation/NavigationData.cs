@@ -242,6 +242,33 @@ internal static class RouteExtensions
         ? data
         : data.SetItem(segment.Name, primitive);
 
+    /// <summary>
+    /// Gives the pages that are shown below other pages the values of the data segments that those pages have, so that
+    /// all of them share one handle of an entity: a route that was read again has handles of its own.
+    /// </summary>
+    /// <param name="data">The data of the route that the pages belong to.</param>
+    /// <param name="shown">The route of the pages that stay, which the route starts with.</param>
+    /// <param name="rest">
+    /// The steps of the pages that are shown below. A dialog among them can use the name of the data of a page for
+    /// another value, and then it keeps its own.
+    /// </param>
+    /// <returns>The data with the values of the pages that stay.</returns>
+    internal static INavigationData SharedWith(this INavigationData data, Routing.Route shown, ImmutableArray<RouteSegmentInstance> rest)
+    {
+        var values = rest.OfType<DataSegmentInstance>().ToList();
+        foreach (var step in shown.Segments.OfType<DataSegmentInstance>())
+        {
+            var name = step.DataSegment.Name;
+            var isTaken = values.Any(
+                other => string.Equals(other.DataSegment.Name, name, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(other.Primitive, step.Primitive, StringComparison.OrdinalIgnoreCase)
+            );
+            if (!isTaken && shown.Data.TryGetValue(name, out var value)) data = data.SetItem(name, value);
+        }
+
+        return data;
+    }
+
     private static bool HoldsHandleOf(INavigationData data, string name, string primitive)
      => data.TryGetValue(name, out var value)
         && value is INavigationEntity entity
