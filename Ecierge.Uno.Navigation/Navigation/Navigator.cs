@@ -125,9 +125,16 @@ public abstract class Navigator
     public event EventHandler<NavigatorChangedEventArgs>? ChildNavigatorChanged;
 
     /// <summary>
-    /// Raised when the navigator has shown a page, after its <see cref="Route"/> was set.
+    /// Raised when the navigator has shown a page or has been emptied, after its <see cref="Route"/> was set.
     /// </summary>
-    internal event EventHandler? PageShown;
+    internal event EventHandler? ShownPageChanged;
+
+    /// <summary>
+    /// Gets a value that tells whether the region shows what it showed when its page was hidden, and no navigation has
+    /// shown a page in it since. A move to a whole route empties what such a region and the regions inside it show
+    /// below the route.
+    /// </summary>
+    internal bool IsRestored { get; set; }
 
     /// <summary>
     /// Takes the navigator of a region that was just attached inside the content of this region.
@@ -399,6 +406,7 @@ public abstract class Navigator
             if (!result.IsSkipped)
             {
                 Content = result.Result;
+                IsRestored = false;
             }
 
             // The page that the region records now, which a newer navigation may replace while the view loads
@@ -416,7 +424,7 @@ public abstract class Navigator
             if (!isRecorded) return result;
 
             if (!result.IsSkipped) FindChildNavigator(request.NameSegment);
-            PageShown?.Invoke(this, EventArgs.Empty);
+            ShownPageChanged?.Invoke(this, EventArgs.Empty);
             try
             {
                 // The view is a control, which is read on the thread of the user interface only
@@ -584,7 +592,9 @@ public abstract class Navigator
         RequestedRoute = Routing.Route.Empty;
         // What was shown is gone, so nobody asks it to load its data again
         Content = null;
+        IsRestored = false;
         Target?.ClearNestedSegmentName();
+        ShownPageChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
@@ -669,43 +679,50 @@ public abstract class Navigator
     /// <param name="superseded">Ends the wait when the navigation is given up.</param>
     /// <returns>
     /// The navigator of the region, or <see langword="null"/> if the page has attached none in
-    /// <see cref="NavigationOptions.RegionTimeout"/>, another page has replaced it or the navigation was given up.
+    /// <see cref="NavigationOptions.RegionTimeout"/>, another page has replaced it, the region was emptied or the
+    /// navigation was given up.
     /// </returns>
     internal async ValueTask<Navigator?> WaitForChildNavigatorAsync(Routing.Route shown, CancellationToken superseded)
     {
-        if (ChildNavigator is { } attached) return attached;
-
-        // Continues later than the events: the region that is announced is not attached to its control yet
-        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void OnChildNavigatorChanged(object? sender, NavigatorChangedEventArgs e)
+        if (ChildNavigator is null)
         {
-            if (ChildNavigator is not null) ended.TrySetResult();
-        }
-        void OnPageShown(object? sender, EventArgs e)
-        {
-            if (!IsShowing(shown)) ended.TrySetResult();
-        }
-
-        ChildNavigatorChanged += OnChildNavigatorChanged;
-        for (var current = this; current is not null; current = current.Parent) current.PageShown += OnPageShown;
-        try
-        {
-            if (ChildNavigator is null)
+            // Continues later than the events: the region that is announced is not attached to its control yet
+            var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnChildNavigatorChanged(object? sender, NavigatorChangedEventArgs e)
             {
-                var timeout = ServiceProvider.GetRequiredService<IOptions<NavigationOptions>>().Value.RegionTimeout;
-                var timeProvider = ServiceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
-                await ended.Task
-                    .WaitAsync(timeout, timeProvider, superseded)
-                    .ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+                if (ChildNavigator is not null) ended.TrySetResult();
             }
-        }
-        finally
-        {
-            ChildNavigatorChanged -= OnChildNavigatorChanged;
-            for (var current = this; current is not null; current = current.Parent) current.PageShown -= OnPageShown;
+            void OnShownPageChanged(object? sender, EventArgs e)
+            {
+                if (!IsShowing(shown)) ended.TrySetResult();
+            }
+
+            ChildNavigatorChanged += OnChildNavigatorChanged;
+            for (var current = this; current is not null; current = current.Parent) current.ShownPageChanged += OnShownPageChanged;
+            try
+            {
+                if (ChildNavigator is null)
+                {
+                    var timeout = ServiceProvider.GetRequiredService<IOptions<NavigationOptions>>().Value.RegionTimeout;
+                    var timeProvider = ServiceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
+                    await ended.Task
+                        .WaitAsync(timeout, timeProvider, superseded)
+                        .ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+                }
+            }
+            finally
+            {
+                ChildNavigatorChanged -= OnChildNavigatorChanged;
+                for (var current = this; current is not null; current = current.Parent) current.ShownPageChanged -= OnShownPageChanged;
+            }
+
+            if (!IsShowing(shown)) return null;
         }
 
-        return IsShowing(shown) ? ChildNavigator : null;
+        // A region that was attached already can be the one of a page that replaced the page of the caller
+        return superseded.IsCancellationRequested || Route.CommonPrefixLength(shown) < shown.Segments.Length
+            ? null
+            : ChildNavigator;
     }
 
     /// <summary>
