@@ -112,6 +112,9 @@ public static class NavigationRegion
             }
             else
             {
+                // The region of the old segment marked the ancestors, so the new one would be nested inside it, and its
+                // navigator would still handle the control
+                if (oldValue is not null) element.DetachRegion();
                 element.AttachRegion(newValue);
                 element.Unloaded += OnUnloaded;
             }
