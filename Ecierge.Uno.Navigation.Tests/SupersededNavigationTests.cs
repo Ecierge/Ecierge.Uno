@@ -4,6 +4,7 @@ using Ecierge.Uno.Navigation;
 using Ecierge.Uno.Navigation.Tests.Doubles;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 /// <summary>
 /// Going back or forward while pages are still opening gives those navigations up.
@@ -97,5 +98,28 @@ public class SupersededNavigationTests
         Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the earlier move to be given up.");
         Assert.AreEqual(2, host.Root.Journal.CurrentIndex, "Expected the position of the later move.");
         Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page of the later move.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_while_the_rules_refuse_the_route_must_give_the_navigation_up()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var isHeld = false;
+        using var host = TestRoutes.CreateHost(
+            new BuildingServer(),
+            services => services
+                .RemoveAll<IAuthorizationService>()
+                .AddSingleton<IAuthorizationService>(new GatedAuthorizationService(route => isHeld && route.ToPath() == "Building/b1" ? rules.Task : null)));
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Login");
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        isHeld = true;
+        var pending = host.Root.NavigateToAsync(this, host.Root.ActualRoute.Take(2)).AsTask();
+
+        await host.Root.GoBackAsync(this);
+        rules.SetResult(false);
+        var response = await pending;
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected no refusal of a route that the user left.");
     }
 }
