@@ -197,7 +197,7 @@ internal static class RouteExtensions
 
     /// <summary>
     /// Makes sure that the data of the route holds the handle of the entity of every data segment of the route, shared
-    /// with the data that already holds one for the same value.
+    /// with the data that already holds one for the same value, or the value as text when the segment has no data map.
     /// </summary>
     /// <remarks>
     /// A step that carries the task of its entity, as <see cref="Routing.Route.Add(DataSegment, string, Task, INavigationData)"/>
@@ -212,7 +212,12 @@ internal static class RouteExtensions
         var data = route.Data;
         foreach (var step in route.Segments.OfType<DataSegmentInstance>())
         {
-            if (step.DataSegment.DataMap is not { } mapType) continue;
+            if (step.DataSegment.DataMap is not { } mapType)
+            {
+                data = data.WithPlainValue(step.DataSegment, step.Primitive);
+                continue;
+            }
+
             var map = (INavigationDataMap)serviceProvider.GetRequiredService(mapType);
             var name = step.DataSegment.Name;
             var entity = step.Data is { } task && GetTaskResultType(task) == map.EntityType && !HoldsHandleOf(data, name, step.Primitive)
@@ -223,6 +228,19 @@ internal static class RouteExtensions
 
         return ReferenceEquals(data, route.Data) ? route : route with { Data = data };
     }
+
+    /// <summary>
+    /// Adds the value of a data segment that has no data map, so that the pages find it in the data of the route as
+    /// text. Something else that the caller gave under the name of the segment, such as an object or a task, stays.
+    /// </summary>
+    /// <param name="data">The data of the route.</param>
+    /// <param name="segment">The data segment, which has no data map.</param>
+    /// <param name="primitive">The value of the segment in the route.</param>
+    /// <returns>The data with the value.</returns>
+    internal static INavigationData WithPlainValue(this INavigationData data, DataSegment segment, string primitive)
+     => data.TryGetValue(segment.Name, out var held) && (held is not string || held.Equals(primitive))
+        ? data
+        : data.SetItem(segment.Name, primitive);
 
     private static bool HoldsHandleOf(INavigationData data, string name, string primitive)
      => data.TryGetValue(name, out var value)

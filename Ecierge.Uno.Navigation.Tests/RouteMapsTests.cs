@@ -197,4 +197,108 @@ public class RouteMapsTests
             () => host.Root.ParseRoute("Reports"),
             "Expected a default page whose data is missing to be refused.");
     }
+
+    /// <summary>A page and a dialog whose value has no data map, so the route carries it as text.</summary>
+    private static NavigationTestHost CreateHostWithPlainValues()
+     => NavigationTestHost.Create(
+            (views, data, routes) =>
+            {
+                TestRoutes.Register(views, data, routes);
+                routes.Register((v, _) => [
+                    new NameSegment("Order", v[typeof(PageView)], new DataSegment("OrderNumber", null, true, new NameSegment("Lines", v[typeof(PageView)], isDefault: true))),
+                    new DialogSegment("Edit", v[typeof(PageView)], new DataSegment("id", null))
+                ]);
+            },
+            services => services.AddSingleton(new BuildingServer()));
+
+    [TestMethod]
+    public void A_dialog_after_a_segment_without_its_mandatory_value_must_be_refused()
+    {
+        using var host = CreateHostWithOptionalData();
+
+        var error = Assert.ThrowsExactly<MissingRouteDataException>(
+            () => host.Root.ParseRoute("Building/!AddAsset"),
+            "Expected the dialog not to be read as the value of the building.");
+
+        Assert.Contains(TestRoutes.BuildingData, error.Message, "Expected the message to name the data segment that has no value.");
+    }
+
+    [TestMethod]
+    public void A_dialog_after_a_segment_without_its_value_must_take_the_value_from_the_data()
+    {
+        using var host = CreateHostWithOptionalData();
+        var data = NavigationData.Empty.SetItem(TestRoutes.BuildingData, "b1");
+
+        var route = host.Root.ParseRoute("Building/!AddAsset", data);
+
+        Assert.AreEqual("Building/b1/!AddAsset", route.ToPath(), "Expected the value of the data before the dialog.");
+    }
+
+    [TestMethod]
+    public void A_dialog_after_a_segment_without_its_optional_value_must_be_read_as_a_dialog()
+    {
+        using var host = NavigationTestHost.Create(
+            (views, data, routes) =>
+            {
+                TestRoutes.Register(views, data, routes);
+                routes.Register((v, d) => [
+                    new NameSegment(Search, v[typeof(PageView)], new DataSegment(SearchBuilding, d[typeof(Building)], false, new DialogSegment("Filter", v[typeof(PageView)])))
+                ]);
+            },
+            services => services.AddSingleton(new BuildingServer()));
+
+        var route = host.Root.ParseRoute("Search/!Filter");
+
+        Assert.AreEqual("Search/!Filter", route.ToPath(), "Expected the dialog over the page that has no value.");
+        Assert.IsTrue(route.Segments[1].IsDialog, "Expected the step of the dialog, not a value.");
+    }
+
+    [TestMethod]
+    public void The_value_of_a_segment_without_a_data_map_must_be_in_the_data_of_the_route()
+    {
+        using var host = CreateHostWithPlainValues();
+
+        var route = host.Root.ParseRoute("Order/42");
+
+        Assert.AreEqual("Order/42/Lines", route.ToPath(), "Expected the value and the default page below it.");
+        Assert.AreEqual("42", route.Data["OrderNumber"], "Expected the pages below the value to find it in the data.");
+    }
+
+    [TestMethod]
+    [DataRow("!Edit", "id", "!Edit/42")]
+    [DataRow("Order", "OrderNumber", "Order/42/Lines")]
+    public void A_text_must_take_a_value_without_a_data_map_from_the_data(string text, string name, string expected)
+    {
+        using var host = CreateHostWithPlainValues();
+
+        var route = host.Root.ParseRoute(text, NavigationData.Empty.SetItem(name, "42"));
+
+        Assert.AreEqual(expected, route.ToPath(), "Expected the value of the data in the route.");
+    }
+
+    [TestMethod]
+    [DataRow("!Edit", "id", "!Edit/42")]
+    [DataRow("Order", "OrderNumber", "Order/42/Lines")]
+    public void BuildDefaultRoute_must_accept_text_as_the_value_of_a_segment_without_a_data_map(string segment, string name, string expected)
+    {
+        using var host = CreateHostWithPlainValues();
+        var owner = Segment(host, segment.TrimStart('!'));
+
+        var withValue = owner.BuildDefaultRoute(host.Services, "42");
+        var withData = owner.BuildDefaultRoute(host.Services, NavigationData.Empty.SetItem(name, "42"));
+
+        Assert.AreEqual(expected, withValue.ToPath(), "Expected the value itself in the route.");
+        Assert.AreEqual("42", withValue.Data[name], "Expected the value in the data of the route.");
+        Assert.AreEqual(expected, withData.ToPath(), "Expected the value of the data of a whole route.");
+    }
+
+    [TestMethod]
+    public void BuildDefaultRoute_must_refuse_another_value_of_a_segment_without_a_data_map()
+    {
+        using var host = CreateHostWithPlainValues();
+
+        Assert.ThrowsExactly<InvalidOperationException>(
+            () => Segment(host, "Order").BuildDefaultRoute(host.Services, new Building("b1", "Hall")),
+            "Expected a value that cannot be written in a route without a data map to be refused.");
+    }
 }

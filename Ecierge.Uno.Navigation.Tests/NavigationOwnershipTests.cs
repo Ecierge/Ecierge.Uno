@@ -357,4 +357,30 @@ public class NavigationOwnershipTests
         Assert.IsFalse(isFound, "Expected the value of another type not to count.");
         Assert.IsNull(value, "Expected no value.");
     }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "a route that was read from text")]
+    [DataRow(false, DisplayName = "a route that was put together")]
+    public async Task The_value_of_a_dialog_without_a_data_map_must_reach_the_page_inside_it(bool isText)
+    {
+        using var host = NavigationTestHost.Create(
+            (views, _, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                routes.Register((v, _) => [
+                    new DialogSegment("Edit", v[typeof(PageView)], new DataSegment("id", null, true, new NameSegment("Details", v[typeof(PageView)])))
+                ]);
+            });
+        var edit = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["Edit"];
+        var route = isText
+            ? host.Root.ParseRoute("!Edit/42/Details")
+            : Routing.Route.Empty.Add(edit.DataSegment!, "42").Add(edit.DataSegment!.Nested[0]);
+
+        var response = await host.Root.NavigateRouteAsync(this, route);
+
+        Assert.IsTrue(response.Success, "Expected the page inside the dialog to be shown.");
+        var (_, request) = Assert.ContainsSingle(host.Plan.Navigated);
+        Assert.IsTrue(request.Route.Data.TryGetValue("id", out var value), "Expected the page to find the value of the dialog.");
+        Assert.AreEqual("42", value, "Expected the value of the route.");
+    }
 }

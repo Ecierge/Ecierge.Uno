@@ -90,6 +90,39 @@ public static class NavigatorExtensions
         return null;
     }
 
+    /// <summary>
+    /// Completes a text that names a dialog where the value of a segment is expected: the value comes from the data of
+    /// the route, as that of the last segment of a text does. An optional value that the data does not have is left
+    /// out.
+    /// </summary>
+    private static bool TryAppendSkippedValue(
+        NameSegment owner,
+        DataSegment dataSegment,
+        IServiceProvider serviceProvider,
+        List<RouteSegmentInstance> instances,
+        ref INavigationData data,
+        [NotNullWhen(false)] out Exception? error
+    )
+    {
+        error = null;
+        if (!data.ContainsKey(dataSegment.Name))
+        {
+            if (dataSegment.IsMandatory) error = new MissingRouteDataException(owner);
+            return error is null;
+        }
+
+        try
+        {
+            data = NameSegment.AppendValue(dataSegment, serviceProvider, instances, data);
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException)
+        {
+            error = ex;
+            return false;
+        }
+    }
+
     private static bool TryParseSegments(
         Navigator navigator,
         IReadOnlyList<string> tokens,
@@ -110,13 +143,23 @@ public static class NavigatorExtensions
 
         foreach (var token in tokens)
         {
+            // A value writes a leading dialog qualifier as an escape, so the token is a dialog also where a value is
+            // expected
+            var isDialog = token.StartsWith(Qualifiers.Dialog, StringComparison.Ordinal);
+            if (isDialog && current is NameSegment { DataSegment: { } skipped } owner)
+            {
+                if (!TryAppendSkippedValue(owner, skipped, navigator.ServiceProvider, instances, ref data, out error)) return false;
+                // The dialogs of the pages below the value are offered by the page itself when the value is optional
+                current = skipped;
+            }
+
             RouteSegment? next;
             if (current is NameSegment { DataSegment: { } valueSegment })
             {
                 // The next is data: the token is its value
                 next = valueSegment;
             }
-            else if (token.StartsWith(Qualifiers.Dialog, StringComparison.Ordinal))
+            else if (isDialog)
             {
                 // The next is dialog: one of the segments that the text passed offers it, else a region around the
                 // navigator does. The pages of the text do not exist yet when a link is read, so the regions cannot
@@ -163,6 +206,10 @@ public static class NavigatorExtensions
                         // The handle that the routes above already hold is shared when the value is the same
                         var map = (INavigationDataMap)navigator.ServiceProvider.GetRequiredService(mapType);
                         data = data.SetItem(value.Name, map.GetOrCreateEntity(data, value.Name, primitive));
+                    }
+                    else
+                    {
+                        data = data.WithPlainValue(value, primitive);
                     }
 
                     instances.Add(new DataSegmentInstance(value, primitive, null));
