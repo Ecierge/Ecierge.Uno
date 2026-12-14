@@ -502,4 +502,31 @@ public class NavigationDataMapTests
         Assert.ThrowsExactly<NotSupportedException>(() => map.GetEntityTask(data, Name), "Expected no task of nothing.");
         Assert.ThrowsExactly<NotSupportedException>(() => map.GetStringValue(data, Name), "Expected no value of nothing.");
     }
+
+    [TestMethod]
+    public void Union_must_take_the_other_value_of_a_name_in_another_case()
+    {
+        var shown = DataWith(Map.CreateEntity("b1"));
+        var given = NavigationData.Empty.Add(Name.ToLowerInvariant(), Map.CreateEntity("b2"));
+
+        var union = shown.Union(given);
+
+        Assert.HasCount(1, union, "Expected one value of one name.");
+        Assert.AreSame(given[Name], union[Name], "Expected the value that is given to win.");
+    }
+
+    [TestMethod]
+    public async Task A_parent_given_in_another_case_must_win_over_the_one_that_is_shown()
+    {
+        using var host = CreateRoomHost([]);
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1", null, out var building, out _), "Expected the route to be read.");
+        await host.Root.NavigateRouteAsync(this, building.Route);
+        var segment = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["Building"].DataSegment!["Room"];
+        var given = NavigationData.Empty.Add(Name.ToLowerInvariant(), Map.CreateEntity("b2")).Add(RoomName, "r1");
+
+        var route = segment.BuildDefaultRoute(host.Root.LeafNavigator.ServiceProvider, given);
+        var room = await ((NavigationEntity<Room>)route.Data[RoomName]).GetAsync();
+
+        Assert.AreEqual("b2", room.BuildingId, "Expected the building that is given and not the one that is shown.");
+    }
 }

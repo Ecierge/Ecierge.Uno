@@ -100,12 +100,8 @@ public class NavigationData : INavigationData
     {
         if (other is null) return this;
 
-        var dictionary = new Dictionary<string, object>(data);
-        foreach (var pair in other)
-        {
-            dictionary[pair.Key] = pair.Value;
-        }
-        return new NavigationData(dictionary);
+        // The names are compared as this data compares them, so a name in another case replaces the value
+        return new NavigationData(data.SetItems(other));
     }
 
     IEnumerator IEnumerable.GetEnumerator() => ((IEnumerable)data).GetEnumerator();
