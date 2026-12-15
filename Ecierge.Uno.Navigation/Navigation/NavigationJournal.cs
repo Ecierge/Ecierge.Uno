@@ -154,7 +154,9 @@ public sealed class NavigationJournal
     public string SessionId { get; } = Guid.NewGuid().ToString("N");
 
     /// <summary>
-    /// Raised after the journal changed.
+    /// Raised after the journal changed. The changes are raised one after the other, in the order in which they were
+    /// made: a change that a listener makes meanwhile is raised once the listeners have been told of the change that
+    /// they are told of now.
     /// </summary>
     public event EventHandler<JournalChangedEventArgs>? Changed;
 
@@ -563,8 +565,6 @@ public sealed class NavigationJournal
 
             throw;
         }
-
-        failure?.Throw();
     }
 
     /// <summary>

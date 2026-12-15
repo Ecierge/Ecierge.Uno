@@ -589,6 +589,23 @@ public class BrowserHistorySyncTests
     }
 
     [TestMethod]
+    public void A_page_that_a_listener_records_while_another_page_is_announced_must_be_written_after_that_page()
+    {
+        var browser = new FakeBrowserHistory();
+        // It is told before the synchronization is, so the page of the listener is announced inside the announcement of B
+        journal.Changed += (_, e) =>
+        {
+            if (e.Entry?.Path == "B") journal.Record(RouteOf("C"), HistoryMode.Push);
+        };
+        using var sync = Start(browser);
+
+        Visit("A", "B");
+
+        Assert.AreSequenceEqual(new[] { "/A", "/B", "/C" }, browser.Paths, "Expected the pages in the order of the journal, so that Back and Forward lead where the journal does.");
+        Assert.AreEqual(2, browser.Index, "Expected the browser at the page that the listener recorded.");
+    }
+
+    [TestMethod]
     public void A_stopped_synchronization_must_not_touch_the_browser()
     {
         var browser = new FakeBrowserHistory();
