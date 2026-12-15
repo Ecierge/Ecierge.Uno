@@ -1,6 +1,7 @@
 namespace Ecierge.Uno.App.RuntimeTests;
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Input;
@@ -19,7 +20,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using global::Uno.UI.RuntimeTests;
 
 /// <summary>
-/// <see cref="SensitivePasswordBox"/> in a live tree: the reveal button that runs <see cref="SensitivePasswordBox.UnlockCommand"/> while the data is locked and shows or hides the value while it is unlocked, <see cref="SensitivePasswordBox.IsRevealAll"/>, <see cref="SensitivePasswordBox.CanView"/> and the value that goes both ways between the field and its inner password box.
+/// <see cref="SensitivePasswordBox"/> in a live tree: the reveal button that runs <see cref="SensitivePasswordBox.UnlockCommand"/> while the data is locked and shows or hides the value while it is unlocked, <see cref="SensitivePasswordBox.IsRevealAll"/>, <see cref="SensitivePasswordBox.CanView"/>, <see cref="SensitivePasswordBox.IsReadOnly"/> and the value that goes both ways between the field and its inner password box.
 /// </summary>
 /// <remarks>
 /// Every test loads the fields of a page that all show its sensitive data: the page sets the access of every field, the way a view model binds it to all of them. The reveal button is clicked through its automation peer.
@@ -286,6 +287,83 @@ public sealed class SensitivePasswordBoxTests
     }
 
     [TestMethod]
+    public async Task Value_entered_in_a_read_only_field_must_be_undone()
+    {
+        var page = await LoadPageAsync();
+        var field = page.Fields[0];
+        field.IsReadOnly = true;
+        var passwords = RecordPasswords(field);
+
+        PasswordBoxOf(field).Password = "Entered";
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual(Secret, PasswordBoxOf(field).Password, "The password box keeps what the user entered.");
+        Assert.AreEqual(Secret, field.Password);
+        Assert.IsEmpty(passwords, "A binding saw the entered value before it was undone.");
+    }
+
+    [TestMethod]
+    public async Task Value_cleared_in_a_read_only_field_must_be_undone()
+    {
+        var page = await LoadPageAsync();
+        var field = page.Fields[0];
+        field.IsReadOnly = true;
+
+        PasswordBoxOf(field).Password = string.Empty;
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual(Secret, PasswordBoxOf(field).Password, "The password box stays empty.");
+        Assert.AreEqual(Secret, field.Password);
+    }
+
+    [TestMethod]
+    public async Task Password_set_on_a_read_only_field_must_reach_the_password_box()
+    {
+        var page = await LoadPageAsync();
+        var field = page.Fields[0];
+        field.IsReadOnly = true;
+
+        field.Password = "Changed";
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual("Changed", PasswordBoxOf(field).Password);
+        Assert.AreEqual("Changed", field.Password);
+    }
+
+    [TestMethod]
+    public async Task Field_that_is_no_longer_read_only_must_take_the_entered_value()
+    {
+        var page = await LoadPageAsync();
+        var field = page.Fields[0];
+        field.IsReadOnly = true;
+        await UIHelper.WaitForIdle();
+
+        field.IsReadOnly = false;
+        PasswordBoxOf(field).Password = "Entered";
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual("Entered", field.Password);
+    }
+
+    [TestMethod]
+    public async Task Reveal_button_of_a_read_only_field_must_unlock_show_and_hide_the_value()
+    {
+        var page = await LoadPageAsync();
+        var field = page.Fields[0];
+        field.IsReadOnly = true;
+
+        await ClickAsync(RevealButtonOf(field));
+        await page.SetAccessAsync(SensitiveDataAccess.Unlocked);
+
+        Assert.AreEqual(1, page.UnlockRuns);
+        Assert.AreEqual(PasswordRevealMode.Visible, RevealModeOf(field));
+
+        await ClickAsync(RevealButtonOf(field));
+
+        Assert.AreEqual(PasswordRevealMode.Hidden, RevealModeOf(field));
+    }
+
+    [TestMethod]
     public async Task Replacing_the_template_of_the_password_box_must_hook_up_the_new_reveal_button()
     {
         var page = await LoadPageAsync();
@@ -393,6 +471,16 @@ public sealed class SensitivePasswordBoxTests
     {
         new ButtonAutomationPeer(button).Invoke();
         await UIHelper.WaitForIdle();
+    }
+
+    /// <summary>
+    /// Records every value that <see cref="SensitivePasswordBox.Password"/> takes from now on, as a two-way binding would see them.
+    /// </summary>
+    private static List<string> RecordPasswords(SensitivePasswordBox field)
+    {
+        var passwords = new List<string>();
+        field.RegisterPropertyChangedCallback(SensitivePasswordBox.PasswordProperty, (_, _) => passwords.Add(field.Password));
+        return passwords;
     }
 
     private static PasswordBox PasswordBoxOf(SensitivePasswordBox field) =>
