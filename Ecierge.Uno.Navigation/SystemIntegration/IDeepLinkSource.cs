@@ -26,5 +26,8 @@ public interface IDeepLinkSource
     /// Raised when a link reaches the application while it runs, for example when the user opens a second link on a
     /// platform that hands it to the running instance.
     /// </summary>
+    /// <remarks>
+    /// The event may be raised on any thread: the window that opens the link runs the navigation on its own thread.
+    /// </remarks>
     event EventHandler<Uri>? Received;
 }
