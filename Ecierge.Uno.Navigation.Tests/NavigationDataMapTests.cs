@@ -595,6 +595,23 @@ public class NavigationDataMapTests
         Assert.AreSame(page.Route.Data[Name], dialog.Route.Data[Name], "Expected a page below the building not to make its handle unfit.");
     }
 
+    /// <summary>
+    /// Gives the values of the handles that a handle keeps with the data of its route, and of the ones that they keep.
+    /// </summary>
+    private static IEnumerable<string> Kept(INavigationEntity handle)
+     => ((IRouteBoundEntity)handle).Context?.Values.OfType<INavigationEntity>().SelectMany(kept => Kept(kept).Prepend(kept.Primitive)) ?? [];
+
+    [TestMethod]
+    public void A_handle_of_a_dialog_must_not_keep_the_values_below_the_page_that_shows_its_entity()
+    {
+        using var host = CreateRoomHost([]);
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/Room/r1/!EditBuilding/b2", null, out var first, out _), "Expected the route to be read.");
+
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b2/Room/r2/!EditBuilding/b3", first.Route.Data, out var second, out _), "Expected the route to be read.");
+
+        Assert.IsEmpty(Kept((INavigationEntity)second.Route.Data[Name]), "Expected the building of the dialog to keep no room and no building of the routes before.");
+    }
+
     [TestMethod]
     public void Union_must_take_the_other_value_of_a_name_in_another_case()
     {
