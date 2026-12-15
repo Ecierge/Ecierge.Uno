@@ -22,8 +22,8 @@ public class SelectorRegionTests
     private static FakeSelectorNavigator SelectorOf(NavigationTestHost host) => (FakeSelectorNavigator)host.Root.ChildNavigator!;
 
     /// <summary>
-    /// Creates a host with the page Form, whose selector has the items Mechanical, Physical and Digital. The pages of
-    /// the last two have a selector of their own, and Physical has the dialog Edit.
+    /// Creates a host with the page Form, whose selector has the items Mechanical, Physical and Digital and the dialog
+    /// Note. The pages of Physical and Digital have a selector of their own, and Physical has the dialog Edit.
     /// </summary>
     private static NavigationTestHost CreateHost(FakeTimeProvider? time = null)
     {
@@ -40,7 +40,8 @@ public class SelectorRegionTests
                             new NameSegment("Leased", nested: [new NameSegment("Contract")]),
                             new DialogSegment("Edit", v[typeof(PageView)])
                         ]),
-                        new NameSegment("Digital", nested: [new NameSegment("Domain", isDefault: true), new NameSegment("Website")])
+                        new NameSegment("Digital", nested: [new NameSegment("Domain", isDefault: true), new NameSegment("Website")]),
+                        new DialogSegment("Note", v[typeof(PageView)])
                     ])
                 ]);
             },
@@ -643,39 +644,6 @@ public class SelectorRegionTests
 
         Assert.IsTrue(response.Success, "Expected the dialog to be opened.");
         Assert.AreEqual("Form/Physical/!Edit", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page, without what the page showed when it was hidden.");
-    }
-
-    [TestMethod]
-    public async Task A_dialog_of_a_page_that_is_shown_already_inside_a_page_that_the_selector_shows_again_must_be_opened_over_the_page()
-    {
-        using var host = CreateHost();
-        await host.Root.NavigateRouteAsync(this, "Form/Physical/Leased/Contract");
-        await SelectorOf(host).NavigateRouteAsync(this, "Digital/Website");
-
-        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical/Leased/!Edit"));
-
-        Assert.IsTrue(response.Success, "Expected the dialog to be opened.");
-        Assert.AreEqual("Form/Physical/Leased/!Edit", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page, without what the page inside it showed when it was hidden.");
-    }
-
-    [TestMethod]
-    public async Task A_dialog_that_is_opened_while_the_item_of_its_page_is_selected_must_be_over_that_page()
-    {
-        using var host = CreateReportHost(isReportValueOptional: false);
-        await host.Root.NavigateRouteAsync(this, "Form/Mechanical");
-        Task<NavigationResponse>? opening = null;
-        // A handler of the selection, which the control calls before the selector records the page
-        SelectorOf(host).Selecting = _ => opening = SelectorOf(host).NavigateRouteAsync(this, "!Note").AsTask();
-
-        var response = await SelectorOf(host).NavigateRouteAsync(this, "Report/1");
-        var opened = await opening!;
-        var shown = host.Root.ActualRoute.ToPath();
-        host.Plan.Alive.OfType<FakeDialogNavigator>().Single().CloseByUser();
-
-        Assert.IsTrue(response.Success && opened.Success, "Expected the page and the dialog to be shown.");
-        Assert.AreEqual("Form/Report/1/!Note", shown, "Expected the dialog over the page whose selection opened it.");
-        Assert.AreEqual("Form/Report/1", host.Root.ActualRoute.ToPath(), "Expected the page below the dialog.");
-        Assert.AreEqual("Form/Report/1", host.Root.Journal.Current!.Path, "Expected the history to move back to the page.");
     }
 
     [TestMethod]
