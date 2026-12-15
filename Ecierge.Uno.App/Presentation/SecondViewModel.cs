@@ -35,7 +35,9 @@ public sealed partial class SecondViewModel : ObservableObject, IRefreshable, ID
     public SecondViewModel(NavigationEntity<Entity> name)
     {
         entity = name;
-        RefreshCommand = new AsyncRelayCommand(() => entity.ReloadAsync());
+        // The page shows a load that fails, so the command does not throw the failure again on the thread of the user
+        // interface, where nobody would handle it
+        RefreshCommand = new AsyncRelayCommand(() => entity.ReloadAsync(), AsyncRelayCommandOptions.FlowExceptionsToTaskScheduler);
         // A reload, by this page or by anybody else, replaces the load that the page shows
         entity.Changed += OnEntityChanged;
         _ = ShowAsync();

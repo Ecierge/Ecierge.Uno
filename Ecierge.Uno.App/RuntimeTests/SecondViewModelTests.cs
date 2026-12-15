@@ -1,6 +1,8 @@
 namespace Ecierge.Uno.App.RuntimeTests;
 
+using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Ecierge.Uno.App.Models;
@@ -43,6 +45,63 @@ public sealed class SecondViewModelTests
 
         Assert.AreEqual("New name", page.Name, "Expected the entity of the reload.");
         Assert.AreNotEqual("Loading…", page.LoadedAt, "Expected the page to show that the entity has loaded.");
+    }
+
+    [TestMethod]
+    public void A_reload_that_fails_must_show_the_failure_and_throw_nothing_on_the_thread_of_the_page()
+    {
+        var loads = new List<TaskCompletionSource<Entity>>();
+        var context = new RecordingSynchronizationContext();
+        var previous = SynchronizationContext.Current;
+        // The command runs as on the thread of the user interface, whose context gets what the command throws
+        SynchronizationContext.SetSynchronizationContext(context);
+        try
+        {
+            using var page = ReloadWhileLoading(loads);
+
+            loads[1].SetException(new InvalidOperationException("The server is down"));
+            context.RunPosted();
+
+            Assert.IsEmpty(context.Thrown, "Expected the command not to throw the failure that the page shows, because nobody would handle it.");
+            Assert.AreEqual("Could not load: The server is down", page.LoadedAt, "Expected the page to show the failure.");
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+    }
+
+    /// <summary>
+    /// Keeps what is posted to it until the test runs it, and records what the posted work throws: on the thread of the
+    /// user interface that would be an exception that nobody handles.
+    /// </summary>
+    private sealed class RecordingSynchronizationContext : SynchronizationContext
+    {
+        private readonly Queue<(SendOrPostCallback Callback, object? State)> posted = new();
+
+        public List<Exception> Thrown { get; } = new();
+
+        public override void Post(SendOrPostCallback d, object? state) => posted.Enqueue((d, state));
+
+        public override void Send(SendOrPostCallback d, object? state) => d(state);
+
+        /// <summary>
+        /// Runs the work that was posted, also the work that it posts.
+        /// </summary>
+        public void RunPosted()
+        {
+            while (posted.TryDequeue(out var work))
+            {
+                try
+                {
+                    work.Callback(work.State);
+                }
+                catch (Exception ex)
+                {
+                    Thrown.Add(ex);
+                }
+            }
+        }
     }
 
     /// <summary>
