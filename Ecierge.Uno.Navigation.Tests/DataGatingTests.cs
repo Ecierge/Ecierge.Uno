@@ -93,6 +93,21 @@ public class DataGatingTests
     }
 
     [TestMethod]
+    public async Task A_failed_load_of_a_navigation_below_the_page_of_the_entity_must_give_the_route_from_the_root()
+    {
+        var server = new BuildingServer { IsDown = true };
+        using var host = TestRoutes.CreateHost(server);
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var layout = Layout(host);
+
+        var response = await layout.NavigateLocalSegmentAsync(this, "Assets");
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the page not to open without the building.");
+        Assert.AreEqual("Building/b1", failed.Route.ToPath(), "Expected the route up to the page that could not be created, as for a navigation from the root.");
+        Assert.AreEqual("Building/b1/Assets", failed.RequestedRoute!.ToPath(), "Expected the whole requested route.");
+    }
+
+    [TestMethod]
     public async Task A_failed_navigation_must_raise_NavigationFailed_after_NavigationFinished()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer { IsDown = true });
