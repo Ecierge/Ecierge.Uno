@@ -55,10 +55,10 @@ internal sealed class BrowserHistorySync : IDisposable
     private bool replaceNext = true;
 
     /// <summary>
-    /// Set while a move of the journal that follows the browser is announced, so that it is not written back to the
-    /// browser.
+    /// The move of the journal that follows the browser while it is announced, so that it is not written back to the
+    /// browser. A change that a listener makes meanwhile is written.
     /// </summary>
-    private bool isMirroring;
+    private JournalChangedEventArgs? mirrored;
 
     /// <summary>
     /// The move of the user whose page is being shown, or <see langword="null"/> when the browser and the journal are
@@ -142,7 +142,7 @@ internal sealed class BrowserHistorySync : IDisposable
 
     private void OnJournalChanged(object? sender, JournalChangedEventArgs e)
     {
-        if (isMirroring) return;
+        if (ReferenceEquals(e, mirrored)) return;
 
         switch (e.Change)
         {
@@ -235,7 +235,9 @@ internal sealed class BrowserHistorySync : IDisposable
     }
 
     /// <summary>
-    /// A move that the browser cannot make is not answered, and must not hold the writes back for ever.
+    /// A move that the browser cannot make is not answered, and must not hold the writes back for ever. The browser is
+    /// not where the writes were meant for, so they are dropped, and the journal starts anew with the page that it has,
+    /// which takes the place of the entry where the browser stayed.
     /// </summary>
     private async void GiveUpAfterTimeout(int move)
     {
@@ -244,7 +246,7 @@ internal sealed class BrowserHistorySync : IDisposable
 
         logger.LogWarning("The browser did not answer a move in the history in time");
         awaitedToken = null;
-        WriteDelayed();
+        RestoreAddress();
     }
 
     private async void OnPopState(object? sender, BrowserHistoryPopEventArgs e)
@@ -382,12 +384,18 @@ internal sealed class BrowserHistorySync : IDisposable
 
     /// <summary>
     /// A move that failed halfway may have replaced a part of the page, so the page of the journal is shown again. When
-    /// that fails too, the history records what is shown instead, so that the address names it.
+    /// that fails too, the history records what is shown instead, so that the address names it, unless a later
+    /// navigation gave the page up.
     /// </summary>
     private async Task RestorePageAsync(Routing.Route route, Func<bool> isLatest)
     {
-        var isRestored = await ShowAsync(() => navigation.RestoreAsync(route), route.ToPath()).ConfigureAwait(true);
-        if (isRestored || !isLatest()) return;
+        var outcome = RestoreOutcome.Failed;
+        var isRestored = await ShowAsync(
+            async () => (outcome = await navigation.RestoreAsync(route).ConfigureAwait(true)) == RestoreOutcome.Shown,
+            route.ToPath()
+        ).ConfigureAwait(true);
+        // A later navigation that gave the page up records what it shows itself
+        if (isRestored || outcome == RestoreOutcome.Superseded || !isLatest()) return;
 
         var shown = navigation.ShownRoute;
         if (!shown.Segments.IsEmpty) journal.RecordShown(shown, HistoryMode.Replace);
@@ -461,14 +469,14 @@ internal sealed class BrowserHistorySync : IDisposable
             return;
         }
 
-        isMirroring = true;
+        mirrored = moved;
         try
         {
             journal.Announce(moved);
         }
         finally
         {
-            isMirroring = false;
+            mirrored = null;
         }
 
         if (isAhead) RestoreAddress();

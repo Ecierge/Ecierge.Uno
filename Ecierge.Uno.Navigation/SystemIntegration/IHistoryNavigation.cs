@@ -58,14 +58,35 @@ internal interface IHistoryNavigation
     /// not changed.
     /// </summary>
     /// <param name="route">The route of the page.</param>
-    /// <returns><see langword="true"/> if the page is shown.</returns>
-    ValueTask<bool> RestoreAsync(Routing.Route route);
+    /// <returns>Whether the page is shown, could not be shown, or was given up for a later navigation.</returns>
+    ValueTask<RestoreOutcome> RestoreAsync(Routing.Route route);
 
     /// <summary>
     /// Gives up the navigations that are under way, because the user moved to an address that shows no page.
     /// </summary>
     /// <returns>A task that completes when they are given up.</returns>
     ValueTask GiveUpAsync();
+}
+
+/// <summary>
+/// What became of a page that the history showed again.
+/// </summary>
+internal enum RestoreOutcome
+{
+    /// <summary>
+    /// The page is shown.
+    /// </summary>
+    Shown,
+
+    /// <summary>
+    /// The page could not be shown.
+    /// </summary>
+    Failed,
+
+    /// <summary>
+    /// A later navigation gave the page up, and what is shown is its business.
+    /// </summary>
+    Superseded
 }
 
 /// <summary>
@@ -116,8 +137,13 @@ internal sealed class RootHistoryNavigation(Navigator root) : IHistoryNavigation
         : root.ActualRoute.WithoutDialog();
 
     /// <inheritdoc />
-    public async ValueTask<bool> RestoreAsync(Routing.Route route)
-     => (await root.NavigateToAsync(this, route, HistoryMode.Skip, NavigationMode.Refresh)).Success;
+    public async ValueTask<RestoreOutcome> RestoreAsync(Routing.Route route)
+     => await root.NavigateToAsync(this, route, HistoryMode.Skip, NavigationMode.Refresh) switch
+        {
+            { Success: true } => RestoreOutcome.Shown,
+            NavigationSupersededResponse => RestoreOutcome.Superseded,
+            _ => RestoreOutcome.Failed
+        };
 
     /// <inheritdoc />
     public async ValueTask GiveUpAsync()
