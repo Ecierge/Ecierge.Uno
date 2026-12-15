@@ -331,7 +331,7 @@ internal static class RouteExtensions
     /// that was shown before it in the same way, and so on, so only the values above the segment stay, and the values
     /// that no segment is named after. The place of a dialog among the segments does not tell the page that it is
     /// opened over, so the values of all the pages that it may be opened over stay for it, except the values of the
-    /// pages below a page that shows the entity of the dialog.
+    /// pages below a page that shows the entity of the dialog where the route has the pages above that page.
     /// </remarks>
     /// <param name="data">The data of the route.</param>
     /// <param name="segment">The data segment.</param>
@@ -343,7 +343,10 @@ internal static class RouteExtensions
 
         var parents = DataSegmentsAbove(segment).Reverse().ToList();
         var allPages = DataSegmentsOfPagesUnderDialog(segment).ToList();
-        var samePages = allPages.Where(page => nameComparer.Equals(page.Name, segment.Name)).ToList();
+        // A page that shows the entity of a dialog counts only where the route has the pages above it
+        var samePages = allPages
+            .Where(page => nameComparer.Equals(page.Name, segment.Name) && DataSegmentsAbove(page).All(parent => data.ContainsKey(parent.Name)))
+            .ToList();
         // The pages below a page that shows the entity of a dialog are not around the entity, as the ones below the
         // segment are not
         var pages = allPages

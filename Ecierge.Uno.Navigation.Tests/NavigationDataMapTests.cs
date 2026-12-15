@@ -29,6 +29,8 @@ public class NavigationDataMapTests
 
     private const string HallTextName = "HallText";
 
+    private const string WingName = "WingInfo";
+
     [ImplicitKeys(IsEnabled = false)]
     private sealed record Room(string BuildingId, string Id);
 
@@ -74,6 +76,7 @@ public class NavigationDataMapTests
                                 nested: [new NameSegment("Report", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])) { IsDefault = true }]),
                             new NameSegment("Hall", v[typeof(PageView)], new DataSegment(HallName, d[typeof(Room)])),
                             new NameSegment("HallText", v[typeof(PageView)], new DataSegment(HallTextName, d[typeof(string)])))),
+                    new NameSegment("Wing", v[typeof(PageView)], new DataSegment(WingName, d[typeof(Building)])),
                     new DialogSegment("EditRoom", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])),
                     new DialogSegment("EditBuilding", v[typeof(PageView)], new DataSegment(Name, d[typeof(Building)])),
                     new DialogSegment("Note", v[typeof(PageView)], new DataSegment("NoteInfo", d[typeof(Room)]))
@@ -582,6 +585,19 @@ public class NavigationDataMapTests
         var room = await ((NavigationEntity<Room>)inside.Route.Data[name]).GetAsync();
 
         Assert.AreEqual("b1", room.BuildingId, "Expected the room to be looked for in the building that the dialog is opened over.");
+    }
+
+    [TestMethod]
+    public void A_handle_of_a_dialog_made_outside_the_pages_must_get_the_values_of_a_page_that_does_not_show_its_entity()
+    {
+        using var host = CreateRoomHost([]);
+        var segment = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["EditRoom"];
+        var outside = segment.BuildDefaultRoute(host.Services, "r1");
+
+        Assert.IsTrue(host.Root.TryResolveRoute("Wing/w1/!EditRoom/r1", outside.Data, out var inside, out _), "Expected the route to be read.");
+        var room = (IRouteBoundEntity)inside.Route.Data[RoomName];
+
+        Assert.IsTrue(room.Context!.ContainsKey(WingName), "Expected the loader to get the wing that the dialog is opened over.");
     }
 
     [TestMethod]
