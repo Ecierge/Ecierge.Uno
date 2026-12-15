@@ -32,43 +32,7 @@ public static class NavigationRegion
         if (GetAttachForSegmentName((d as FrameworkElement)!) is not null)
             throw new InvalidOperationException("Cannot set AttachForSegmentName and Attach properties at the same time.");
 
-        bool isAttached = (bool)e.OldValue;
-        bool shouldAttach = (bool)d.GetValue(AttachProperty);
-
-        if (d is FrameworkElement element)
-        {
-            if (!element.IsLoaded)
-            {
-                if (shouldAttach && !isAttached)
-                    element.Loaded += OnLoaded;
-            }
-            else
-            {
-                if (shouldAttach && !isAttached)
-                {
-                    element.AttachRegion();
-                    element.Unloaded += OnUnloaded;
-                }
-                if (!shouldAttach && isAttached)
-                {
-                    element.DetachRegion();
-                }
-            }
-
-            void OnLoaded(object e, RoutedEventArgs args)
-            {
-                element.Loaded -= OnLoaded;
-                element.AttachRegion();
-                element.Unloaded += OnUnloaded;
-            }
-
-            void OnUnloaded(object e, RoutedEventArgs args)
-            {
-                element.Unloaded -= OnUnloaded;
-                element.DetachRegion();
-            }
-        }
-
+        if (d is FrameworkElement element) FollowLoading(element);
     }
 
     #endregion Attach
@@ -101,41 +65,66 @@ public static class NavigationRegion
         if (GetAttach((d as FrameworkElement)!))
             throw new InvalidOperationException("Cannot set AttachForSegmentName and Attach properties at the same time.");
 
-        string oldValue = (string)e.OldValue;
-        string newValue = (string)d.GetValue(AttachForSegmentNameProperty);
-
-        if (d is FrameworkElement element)
-        {
-            if (!element.IsLoaded)
-            {
-                element.Loaded += OnLoaded;
-            }
-            else
-            {
-                // The region of the old segment marked the ancestors, so the new one would be nested inside it, and its
-                // navigator would still handle the control
-                if (oldValue is not null) element.DetachRegion();
-                element.AttachRegion(newValue);
-                element.Unloaded += OnUnloaded;
-            }
-
-            void OnLoaded(object e, RoutedEventArgs args)
-            {
-                element.Loaded -= OnLoaded;
-                element.AttachRegion(newValue);
-                element.Unloaded += OnUnloaded;
-            }
-
-            void OnUnloaded(object e, RoutedEventArgs args)
-            {
-                element.Unloaded -= OnUnloaded;
-                element.DetachRegion();
-            }
-        }
-
+        if (d is FrameworkElement element) FollowLoading(element);
     }
 
     #endregion AttachForSegmentName
+
+    #region Loading
+
+    /// <summary>
+    /// Attaches the region that <see cref="AttachProperty"/> or <see cref="AttachForSegmentNameProperty"/> asks for in
+    /// place of the region that the element has, and keeps it attached while the element is loaded: an element that
+    /// leaves the visual tree and comes back gets a region again.
+    /// </summary>
+    /// <param name="element">The element whose property changed.</param>
+    private static void FollowLoading(FrameworkElement element)
+    {
+        element.Loaded -= OnRegionElementLoaded;
+        element.Unloaded -= OnRegionElementUnloaded;
+
+        // The region of the old segment marked the ancestors, so the new one would be nested inside it
+        DetachOwnRegion(element);
+        if (!GetAttach(element) && GetAttachForSegmentName(element) is null) return;
+
+        if (element.IsLoaded) AttachRequestedRegion(element);
+        element.Loaded += OnRegionElementLoaded;
+        element.Unloaded += OnRegionElementUnloaded;
+    }
+
+    private static void OnRegionElementLoaded(object sender, RoutedEventArgs e)
+    {
+        var element = (FrameworkElement)sender;
+        // WinUI raises the event again for an element that is put back before its late Unloaded, which keeps its region
+        if (!HasOwnRegion(element)) AttachRequestedRegion(element);
+    }
+
+    private static void OnRegionElementUnloaded(object sender, RoutedEventArgs e)
+    {
+        var element = (FrameworkElement)sender;
+        // WinUI raises the event late: an element that was taken out of the tree and put back is loaded already
+        if (!element.IsLoaded) DetachOwnRegion(element);
+    }
+
+    private static void AttachRequestedRegion(FrameworkElement element)
+    {
+        if (GetAttachForSegmentName(element) is { } segmentName) element.AttachRegion(segmentName);
+        else element.AttachRegion();
+    }
+
+    /// <summary>
+    /// Detaches the region of the element, if the element is the control of it. The element can also hold the region
+    /// of an ancestor that a lookup has found, which is not its own.
+    /// </summary>
+    /// <param name="element">The element.</param>
+    private static void DetachOwnRegion(FrameworkElement element)
+    {
+        if (HasOwnRegion(element)) element.DetachRegion();
+    }
+
+    private static bool HasOwnRegion(FrameworkElement element) => ReferenceEquals(element.GetNavigationRegion()?.Target, element);
+
+    #endregion Loading
 
     #region IsBoundary
 
