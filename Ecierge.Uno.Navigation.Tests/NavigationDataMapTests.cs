@@ -53,7 +53,12 @@ public class NavigationDataMapTests
 
     private INavigationData RouteOfBuilding(string buildingId) => DataWith(Map.CreateEntity(buildingId));
 
-    private NavigationTestHost CreateRoomHost(List<string> requests)
+    /// <summary>
+    /// Creates a host with a building and its rooms and halls, a wing, and the dialogs that edit a room or a building.
+    /// </summary>
+    /// <param name="requests">Collects the rooms that the map of the rooms loads.</param>
+    /// <param name="inShell">Puts the pages in the region of the page Shell, as an application puts them in its shell.</param>
+    private NavigationTestHost CreateRoomHost(List<string> requests, bool inShell = false)
      => NavigationTestHost.Create(
             (views, data, routes) =>
             {
@@ -61,26 +66,32 @@ public class NavigationDataMapTests
                 data.Register<BuildingMap>();
                 data.Register<RoomMap>();
                 data.Register<HallNameMap>();
-                routes.Register((v, d) => [
-                    new NameSegment(
-                        "Building",
-                        v[typeof(PageView)],
-                        new DataSegment(
-                            Name,
-                            d[typeof(Building)],
-                            true,
-                            new NameSegment("Room", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])),
-                            new NameSegment(
-                                "Reports",
-                                v[typeof(PageView)],
-                                nested: [new NameSegment("Report", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])) { IsDefault = true }]),
-                            new NameSegment("Hall", v[typeof(PageView)], new DataSegment(HallName, d[typeof(Room)])),
-                            new NameSegment("HallText", v[typeof(PageView)], new DataSegment(HallTextName, d[typeof(string)])))),
-                    new NameSegment("Wing", v[typeof(PageView)], new DataSegment(WingName, d[typeof(Building)])),
-                    new DialogSegment("EditRoom", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])),
-                    new DialogSegment("EditBuilding", v[typeof(PageView)], new DataSegment(Name, d[typeof(Building)])),
-                    new DialogSegment("Note", v[typeof(PageView)], new DataSegment("NoteInfo", d[typeof(Room)]))
-                ]);
+                routes.Register((v, d) =>
+                {
+                    NameSegment[] pages = [
+                        new NameSegment(
+                            "Building",
+                            v[typeof(PageView)],
+                            new DataSegment(
+                                Name,
+                                d[typeof(Building)],
+                                true,
+                                new NameSegment("Room", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])),
+                                new NameSegment(
+                                    "Reports",
+                                    v[typeof(PageView)],
+                                    nested: [new NameSegment("Report", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])) { IsDefault = true }]),
+                                new NameSegment("Hall", v[typeof(PageView)], new DataSegment(HallName, d[typeof(Room)])),
+                                new NameSegment("HallText", v[typeof(PageView)], new DataSegment(HallTextName, d[typeof(string)])))),
+                        new NameSegment("Wing", v[typeof(PageView)], new DataSegment(WingName, d[typeof(Building)]))
+                    ];
+                    return [
+                        .. inShell ? [new NameSegment("Shell", v[typeof(PageView)], nested: [.. pages])] : pages,
+                        new DialogSegment("EditRoom", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])),
+                        new DialogSegment("EditBuilding", v[typeof(PageView)], new DataSegment(Name, d[typeof(Building)])),
+                        new DialogSegment("Note", v[typeof(PageView)], new DataSegment("NoteInfo", d[typeof(Room)]))
+                    ];
+                });
             },
             services =>
             {
@@ -164,6 +175,22 @@ public class NavigationDataMapTests
 
         Assert.AreEqual("b1", room.BuildingId, "Expected the room to be looked for in the building that is shown.");
         Assert.IsFalse(route.Data.ContainsKey(Name), "Expected the route to hold only what was given.");
+    }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "the shell holds the building that its region showed before")]
+    [DataRow(false, DisplayName = "the shell holds no building")]
+    public async Task A_dialog_requested_through_a_shell_must_get_the_building_that_the_region_of_the_shell_shows(bool isShownBefore)
+    {
+        using var host = CreateRoomHost([], inShell: true);
+        await host.Root.NavigateRouteAsync(this, isShownBefore ? "Shell/Building/b1" : "Shell");
+        await host.Root.ChildNavigator!.NavigateRouteAsync(this, "Building/b2");
+
+        var response = await host.Root.NavigateDialogSegmentAsync(this, "EditRoom", "r1");
+        var room = await ((NavigationEntity<Room>)host.Root.ActualRoute.Data[RoomName]).GetAsync();
+
+        Assert.IsTrue(response.Success, "Expected the dialog to open.");
+        Assert.AreEqual("b2", room.BuildingId, "Expected the room to be looked for in the building that the dialog is opened over.");
     }
 
     [TestMethod]
