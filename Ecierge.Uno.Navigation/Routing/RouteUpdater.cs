@@ -311,7 +311,8 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
 
         /// <summary>
         /// The navigation that decides what the overlapping navigations do to the history: the one that started first,
-        /// also after it has ended, or the oldest of the others once it is abandoned as stale.
+        /// also after it has ended, or the oldest of the others once it is abandoned as stale. It is
+        /// <see langword="null"/> once what they did is recorded, so that the next navigation that starts decides.
         /// </summary>
         public RouteNavigation? Owner;
 
