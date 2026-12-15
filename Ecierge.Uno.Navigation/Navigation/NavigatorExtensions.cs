@@ -887,6 +887,24 @@ public static class NavigatorExtensions
                 };
             }
 
+            // A selector shows a page again with everything that the page showed when it was hidden, which can go
+            // further than the target. A dialog over the page gives that back when it closes, also the region that the
+            // page attached and filled while the dialog was open
+            async ValueTask<NavigationResponse?> EmptyKeptAsync()
+            {
+                var isKept = false;
+                for (var region = root.ChildNavigator; region is not null; region = region.ChildNavigator)
+                {
+                    isKept |= region.IsRestored;
+                    if (isKept
+                        && region.Route.Segments.Length > target.Segments.Length
+                        && region.Route.CommonPrefixLength(target) == target.Segments.Length)
+                        return await EmptyAsync(region);
+                }
+
+                return null;
+            }
+
             async ValueTask<NavigationResponse> ShowRestAsync()
             {
                 // The user went back or forward while the dialogs closed
@@ -895,7 +913,7 @@ public static class NavigatorExtensions
                 if (tail.IsEmpty)
                 {
                     return extra is null
-                        ? new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode }
+                        ? await EmptyKeptAsync() ?? new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode }
                         : await EmptyAsync(extra);
                 }
 
@@ -920,19 +938,7 @@ public static class NavigatorExtensions
                 var rest = await NavigateSegmentsAsync(navigation, current, initiator, new Routing.Route(tail, data) { Given = target.Given }, historyMode, mode);
                 if (!rest.Success) return rest;
 
-                // A selector shows a page again with everything that the page showed when it was hidden, which can go
-                // further than the target
-                var isKept = false;
-                for (var region = root.ChildNavigator; region is not null; region = region.ChildNavigator)
-                {
-                    isKept |= region.IsRestored;
-                    if (isKept
-                        && region.Route.Segments.Length > target.Segments.Length
-                        && region.Route.CommonPrefixLength(target) == target.Segments.Length)
-                        return await EmptyAsync(region);
-                }
-
-                return rest;
+                return await EmptyKeptAsync() ?? rest;
             }
 
             return await ShowRestAsync();

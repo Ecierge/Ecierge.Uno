@@ -545,4 +545,46 @@ public class SelectorRegionTests
         Assert.AreSame(region, SelectorOf(host).ChildNavigator, "Expected the region of the page under the closed dialog.");
         Assert.AreEqual("Form/Physical", host.Root.ActualRoute.ToPath(), "Expected the page without the dialog.");
     }
+
+    [TestMethod]
+    public async Task Going_back_to_a_page_must_empty_what_the_page_showed_in_its_region_while_a_dialog_was_open_over_it()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+        // The page is laid out under the dialog and shows its own page in its region
+        var region = SelectorOf(host).AttachRegion("Physical");
+        await region.NavigateRouteAsync(this, "Owned");
+
+        var response = await host.Root.GoBackAsync(this);
+
+        Assert.IsTrue(response.Success, "Expected the page of the entry to be shown.");
+        Assert.AreEqual("Form/Physical", host.Root.ActualRoute.ToPath(), "Expected only what the entry has.");
+        Assert.AreEqual("Form/Physical", host.Root.Journal.Current!.Path, "Expected the history to stand at the entry.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_to_a_page_must_fail_when_what_the_page_showed_in_its_region_while_a_dialog_was_open_over_it_cannot_be_emptied()
+    {
+        using var host = CreateHost();
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Physical" => typeof(FakeNavigator),
+            _ => null
+        };
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+        var region = SelectorOf(host).AttachRegion("Physical");
+        await region.NavigateRouteAsync(this, "Owned");
+
+        var response = await host.Root.GoBackAsync(this);
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the move to fail.");
+        Assert.AreSequenceEqual(new[] { "The region that shows 'Form/Physical/Owned' cannot be emptied to show 'Form/Physical'" }, failed.Errors, "Expected the reason.");
+    }
 }
