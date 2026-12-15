@@ -277,7 +277,10 @@ public class BreadcrumbTrailTests
                     new NameSegment("Report", v[typeof(PageView)], ReportData(d[typeof(Building)])) { IsDefault = true },
                     new NameSegment("Archive", v[typeof(PageView)], ReportData(d[typeof(Building)])),
                 ]
-            )
+            ),
+            // Dialogs that give their values under the names of the values of the pages
+            new DialogSegment("EditBuilding", v[typeof(PageView)], new DataSegment("BuildingInfo", d[typeof(Building)])),
+            new DialogSegment("EditReport", v[typeof(PageView)], new DataSegment("ReportBuilding", d[typeof(Building)]))
         ]);
     }
 
@@ -295,7 +298,7 @@ public class BreadcrumbTrailTests
 
     private static BreadcrumbTrail TrailShownBy(NavigationTestHost host)
     {
-        var route = host.Root.ActualRoute;
+        var route = BreadcrumbTrail.PageRouteOf(host.Root);
         var names = new BreadcrumbNames(host.Services);
         return BreadcrumbTrail.Build(route, segment => BreadcrumbTrail.TitleOf(segment, null), step => names.DisplayNameOf(step, route.Data));
     }
@@ -307,6 +310,21 @@ public class BreadcrumbTrailTests
         await host.Root.NavigateRouteAsync(this, "Building/b1/Details/Floors");
 
         Assert.AreSequenceEqual(new[] { "Building b1", "Details", "Floors" }, TitlesOf(TrailShownBy(host)), "Expected the name of the building that the route loaded.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_gives_its_value_under_the_name_of_the_value_of_the_page_must_leave_the_page_its_entity()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Details/Floors");
+        var shown = host.Root.ActualRoute.Data["BuildingInfo"];
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Building/b1/Details/Floors/!EditBuilding/b2"));
+
+        Assert.IsTrue(response.Success, "Expected the dialog to open.");
+        Assert.IsTrue(BreadcrumbTrail.PageRouteOf(host.Root).Data.TryGetValue("BuildingInfo", out var kept), "Expected the route of the page to keep the value of its building.");
+        Assert.AreSame(shown, kept, "Expected the handle of the building of the page, which the bar follows.");
+        Assert.AreSequenceEqual(new[] { "Building b1", "Details", "Floors" }, TitlesOf(TrailShownBy(host)), "Expected the name of the building of the page, not of the dialog.");
     }
 
     [TestMethod]
@@ -337,6 +355,19 @@ public class BreadcrumbTrailTests
 
         Assert.AreEqual(BreadcrumbOutcome.Navigated, outcome, "Expected the default pages of the reports to be opened.");
         Assert.AreEqual("Reports/Report/b1/Summary", host.Root.ActualRoute.ToPath(), "Expected the report of the page that was shown.");
+    }
+
+    [TestMethod]
+    public async Task A_breadcrumb_under_a_dialog_that_gives_its_value_under_the_name_of_the_value_of_the_page_must_open_its_default_pages()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Reports/Report/b1/Chart");
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Reports/Report/b1/Chart/!EditReport/b2"));
+
+        var outcome = await BreadcrumbTrail.OpenAsync(host.Root, TrailShownBy(host).Items[0], this);
+
+        Assert.AreEqual(BreadcrumbOutcome.Navigated, outcome, "Expected the default pages of the reports to be opened with the value of the page.");
+        Assert.AreEqual("Reports/Report/b1/Summary", host.Root.ActualRoute.ToPath(), "Expected the report of the page under the dialog.");
     }
 
     [TestMethod]
