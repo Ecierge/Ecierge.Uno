@@ -440,4 +440,36 @@ public class SelectorRegionTests
         Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation that waited for the region to be given up.");
         Assert.AreEqual("Form/Physical/!Note", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page and nothing inside the dialog.");
     }
+
+    [TestMethod]
+    public async Task A_region_that_a_page_attaches_while_a_dialog_is_open_over_it_must_not_replace_the_dialog()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+
+        SelectorOf(host).AttachRegion("Physical");
+
+        Assert.IsInstanceOfType<FakeDialogNavigator>(SelectorOf(host).ChildNavigator, "Expected the dialog to stay over the page.");
+        Assert.AreEqual("Form/Physical/!Note", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page.");
+    }
+
+    [TestMethod]
+    public async Task A_region_that_a_page_attached_while_a_dialog_was_open_over_it_must_be_the_region_of_the_page_after_the_dialog_closed()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+        var dialog = (FakeDialogNavigator)SelectorOf(host).ChildNavigator!;
+        var region = SelectorOf(host).AttachRegion("Physical");
+
+        dialog.CloseByUser();
+
+        Assert.AreSame(region, SelectorOf(host).ChildNavigator, "Expected the region of the page under the closed dialog.");
+        Assert.AreEqual("Form/Physical", host.Root.ActualRoute.ToPath(), "Expected the page without the dialog.");
+    }
 }

@@ -219,8 +219,20 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
 
         var segmentName = navigator.Region.Segment.Name;
         childNavigators[segmentName] = new(navigator);
-        // A hidden page can attach its region too. It is found when its item is selected
-        if (Route.LastNamedSegment?.NameSegment.Name == segmentName) base.AttachChildNavigator(navigator);
+        // A hidden page can attach its region too, and so can the page under a dialog: the region is found when the item
+        // is selected or the dialog is closed
+        if (Route.LastNamedSegment?.NameSegment.Name == segmentName && ChildNavigator is not IDialogNavigator)
+            base.AttachChildNavigator(navigator);
+    }
+
+    /// <inheritdoc/>
+    internal override void DetachDialog(Navigator dialog)
+    {
+        if (!ReferenceEquals(ChildNavigator, dialog)) return;
+
+        // The page under the dialog has its region again, also one that it attached while the dialog was open
+        ChildNavigator = null;
+        if (Route.LastNamedSegment?.NameSegment is { } segment) FindChildNavigator(segment);
     }
 
     /// <inheritdoc/>
