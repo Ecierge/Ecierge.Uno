@@ -224,7 +224,8 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
 
         /// <summary>
         /// The navigation that decides what the overlapping navigations do to the history: the one that started first,
-        /// also after it has ended, or the oldest of the others once it is abandoned as stale.
+        /// also after it has ended, or the oldest of the others once it is abandoned as stale. It is
+        /// <see langword="null"/> once what they did is recorded, so that the next navigation that starts decides.
         /// </summary>
         public RouteNavigation? Owner;
 
@@ -326,7 +327,8 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
             // from any thread. The outermost one decides what happens to the history.
             var overlap = state.Current;
             navigation = new RouteNavigation(this, root, state, overlap, historyMode, started, navigator.Region.Segment.Name);
-            if (overlap.Open.Count == 0)
+            // A navigation that has ended and waited for one that became stale is not recorded yet, so it still decides
+            if (overlap.Open.Count == 0 && overlap.Owner is null or { IsAbandoned: true })
             {
                 overlap.Owner = navigation;
                 overlap.HasDecisionFailed = false;
@@ -494,8 +496,10 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
                 if (overlap.HasDecisionFailed) historyMode = success.HistoryMode;
             }
 
-            // What is recorded now is not recorded again by a navigation that was left out and ends later
+            // What is recorded now is not recorded again by a navigation that was left out and ends later, and decides
+            // nothing for the navigations that start later
             overlap.Success = null;
+            overlap.Owner = null;
             if (historyMode == HistoryMode.Skip && overlap.MustRecordShownRoute) historyMode = HistoryMode.Push;
             state.Pending.Enqueue(new Publication(overlap, response, historyMode, shown));
             return true;
