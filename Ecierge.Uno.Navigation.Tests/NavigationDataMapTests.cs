@@ -767,6 +767,16 @@ public class NavigationDataMapTests
     }
 
     [TestMethod]
+    public void GetOrCreateEntity_must_refuse_missing_data()
+    {
+        var map = (INavigationDataMap)Map;
+
+        var error = Assert.ThrowsExactly<ArgumentNullException>(() => map.GetOrCreateEntity(null!, Name, "b1"), "Expected missing data to be refused.");
+
+        Assert.AreEqual("data", error.ParamName, "Expected the data to be named as the argument that is missing.");
+    }
+
+    [TestMethod]
     public void GetEntity_must_make_a_handle_of_whatever_the_data_holds()
     {
         var map = (INavigationDataMap)Map;
@@ -785,6 +795,16 @@ public class NavigationDataMapTests
 
         Assert.ThrowsExactly<KeyNotFoundException>(() => map.GetEntity(NavigationData.Empty, Name), "Expected nothing to be made of a missing name.");
         Assert.ThrowsExactly<NotSupportedException>(() => map.GetEntity(DataWith(42), Name), "Expected a value of another kind to be refused.");
+    }
+
+    [TestMethod]
+    public void GetEntity_must_refuse_missing_data_and_a_task_that_has_not_succeeded()
+    {
+        var map = (INavigationDataMap)Map;
+
+        Assert.ThrowsExactly<ArgumentNullException>(() => map.GetEntity(null!, Name), "Expected missing data to be refused.");
+        Assert.ThrowsExactly<NotSupportedException>(() => map.GetEntity(DataWith(new TaskCompletionSource<Building>().Task), Name), "Expected a pending task to be refused: it does not know the value of its entity.");
+        Assert.ThrowsExactly<NotSupportedException>(() => map.GetEntity(DataWith(Task.FromException<Building>(new HttpRequestException("down"))), Name), "Expected a failed task to be refused: it does not know the value of its entity.");
     }
 
     [TestMethod]
@@ -811,6 +831,28 @@ public class NavigationDataMapTests
         Assert.AreEqual("b2", map.GetStringValue(new Building("b2", "Hall")), "Expected the map to write an entity as its id.");
         Assert.AreEqual("b3", map.GetStringValue("b3"), "Expected a text to stay as it is.");
         Assert.AreEqual("b4", map.GetStringValue(DataWith(new Building("b4", "Hall")), Name), "Expected the value to be read from the data.");
+    }
+
+    [TestMethod]
+    public void GetStringValue_of_an_object_must_refuse_nothing_and_a_value_of_another_kind()
+    {
+        var map = (INavigationDataMap)Map;
+
+        var error = Assert.ThrowsExactly<ArgumentNullException>(() => map.GetStringValue(null!), "Expected nothing to have no value.");
+
+        Assert.AreEqual("entity", error.ParamName, "Expected the argument to be named as the interface names it.");
+        Assert.ThrowsExactly<NotSupportedException>(() => map.GetStringValue(42), "Expected a value of another kind to be refused.");
+        Assert.ThrowsExactly<NotSupportedException>(() => map.GetStringValue(Task.FromResult(new Building("b1", "Hall"))), "Expected a task to be refused: it is not the entity.");
+    }
+
+    [TestMethod]
+    public void GetStringValue_by_name_must_refuse_missing_data_a_missing_name_and_a_value_of_another_kind()
+    {
+        var map = (INavigationDataMap)Map;
+
+        Assert.ThrowsExactly<ArgumentNullException>(() => map.GetStringValue(null!, Name), "Expected missing data to be refused.");
+        Assert.ThrowsExactly<KeyNotFoundException>(() => map.GetStringValue(NavigationData.Empty, Name), "Expected a missing name to be refused.");
+        Assert.ThrowsExactly<NotSupportedException>(() => map.GetStringValue(DataWith(42), Name), "Expected a value of another kind to be refused.");
     }
 
     [TestMethod]
@@ -866,6 +908,26 @@ public class NavigationDataMapTests
 
         Assert.AreSequenceEqual(new[] { "b7" }, server.Requests, "Expected the building to be requested by its value.");
         Assert.ThrowsExactly<KeyNotFoundException>(() => map.GetEntityTask(NavigationData.Empty, Name), "Expected a missing name to be refused.");
+    }
+
+    [TestMethod]
+    public void GetEntityTask_of_an_object_must_refuse_nothing_and_a_value_of_another_kind()
+    {
+        var map = (INavigationDataMap)Map;
+
+        var error = Assert.ThrowsExactly<ArgumentNullException>(() => map.GetEntityTask(null!), "Expected nothing to have no task.");
+
+        Assert.AreEqual("obj", error.ParamName, "Expected the argument to be named as the interface names it.");
+        Assert.ThrowsExactly<NotSupportedException>(() => map.GetEntityTask(42), "Expected a value of another kind to be refused.");
+    }
+
+    [TestMethod]
+    public void GetEntityTask_by_name_must_refuse_missing_data_and_a_value_of_another_kind()
+    {
+        var map = (INavigationDataMap)Map;
+
+        Assert.ThrowsExactly<ArgumentNullException>(() => map.GetEntityTask(null!, Name), "Expected missing data to be refused.");
+        Assert.ThrowsExactly<NotSupportedException>(() => map.GetEntityTask(DataWith(42), Name), "Expected a value of another kind to be refused.");
     }
 
     /// <summary>A map whose entity is a string, so the text of a route is the value and not the entity.</summary>
