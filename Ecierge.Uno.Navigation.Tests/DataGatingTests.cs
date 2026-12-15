@@ -344,15 +344,23 @@ public class DataGatingTests
         Assert.ContainsSingle(server.Requests, "Expected the building not to be loaded again.");
     }
 
-    [TestMethod]
-    [DataRow("b1", true, DisplayName = "the dialog has the building of the page")]
-    [DataRow("b2", false, DisplayName = "the dialog has another building")]
-    public async Task A_dialog_that_uses_the_name_of_the_data_of_the_page_must_get_its_own_value(string dialogBuilding, bool isShared)
+    /// <summary>
+    /// The view model of a page or a dialog that shows a building.
+    /// </summary>
+    private sealed class BuildingModel(INavigationData data)
     {
-        using var host = NavigationTestHost.Create(
+        public INavigationEntity Building { get; } = (INavigationEntity)data[BuildingInfo];
+    }
+
+    /// <summary>
+    /// Creates a host with a building whose default page is Menu, and the dialog Edit, whose data has the name of the
+    /// data of the building.
+    /// </summary>
+    private static NavigationTestHost CreateHostWithEditDialog(BuildingServer server)
+     => NavigationTestHost.Create(
             (views, data, routes) =>
             {
-                views.Register(new ViewMap<PageView>());
+                views.Register(new ViewMap<PageView, BuildingModel>());
                 data.Register<BuildingMap>();
                 routes.Register((v, d) => [
                     new NameSegment(
@@ -362,7 +370,14 @@ public class DataGatingTests
                     new DialogSegment("Edit", v[typeof(PageView)], new DataSegment(BuildingInfo, d[typeof(Building)]))
                 ]);
             },
-            services => services.AddSingleton(new BuildingServer()));
+            services => services.AddSingleton(server));
+
+    [TestMethod]
+    [DataRow("b1", true, DisplayName = "the dialog has the building of the page")]
+    [DataRow("b2", false, DisplayName = "the dialog has another building")]
+    public async Task A_dialog_that_uses_the_name_of_the_data_of_the_page_must_get_its_own_value(string dialogBuilding, bool isShared)
+    {
+        using var host = CreateHostWithEditDialog(new BuildingServer());
         await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
         var shown = host.Root.ActualRoute.Data[BuildingInfo];
 
@@ -372,5 +387,47 @@ public class DataGatingTests
         var edited = Assert.IsInstanceOfType<INavigationEntity>(host.Root.ActualRoute.Data[BuildingInfo], "Expected the handle of the building of the dialog.");
         Assert.AreEqual(dialogBuilding, edited.Primitive, "Expected the building that the route gives the dialog.");
         Assert.AreEqual(isShared, ReferenceEquals(shown, edited), "Expected the handle of the page only for the same building.");
+    }
+
+    [TestMethod]
+    [DataRow(false, DisplayName = "the page of the building has no view model")]
+    [DataRow(true, DisplayName = "the view model of the page of the building takes the handle")]
+    public async Task A_page_and_a_dialog_that_use_one_name_in_one_navigation_must_each_get_their_own_value(bool hasViewModel)
+    {
+        var server = new BuildingServer();
+        using var host = CreateHostWithEditDialog(server);
+        if (hasViewModel)
+        {
+            host.Plan.Intercept = (navigator, request) => request is PrimitiveDataSegmentNavigationRequest
+                ? navigator.Region.Scope.CreateViewModel(request, request.Route.Data)
+                : null;
+        }
+
+        var response = await host.Root.NavigateRouteAsync(this, "Building/b1/Menu/!Edit/b2");
+
+        Assert.IsTrue(response.Success, "Expected the dialog to open.");
+        Assert.AreEqual("b1", ((INavigationEntity)host.Root.Route.Data[BuildingInfo]).Primitive, "Expected the page of the building to keep its building.");
+        var menu = Assert.ContainsSingle(Layout(host).Requests, "Expected the menu to be shown.");
+        Assert.AreEqual("b1", ((INavigationEntity)menu.Route.Data[BuildingInfo]).Primitive, "Expected the menu to get the building of its page.");
+        var dialog = Assert.IsInstanceOfType<BuildingModel>(((FakeDialogNavigator)host.Root.LeafNavigator).ViewModel, "Expected the view model of the dialog.");
+        Assert.AreEqual("b2", dialog.Building.Primitive, "Expected the dialog to get the building that the route gives it.");
+        Assert.AreEqual("b1", server.Requests[0], "Expected the menu to wait for the building of its page.");
+    }
+
+    [TestMethod]
+    public async Task A_retry_of_a_page_before_a_dialog_with_the_name_of_its_data_must_give_the_page_its_own_building()
+    {
+        var server = new BuildingServer { IsDown = true };
+        using var host = CreateHostWithEditDialog(server);
+        var failed = (NavigationFailedResponse)await host.Root.NavigateRouteAsync(this, "Building/b1/Menu/!Edit/b2");
+        server.IsDown = false;
+
+        var response = await failed.Retry!();
+
+        Assert.IsTrue(response.Success, "Expected the retry to open the menu and the dialog.");
+        var menu = Assert.ContainsSingle(Layout(host).Requests, "Expected the menu to be shown.");
+        Assert.AreEqual("b1", ((INavigationEntity)menu.Route.Data[BuildingInfo]).Primitive, "Expected the menu to get the building of the page that stayed.");
+        Assert.IsTrue(((INavigationEntity)host.Root.Route.Data[BuildingInfo]).IsLoaded, "Expected the building that failed to be loaded again before the menu.");
+        Assert.AreEqual("b2", ((INavigationEntity)host.Root.ActualRoute.Data[BuildingInfo]).Primitive, "Expected the dialog to get the building that the route gives it.");
     }
 }

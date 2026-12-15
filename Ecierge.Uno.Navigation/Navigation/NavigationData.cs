@@ -269,6 +269,30 @@ internal static class RouteExtensions
         return data;
     }
 
+    /// <summary>
+    /// Splits the data of a route at its dialog. A dialog can use the name of the data of a page for another value, as
+    /// in <see cref="SharedWith"/>, so the pages before the dialog get the values of the pages under that name: the
+    /// handles of their own steps, or the values of the pages above. The dialog gets its own value when it is opened.
+    /// </summary>
+    /// <param name="route">The route, whose data holds the handles of all its steps.</param>
+    /// <param name="above">The data of the route of the pages above.</param>
+    /// <param name="serviceProvider">The services that give the data maps.</param>
+    /// <returns>
+    /// The data of the pages before the dialog, and the values of the steps of the dialog and of the pages inside it;
+    /// the data of the route and nothing when the route has no dialog.
+    /// </returns>
+    internal static (INavigationData Pages, INavigationData? Dialog) SplitAtDialog(this Routing.Route route, INavigationData above, IServiceProvider serviceProvider)
+    {
+        var pages = route.WithoutDialog();
+        if (pages.Segments.Length == route.Segments.Length) return (route.Data, null);
+
+        // The values of the steps of the dialog and of the pages inside it. Under these names the pages get what the
+        // pages above hold, and a page of the route with such a name gets the handle of its own step
+        var dialog = route.Data.RemoveRange(pages.Data.Keys);
+        var data = route.Data.Union(new NavigationData(above.Where(pair => dialog.ContainsKey(pair.Key))));
+        return ((pages with { Data = data }).WithEntityHandles(serviceProvider).Data, dialog);
+    }
+
     private static bool HoldsHandleOf(INavigationData data, string name, string primitive)
      => data.TryGetValue(name, out var value)
         && value is INavigationEntity entity

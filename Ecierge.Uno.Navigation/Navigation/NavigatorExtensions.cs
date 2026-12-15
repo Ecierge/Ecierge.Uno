@@ -411,10 +411,15 @@ public static class NavigatorExtensions
     )
     {
         // What the routes above hold is shared with this route: the handle of a building is the same for all its pages
-        route = route with { Data = (navigator.Parent?.Route.Data ?? NavigationData.Empty).Union(route.Data) };
+        var above = navigator.Parent?.Route.Data ?? NavigationData.Empty;
+        route = route with { Data = above.Union(route.Data) };
         route = route.WithEntityHandles(navigator.ServiceProvider);
 
         var requested = RequestedRouteFromRoot(navigator, route);
+        // A dialog can use the name of the data of a page for another value: the pages before the dialog get the value
+        // of the page, and the dialog gets its own
+        var (pagesData, dialogData) = route.SplitAtDialog(above, navigator.ServiceProvider);
+        route = route with { Data = pagesData };
         NavigationSupersededResponse Superseded() => new(requested, navigator) { Mode = mode };
         NavigationFailedResponse Failed(Routing.Route routeSoFar, IReadOnlyList<string>? errors = null, Exception? error = null, bool denied = false)
         {
@@ -504,6 +509,8 @@ public static class NavigatorExtensions
                             route = route with { Data = result.Request.Route.Data };
                         break;
                     case DialogSegmentInstance dialogSegmentInstance:
+                        // The dialog and the pages inside it get the values of the dialog
+                        route = route with { Data = route.Data.Union(dialogData) };
                         var parentSegment =
                             i > 0 ?
                             navigatableSegments[i - 1].Segment :
