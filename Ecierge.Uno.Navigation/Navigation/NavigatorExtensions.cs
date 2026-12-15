@@ -473,8 +473,13 @@ public static class NavigatorExtensions
                 catch (Exception ex)
 #pragma warning restore CA1031 // Do not catch general exception types
                 {
-                    // The load of a page that the user left is not reported
-                    return Left() ?? Failed(route.Take(Math.Max(stepIndex, 0)), error: ex);
+                    // The load of a page that the user left is not reported. The route of the failure starts at the
+                    // root, also when the navigation started in a region below it
+                    var routeSoFar = route.Take(Math.Max(stepIndex, 0));
+                    return Left() ?? Failed(
+                        new Routing.Route(segmentsAbove.AddRange(routeSoFar.Segments), routeSoFar.Data),
+                        error: ex
+                    );
                 }
             }
 
