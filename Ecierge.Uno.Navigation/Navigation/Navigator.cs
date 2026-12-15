@@ -788,8 +788,8 @@ public abstract class Navigator
     /// <param name="superseded">Ends the wait when the navigation is given up.</param>
     /// <returns>
     /// The navigator of the region, or <see langword="null"/> if the page has attached none in
-    /// <see cref="NavigationOptions.RegionTimeout"/>, another page has replaced it, the region was emptied or the
-    /// navigation was given up.
+    /// <see cref="NavigationOptions.RegionTimeout"/>, another page has replaced it, the region was emptied, a dialog was
+    /// opened over the page or the navigation was given up.
     /// </returns>
     internal async ValueTask<Navigator?> WaitForChildNavigatorAsync(Routing.Route shown, CancellationToken superseded)
     {
@@ -829,8 +829,11 @@ public abstract class Navigator
             if (!IsShowing(shown)) return null;
         }
 
-        // A region that was attached already can be the one of a page that replaced the page of the caller
-        return superseded.IsCancellationRequested || Route.CommonPrefixLength(shown) < shown.Segments.Length
+        // A region that was attached already can be the one of a page that replaced the page of the caller, and a dialog
+        // over the page, which ends the wait too, is not the region inside it
+        return superseded.IsCancellationRequested
+               || Route.CommonPrefixLength(shown) < shown.Segments.Length
+               || ChildNavigator is IDialogNavigator
             ? null
             : ChildNavigator;
     }
