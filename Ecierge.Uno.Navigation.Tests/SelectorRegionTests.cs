@@ -93,6 +93,66 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
+    public async Task A_selected_item_whose_page_never_attaches_a_region_must_fail_the_selection_after_the_time()
+    {
+        var time = new FakeTimeProvider();
+        using var host = CreateHost(time);
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        var failures = new List<NavigationFailedResponse>();
+        host.Status.NavigationFailed += (_, failed) => failures.Add(failed);
+
+        var pending = SelectorOf(host).SelectByUserAsync("Physical").AsTask();
+        time.Advance(RegionTimeout);
+        var response = await pending;
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the selection to fail.");
+        Assert.AreSequenceEqual(new[] { "The page 'Form/Physical' has no region to show 'Owned'" }, failed.Errors, "Expected the reason.");
+        Assert.AreEqual("Form/Physical/Owned", failed.RequestedRoute!.ToPath(), "Expected the item with its default page to be kept for the retry.");
+        Assert.HasCount(1, failures, "Expected the failure to be announced.");
+        Assert.AreEqual("Form/Physical", host.Root.ActualRoute.ToPath(), "Expected the page without a region to stay.");
+    }
+
+    [TestMethod]
+    [DataRow("Form/Mechanical", DisplayName = "by the selector")]
+    [DataRow("Login", DisplayName = "by the region around it")]
+    public async Task A_selected_item_whose_page_is_replaced_while_its_region_is_waited_for_must_give_the_selection_up(string newer)
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        var failures = new List<NavigationFailedResponse>();
+        host.Status.NavigationFailed += (_, failed) => failures.Add(failed);
+        var pending = SelectorOf(host).SelectByUserAsync("Physical").AsTask();
+
+        var shown = await host.Root.NavigateToAsync(this, host.Root.ParseRoute(newer));
+        var response = await pending;
+
+        Assert.IsTrue(shown.Success, "Expected the newer page to be shown.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected nobody to wait for the region of a page that was left.");
+        Assert.IsEmpty(failures, "Expected no error about a page that the user left.");
+        Assert.AreEqual(newer, host.Root.ActualRoute.ToPath(), "Expected the newer page to stay.");
+        Assert.AreEqual(newer, host.Root.Journal.Current!.Path, "Expected the newer page to be recorded.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_while_the_region_of_a_selected_item_is_waited_for_must_give_the_selection_up()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Login");
+        await host.Root.NavigateRouteAsync(this, "Form");
+        var pending = SelectorOf(host).SelectByUserAsync("Physical").AsTask();
+
+        var back = await host.Root.GoBackAsync(this);
+        var response = await pending;
+
+        Assert.IsTrue(back.Success, "Expected the move to show its page.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the selection that waited to be given up.");
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the page of the move.");
+    }
+
+    [TestMethod]
     public async Task A_page_that_never_attaches_a_region_must_fail_the_navigation_after_the_time()
     {
         var time = new FakeTimeProvider();
