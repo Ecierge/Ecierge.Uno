@@ -116,7 +116,9 @@ internal static class NavigationViewBackButton
             this.navigator = navigator;
             this.target = target;
             target.BackRequested += OnBackRequested;
-            tracking = Follow(navigator.Journal, navigator.Dispatcher, new WeakReference<Connection>(this));
+            // The journal lives as long as the window, and the view only as long as its shell, so the journal holds the
+            // connection, which keeps the view, only weakly
+            tracking = JournalTracking.WhileAlive(navigator.Journal, this, static connection => connection.Follow());
         }
 
         /// <summary>
@@ -132,21 +134,13 @@ internal static class NavigationViewBackButton
         }
 
         /// <summary>
-        /// Follows the history. The journal lives as long as the window, and the view only as long as its shell, so
-        /// the journal keeps only a weak reference to the connection, which keeps the view.
+        /// Follows a change of the history on the thread of the view.
         /// </summary>
-        private static JournalTracking Follow(NavigationJournal journal, INavigationDispatcher dispatcher, WeakReference<Connection> connection)
+        private void Follow()
         {
-            void Update()
-            {
-                if (connection.TryGetTarget(out var current)) current.UpdateButton();
-            }
-
-            return new JournalTracking(journal, () =>
-            {
-                if (dispatcher.HasThreadAccess) Update();
-                else dispatcher.TryEnqueue(DispatcherQueuePriority.Normal, Update);
-            });
+            var dispatcher = navigator.Dispatcher;
+            if (dispatcher.HasThreadAccess) UpdateButton();
+            else dispatcher.TryEnqueue(DispatcherQueuePriority.Normal, UpdateButton);
         }
 
         private void UpdateButton()
