@@ -209,8 +209,11 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
             return;
         }
 
-        // The page still shows what it showed when it was hidden, so that stays in the route
-        navigator.IsRestored = navigator.Route.CommonPrefixLength(Route) == Route.Segments.Length;
+        // The page still shows what it showed when it was hidden, so that stays in the route. It can be pages of another
+        // value of the item (Report/1/Details when Report/2 is selected), which the navigation that selected the item
+        // empties
+        navigator.IsRestored = navigator.Route.CommonPrefixLength(Route) == Route.Segments.Length
+            || navigator.Route.Segments.Length > Route.Segments.Length;
         if (navigator.IsRestored) RestoreChildNavigator(navigator);
         else ChildNavigator = navigator;
     }
