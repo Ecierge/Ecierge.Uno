@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
 
+using Ecierge.Uno.Navigation.Navigators;
 using Ecierge.Uno.Navigation.Routing;
 
 using Microsoft.Extensions.Localization;
@@ -106,6 +107,24 @@ internal sealed record BreadcrumbTrail(ImmutableArray<NavigationBreadcrumb> Item
     }
 
     /// <summary>
+    /// Gets the route of the page that is shown, under a dialog if one is open: the route of the last region above the
+    /// first dialog. The route of the dialog is not cut back to the page, because a dialog may give its value under the
+    /// name of a value of the page, and the cut would take that value from the page too.
+    /// </summary>
+    /// <param name="root">The root navigator of the window.</param>
+    /// <returns>The route of the page; the route that is shown when no dialog is open.</returns>
+    public static Routing.Route PageRouteOf(Navigator root)
+    {
+        var page = root;
+        for (var current = root.ChildNavigator; current is not null and not IDialogNavigator; current = current.ChildNavigator)
+        {
+            page = current;
+        }
+
+        return page.Route;
+    }
+
+    /// <summary>
     /// Gives the text of a named segment: its title, localized when the localizer has a resource under the title;
     /// the name of the segment when it has no title.
     /// </summary>
@@ -167,7 +186,7 @@ internal sealed record BreadcrumbTrail(ImmutableArray<NavigationBreadcrumb> Item
     /// <returns>What the click did.</returns>
     public static async ValueTask<BreadcrumbOutcome> OpenAsync(Navigator root, NavigationBreadcrumb breadcrumb, object initiator)
     {
-        var shown = root.ActualRoute.WithoutDialog();
+        var shown = PageRouteOf(root);
         if (WithDefaultPages(breadcrumb.Route, shown, root.ServiceProvider) is not { } target)
             return BreadcrumbOutcome.NothingToOpen;
 
