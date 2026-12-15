@@ -262,7 +262,18 @@ public class BreadcrumbTrailTests
                     d[typeof(Building)],
                     true,
                     new NameSegment("MyProperty", v[typeof(PageView)], isDefault: true) { Title = "My property" },
-                    new NameSegment("Details", v[typeof(PageView)], nested: [new NameSegment("Info", isDefault: true), new NameSegment("Floors")]) { Title = "Details" },
+                    new NameSegment(
+                        "Details",
+                        v[typeof(PageView)],
+                        nested: [
+                            new NameSegment("Info", isDefault: true),
+                            new NameSegment("Floors"),
+                            new NameSegment("LeftOut", v[typeof(PageView)]) { Breadcrumb = BreadcrumbVisibility.Hidden }
+                        ]
+                    )
+                    {
+                        Title = "Details"
+                    },
                     new NameSegment("Web", v[typeof(PageView)], nested: [new NameSegment("Page1")]) { Breadcrumb = BreadcrumbVisibility.BarHidden }
                 )
             )
@@ -397,6 +408,7 @@ public class BreadcrumbTrailTests
     [TestMethod]
     [DataRow("Building/b1/Details/Floors", 2, DisplayName = "The last breadcrumb")]
     [DataRow("Building/b1/Details/Info", 1, DisplayName = "A level whose default page is shown")]
+    [DataRow("Building/b1/Details/LeftOut", 1, DisplayName = "The last breadcrumb above a page that is left out")]
     public async Task A_breadcrumb_that_leads_to_the_page_shown_must_load_it_again_instead_of_navigating(string path, int position)
     {
         var details = new RefreshablePage();
