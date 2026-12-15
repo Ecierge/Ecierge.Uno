@@ -51,6 +51,65 @@ public class NavigationDataMapTests
         protected override string ToPrimitive(Room entity) => entity.Id;
     }
 
+    private const string CityName = "CityInfo";
+
+    [ImplicitKeys(IsEnabled = false)]
+    private sealed record City(string Id);
+
+    [ImplicitKeys(IsEnabled = false)]
+    private sealed record CityBuilding(string CityId, string Id);
+
+    private sealed class CityMap : NavigationDataMap<City>
+    {
+        public override Task<City> LoadEntityAsync(string primitive) => Task.FromResult(new City(primitive));
+
+        protected override string ToPrimitive(City entity) => entity.Id;
+    }
+
+    /// <summary>A building is found by its id inside the city that the route names before it.</summary>
+    private sealed class CityBuildingMap : NavigationDataMap<CityBuilding>
+    {
+        public override Task<CityBuilding> LoadEntityAsync(string primitive)
+         => throw new InvalidOperationException("A building is found inside a city, so its value alone is not enough.");
+
+        public override Task<CityBuilding> LoadEntityAsync(string primitive, INavigationData data)
+         => Task.FromResult(new CityBuilding(((INavigationEntity)data[CityName]).Primitive, primitive));
+
+        protected override string ToPrimitive(CityBuilding entity) => entity.Id;
+    }
+
+    /// <summary>
+    /// Creates a host with a city, the buildings of the city, and the rooms of a building, every one found inside the
+    /// one before it.
+    /// </summary>
+    private NavigationTestHost CreateCityHost()
+     => NavigationTestHost.Create(
+            (views, data, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                data.Register<CityMap>();
+                data.Register<CityBuildingMap>();
+                data.Register<RoomMap>();
+                routes.Register((v, d) => [
+                    new NameSegment(
+                        "City",
+                        v[typeof(PageView)],
+                        new DataSegment(
+                            CityName,
+                            d[typeof(City)],
+                            true,
+                            new NameSegment(
+                                "Building",
+                                v[typeof(PageView)],
+                                new DataSegment(
+                                    Name,
+                                    d[typeof(CityBuilding)],
+                                    true,
+                                    new NameSegment("Room", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)]))))))
+                ]);
+            },
+            services => services.AddSingleton(new List<string>()));
+
     private INavigationData RouteOfBuilding(string buildingId) => DataWith(Map.CreateEntity(buildingId));
 
     /// <summary>
@@ -604,6 +663,22 @@ public class NavigationDataMapTests
 
         Assert.AreEqual(isLoaded, wasLoaded, "Expected a room that was given as an entity to stay loaded.");
         Assert.AreSequenceEqual(new[] { "b1/r1" }, requests, "Expected the reload to find the handle of the building.");
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task A_handle_must_not_get_a_parent_that_was_made_inside_another_city(bool isCityHandle)
+    {
+        using var host = CreateCityHost();
+        var segment = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["City"].DataSegment!["Building"].DataSegment!["Room"];
+        Assert.IsTrue(host.Root.TryResolveRoute("City/c1/Building/b1/Room/r1", null, out var before, out _), "Expected the route to be read.");
+        var given = before.Route.Data.SetItem(CityName, isCityHandle ? new CityMap().CreateEntity("c2") : "c2");
+
+        var route = segment.BuildDefaultRoute(host.Services, given);
+        var building = (NavigationEntity<CityBuilding>)((IRouteBoundEntity)route.Data[RoomName]).Context![Name];
+
+        Assert.AreEqual("c2", (await building.GetAsync()).CityId, "Expected the building of the room to be looked for in the city that the route names now.");
     }
 
     [TestMethod]
