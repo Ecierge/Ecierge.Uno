@@ -23,7 +23,7 @@ public class SelectorRegionTests
 
     /// <summary>
     /// Creates a host with the page Form, whose selector has the items Mechanical, Physical and Digital. The pages of
-    /// the last two have a selector of their own.
+    /// the last two have a selector of their own, and Physical has the dialog Edit.
     /// </summary>
     private static NavigationTestHost CreateHost(FakeTimeProvider? time = null)
     {
@@ -37,7 +37,8 @@ public class SelectorRegionTests
                         new NameSegment("Mechanical", isDefault: true),
                         new NameSegment("Physical", nested: [
                             new NameSegment("Owned", isDefault: true),
-                            new NameSegment("Leased", nested: [new NameSegment("Contract")])
+                            new NameSegment("Leased", nested: [new NameSegment("Contract")]),
+                            new DialogSegment("Edit", v[typeof(PageView)])
                         ]),
                         new NameSegment("Digital", nested: [new NameSegment("Domain", isDefault: true), new NameSegment("Website")])
                     ])
@@ -408,5 +409,18 @@ public class SelectorRegionTests
         var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the move to fail.");
         Assert.AreSequenceEqual(new[] { "The region that shows 'Form/Physical/Leased' cannot be emptied to show 'Form/Physical'" }, failed.Errors, "Expected the reason.");
         Assert.AreEqual("Form/Digital/Website", host.Root.Journal.Current!.Path, "Expected the history to stay.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_of_a_page_that_the_selector_shows_again_must_be_opened_over_the_page()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical/Leased");
+        await SelectorOf(host).NavigateRouteAsync(this, "Digital/Website");
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical/!Edit"));
+
+        Assert.IsTrue(response.Success, "Expected the dialog to be opened.");
+        Assert.AreEqual("Form/Physical/!Edit", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page, without what the page showed when it was hidden.");
     }
 }
