@@ -468,6 +468,31 @@ public partial class GroupedComboBox : GridView
 
     private void FocusItem(int index, FocusState focusState) => (ContainerFromIndex(index) as Control)?.Focus(focusState);
 
+    private bool CanFocusItem(int index) => ContainerFromIndex(index) is Control { IsEnabled: true, Visibility: Visibility.Visible };
+
+    /// <summary>
+    /// The first item from the index on in the direction of the step whose container can take the focus, or -1.
+    /// </summary>
+    private int FindFocusableItem(int start, int step)
+    {
+        for (var index = start; index >= 0 && index < Items.Count; index += step)
+        {
+            if (CanFocusItem(index)) return index;
+        }
+
+        return -1;
+    }
+
+    /// <summary>
+    /// The item that takes the focus when the drop-down gets it: the selected item, or the first one, or the nearest one after it that can take the focus, or else the nearest one before it.
+    /// </summary>
+    private int FindStartItem()
+    {
+        var start = Math.Max(SelectedIndex, 0);
+        var next = FindFocusableItem(start, 1);
+        return next >= 0 ? next : FindFocusableItem(start - 1, -1);
+    }
+
     #endregion Focus
 
     #region Drop-down
@@ -480,7 +505,8 @@ public partial class GroupedComboBox : GridView
     {
         // The containers appear with the first layout of the drop-down
         dropDown?.UpdateLayout();
-        if (Items.Count > 0) FocusItem(Math.Max(SelectedIndex, 0), FocusState.Programmatic);
+        var start = FindStartItem();
+        if (start >= 0) FocusItem(start, FocusState.Programmatic);
         else FocusTarget?.Focus(FocusState.Programmatic);
     }
 
@@ -557,10 +583,10 @@ public partial class GroupedComboBox : GridView
                 FocusNeighbor(key);
                 return true;
             case VirtualKey.Home:
-                FocusItem(0, FocusState.Keyboard);
+                FocusItem(FindFocusableItem(0, 1), FocusState.Keyboard);
                 return true;
             case VirtualKey.End:
-                FocusItem(Items.Count - 1, FocusState.Keyboard);
+                FocusItem(FindFocusableItem(Items.Count - 1, -1), FocusState.Keyboard);
                 return true;
             case VirtualKey.Enter:
             case VirtualKey.Space when !IsEditable:
@@ -618,7 +644,7 @@ public partial class GroupedComboBox : GridView
         var focusedIndex = GetFocusedIndex();
         if (focusedIndex < 0)
         {
-            FocusItem(Math.Max(SelectedIndex, 0), FocusState.Keyboard);
+            FocusItem(FindStartItem(), FocusState.Keyboard);
             return;
         }
 
@@ -640,7 +666,7 @@ public partial class GroupedComboBox : GridView
     /// The place of an item in the drop-down, or <see langword="null"/> when the item has no container that can take the focus.
     /// </summary>
     private Rect? GetItemBounds(int index) =>
-        ContainerFromIndex(index) is Control { IsEnabled: true, Visibility: Visibility.Visible } container
+        CanFocusItem(index) && ContainerFromIndex(index) is Control container
             ? container.TransformToVisual(dropDown).TransformBounds(new Rect(0, 0, container.ActualWidth, container.ActualHeight))
             : null;
 

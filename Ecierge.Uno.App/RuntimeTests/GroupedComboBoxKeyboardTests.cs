@@ -263,6 +263,20 @@ public sealed class GroupedComboBoxKeyboardTests
     }
 
     [TestMethod]
+    public async Task Home_and_End_must_skip_the_disabled_items_at_the_edges_of_the_drop_down()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync();
+        await page.DisableItemsAsync("N1", "S4");
+        await page.OpenWithKeyboardAsync();
+
+        await page.PressAsync(VirtualKey.End);
+        Assert.AreEqual(page.Floors[^2], page.FocusedItem);
+
+        await page.PressAsync(VirtualKey.Home);
+        Assert.AreEqual(page.Floors[1], page.FocusedItem);
+    }
+
+    [TestMethod]
     public async Task Left_and_Right_must_do_nothing_in_a_drop_down_with_one_column()
     {
         var page = await GroupedComboBoxPage.LoadAsync(configure: box => box.ItemsPanel = StackPanelTemplate());
