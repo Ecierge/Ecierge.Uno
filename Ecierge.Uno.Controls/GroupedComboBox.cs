@@ -21,7 +21,8 @@ using Windows.UI.Core;
 [TemplatePart(Name = Popup, Type = typeof(Popup))]
 [TemplatePart(Name = DropDownButton, Type = typeof(Button))]
 [TemplatePart(Name = ContentPresenter, Type = typeof(ContentPresenter))]
-[TemplatePart(Name = PlaceholderTextBlock, Type = typeof(TextBlock))]
+[TemplateVisualState(GroupName = PlaceholderStates, Name = PlaceholderVisible)]
+[TemplateVisualState(GroupName = PlaceholderStates, Name = PlaceholderCollapsed)]
 public partial class GroupedComboBox : GridView
 {
     #region TemplatePartNames
@@ -30,16 +31,22 @@ public partial class GroupedComboBox : GridView
     private const string Popup = "Popup";
     private const string DropDownButton = "DropDownButton";
     private const string ContentPresenter = "ContentPresenter";
-    private const string PlaceholderTextBlock = "PlaceholderTextBlock";
 
     #endregion TemplatePartNames
+
+    #region VisualStateNames
+
+    private const string PlaceholderStates = "PlaceholderStates";
+    private const string PlaceholderVisible = "PlaceholderVisible";
+    private const string PlaceholderCollapsed = "PlaceholderCollapsed";
+
+    #endregion VisualStateNames
 
     private Popup? popup;
     private UIElement? dropDown;
     private Button? dropDownButton;
     private TextBox? textBox;
     private ContentPresenter? contentPresenter;
-    private TextBlock? placeholderTextBlock;
 
     /// <summary>
     /// What <see cref="Control.IsTabStop"/> was before the box became editable, which hands the tab stop over to the text box.
@@ -272,7 +279,6 @@ public partial class GroupedComboBox : GridView
         textBox = GetTemplateChild(EditableText) as TextBox;
         dropDownButton = GetTemplateChild(DropDownButton) as Button;
         contentPresenter = GetTemplateChild(ContentPresenter) as ContentPresenter;
-        placeholderTextBlock = GetTemplateChild(PlaceholderTextBlock) as TextBlock;
         AttachTemplateParts();
 
         UpdateTabStop();
@@ -348,10 +354,8 @@ public partial class GroupedComboBox : GridView
 
     private void UpdatePlaceholder()
     {
-        if (placeholderTextBlock is null) return;
-
         var isEmpty = IsEditable ? string.IsNullOrEmpty(textBox?.Text) : SelectedItem is null;
-        placeholderTextBlock.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
+        VisualStateManager.GoToState(this, isEmpty ? PlaceholderVisible : PlaceholderCollapsed, false);
     }
 
     private static string GetItemText(object? item) => item?.ToString() ?? string.Empty;
