@@ -198,9 +198,9 @@ internal sealed record BreadcrumbTrail(ImmutableArray<NavigationBreadcrumb> Item
     public static async ValueTask<BreadcrumbOutcome> OpenAsync(Navigator root, NavigationBreadcrumb breadcrumb, object initiator)
     {
         var shown = PageRouteOf(root);
-        // The default pages of the level of the last breadcrumb would lead away from the pages below it that are left
-        // out of the breadcrumbs, and the breadcrumb stands for the page that is shown
-        if (IsLastAbovePagesLeftOut(breadcrumb.Route, shown)) return RefreshPage(root);
+        // The last breadcrumb stands for the page that is shown. The default pages of its level would lead away from it:
+        // below the page when it is shown without them, or from the pages below it that are left out of the breadcrumbs
+        if (IsLastBreadcrumb(breadcrumb.Route, shown)) return RefreshPage(root);
 
         if (WithDefaultPages(breadcrumb.Route, shown, root.ServiceProvider) is not { } target)
             return BreadcrumbOutcome.NothingToOpen;
@@ -221,12 +221,10 @@ internal sealed record BreadcrumbTrail(ImmutableArray<NavigationBreadcrumb> Item
      => root.TryRefreshPage() ? BreadcrumbOutcome.Refreshed : BreadcrumbOutcome.NotRefreshable;
 
     /// <summary>
-    /// Tells whether a level is the last breadcrumb of the route that is shown while the route goes on below it through
-    /// segments that are left out of the breadcrumbs.
+    /// Tells whether a level is the last breadcrumb of the route that is shown: the level of the page that is shown, or
+    /// the level above the segments at the end of the route that are left out of the breadcrumbs.
     /// </summary>
-    private static bool IsLastAbovePagesLeftOut(Routing.Route level, Routing.Route shown)
-     => level.Segments.Length < shown.Segments.Length
-        && Build(shown, static _ => string.Empty, static _ => null).Items is [.., var last]
-        && last.Route.Segments.Length == level.Segments.Length
-        && last.Route.CommonPrefixLength(level) == level.Segments.Length;
+    private static bool IsLastBreadcrumb(Routing.Route level, Routing.Route shown)
+     => Build(shown, static _ => string.Empty, static _ => null).Items is [.., var last]
+        && last.Route.IsSameLocationAs(level);
 }

@@ -426,6 +426,24 @@ public class BreadcrumbTrailTests
     }
 
     [TestMethod]
+    public async Task The_last_breadcrumb_of_a_page_shown_without_its_default_tab_must_load_the_page_again()
+    {
+        var details = new RefreshablePage();
+        using var host = CreateHost(details);
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Building/b1/Details").Take(3));
+        var entries = host.Root.Journal.Entries.Count;
+        var requests = host.Plan.Navigated.Count;
+
+        var outcome = await BreadcrumbTrail.OpenAsync(host.Root, TrailShownBy(host).Items[^1], this);
+
+        Assert.AreEqual(BreadcrumbOutcome.Refreshed, outcome, "Expected the page to load its data again.");
+        Assert.AreEqual(1, details.Command.Executions, "Expected the command of the page to run.");
+        Assert.AreEqual("Building/b1/Details", host.Root.ActualRoute.ToPath(), "Expected the same page, without its default tab.");
+        Assert.HasCount(requests, host.Plan.Navigated, "Expected no navigation.");
+        Assert.HasCount(entries, host.Root.Journal.Entries, "Expected no entry in the history.");
+    }
+
+    [TestMethod]
     public async Task The_last_breadcrumb_of_a_page_that_cannot_load_again_must_change_nothing()
     {
         using var host = CreateHost();
