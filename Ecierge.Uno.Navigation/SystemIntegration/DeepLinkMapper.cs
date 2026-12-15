@@ -20,6 +20,10 @@ using Ecierge.Uno.Navigation.Routing;
 /// the history (<c>-/</c>) or starting in another region (<c>/</c>, <c>../</c>, <c>./</c>), because a link comes from
 /// outside and must not steer the application.
 /// </para>
+/// <para>
+/// A link writes a dialog and a value as the text of a route does: the qualifier of a dialog as it is, as in
+/// <c>!AddAsset</c>, and the same character at the start of a value escaped, as in <c>%21private</c>.
+/// </para>
 /// </remarks>
 public static class DeepLinkMapper
 {
@@ -58,7 +62,7 @@ public static class DeepLinkMapper
         // leaving it out would take the next segment for the value
         var inner = rawPath.Trim('/');
         if (inner.Length == 0) return null;
-        var segments = inner.Split('/').Select(Uri.UnescapeDataString).ToArray();
+        var segments = inner.Split('/');
         if (segments.Any(segment => segment.Length == 0)) return null;
 
         // The page that the web host serves for every address is the application itself, not a page in it
@@ -73,13 +77,14 @@ public static class DeepLinkMapper
     }
 
     /// <summary>
-    /// A decoded value may hold the characters of the route syntax, so every segment is written as a route writes a
-    /// value, which leaves the names of the segments as they are. A dialog keeps its qualifier.
+    /// A segment whose text in the link starts with the dialog qualifier is a dialog, as in the text of a route. A
+    /// decoded value may hold the characters of the route syntax, so every other segment is written as a route writes a
+    /// value, which leaves the names of the segments as they are and escapes a leading qualifier that the link escaped.
     /// </summary>
     private static string ToRouteToken(string segment)
      => segment.Length > Qualifiers.Dialog.Length && segment.StartsWith(Qualifiers.Dialog, StringComparison.Ordinal)
-        ? Qualifiers.Dialog + RoutePath.EscapeValue(segment[Qualifiers.Dialog.Length..])
-        : RoutePath.EscapeValue(segment);
+        ? Qualifiers.Dialog + RoutePath.EscapeValue(Uri.UnescapeDataString(segment[Qualifiers.Dialog.Length..]))
+        : RoutePath.EscapeValue(Uri.UnescapeDataString(segment));
 
     private static string? RemoveBasePath(string absolutePath, string basePath)
     {
