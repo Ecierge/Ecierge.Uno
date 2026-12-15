@@ -196,6 +196,20 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
     /// <inheritdoc/>
     internal override void OnRegionDetached() => Target.SelectionChanged -= OnSelectionChanged;
 
+    /// <inheritdoc/>
+    internal override void RestoreShown()
+    {
+        // A view that was loaded again can keep its selection, so the new navigator shows that item without navigating to it
+        if (Target.SelectedItem is not { } selectedItem
+            || GetSegmentName(selectedItem) is not { } segmentName
+            || FindSegment(segmentName) is not { } segment
+            || !TryRestoreShown(segment))
+            return;
+
+        navigatedName = segment.Name;
+        navigatedItem = selectedItem;
+    }
+
     private async void OnSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
         // A selection that a navigation makes is shown by that navigation, so it must not start another one
@@ -203,11 +217,9 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
 
         var selectedItem = Target.SelectedItem;
         if (selectedItem is null || selectedItem == navigatedItem) return;
-        if (Target.ContainerFromMenuItem(selectedItem) is not NavigationViewItem selectedContainer) return;
-        var segmentName = RouteProperties.GetSegmentName(selectedContainer);
-        if (segmentName is null) return;
+        if (GetSegmentName(selectedItem) is not { } segmentName) return;
 
-        var segment = Region.Segment.Nested.FirstOrDefault(s => s.Name == segmentName);
+        var segment = FindSegment(segmentName);
         if (segment is null)
         {
             Logger.LogWarning("No segment found with name '{SegmentName}'", segmentName);
@@ -217,6 +229,16 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
         // The selection is announced and recorded like any other navigation
         await this.NavigateSelectedAsync(sender, segment);
     }
+
+    /// <summary>
+    /// Gets the name that the container of the item gives to its segment.
+    /// </summary>
+    /// <param name="item">The item of the view.</param>
+    /// <returns>The name, or <see langword="null"/> if the item has no container or its container names no segment.</returns>
+    private string? GetSegmentName(object item)
+     => Target.ContainerFromMenuItem(item) is NavigationViewItem container ? RouteProperties.GetSegmentName(container) : null;
+
+    private NameSegment? FindSegment(string segmentName) => Region.Segment.Nested.FirstOrDefault(s => s.Name == segmentName);
 
     /// <inheritdoc/>
     internal override bool KeepsContent(NavigationRequest request)

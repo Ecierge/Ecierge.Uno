@@ -123,6 +123,9 @@ public static class Navigation
             // DetachRegion removes these marks again.
             navigationRegion.MarkedAncestors = markedAncestors.ToArray();
         }
+
+        // A control that was loaded again shows what it showed before, and the new region reports that, not the route of the region around it
+        navigationRegion.Navigator.RestoreShown();
     }
 
     public static void DetachRegion([NotNull] this FrameworkElement element)
