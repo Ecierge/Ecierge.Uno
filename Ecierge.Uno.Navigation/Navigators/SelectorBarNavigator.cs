@@ -28,6 +28,19 @@ internal class SelectorBarNavigator : SelectorNavigator<SelectorBar>
     /// <inheritdoc/>
     internal override void OnRegionDetached() => Target.SelectionChanged -= OnSelectionChanged;
 
+    /// <inheritdoc/>
+    internal override void RestoreShown()
+    {
+        // A bar that was loaded again keeps its selection, so the new navigator shows that item without navigating to it
+        if (Target.SelectedItem is not { } selectedItem
+            || FindSegment(selectedItem) is not { } segment
+            || !TryRestoreShown(segment))
+            return;
+
+        navigatedName = segment.Name;
+        navigatedItem = selectedItem;
+    }
+
     private async void OnSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
      => await HandleEventAsync(nameof(SelectorBar.SelectionChanged), () => OpenSelectedItemAsync(sender));
 
@@ -41,17 +54,10 @@ internal class SelectorBarNavigator : SelectorNavigator<SelectorBar>
         var selectedItem = Target.SelectedItem;
         if (selectedItem is null || selectedItem == navigatedItem) return;
 
-        var segmentName = RouteProperties.GetSegmentName(selectedItem);
-        var segment = Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == segmentName);
-        if (segment is null)
+        if (FindSegment(selectedItem) is not { } segment)
         {
-            segmentName = selectedItem.Text;
-            segment = Region.Segment.Nested.FirstOrDefault(s => s.Name == segmentName);
-            if (segment is null)
-            {
-                Logger.LogWarning("No segment found with name '{SegmentName}'", segmentName);
-                return;
-            }
+            Logger.LogWarning("No segment found with name '{SegmentName}'", selectedItem.Text);
+            return;
         }
 
         try
@@ -79,7 +85,7 @@ internal class SelectorBarNavigator : SelectorNavigator<SelectorBar>
     {
         var segmentName = RouteProperties.GetSegmentName(item);
         return Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == segmentName)
-            ?? Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == item.Text);
+            ?? Region.Segment.Nested.FirstOrDefault(s => s.Name == item.Text);
     }
 
     protected override NavigationResult SelectItem(NavigationRequest request)
