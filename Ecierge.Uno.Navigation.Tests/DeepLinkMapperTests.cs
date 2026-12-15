@@ -1,6 +1,7 @@
 namespace Ecierge.Uno.Navigation.Tests;
 
 using Ecierge.Uno.Navigation;
+using Ecierge.Uno.Navigation.Routing;
 
 [TestClass, UnitTestCategory, NavigationTestCategory]
 public class DeepLinkMapperTests
@@ -59,6 +60,18 @@ public class DeepLinkMapperTests
     public void A_value_with_the_characters_of_the_route_syntax_must_stay_one_value(string link, string route)
     {
         Assert.AreEqual(route, Map(link), "Expected the value to be written as a route writes values.");
+    }
+
+    [TestMethod]
+    [DataRow("ecierge-console://Building/*./Menu", "*.")]
+    [DataRow("ecierge-console://Building/*../Menu", "*..")]
+    [DataRow("https://console.example.com/Building/*./Menu", ".")]
+    public void Only_an_address_of_the_web_must_have_the_mark_of_a_value_of_dots(string link, string value)
+    {
+        var route = Map(link);
+
+        Assert.IsNotNull(route, "Expected the link to name a page.");
+        Assert.AreEqual(value, RoutePath.UnescapeValue(route.Split('/')[1]), "Expected a link of the scheme to keep the value as it is written.");
     }
 
     [TestMethod]

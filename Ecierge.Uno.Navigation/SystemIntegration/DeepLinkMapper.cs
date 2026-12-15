@@ -88,8 +88,9 @@ public static class DeepLinkMapper
     }
 
     /// <summary>
-    /// An address drops a segment of dots, also an escaped one, so a value of dots is written behind a mark. A value
-    /// that starts with the mark itself has it escaped, so the two are told apart.
+    /// An address of the web drops a segment of dots, also an escaped one, so a value of dots is written behind a mark
+    /// there. A value that starts with the mark itself has it escaped, so the two are told apart. A link of the custom
+    /// scheme is read as it is written.
     /// </summary>
     private const char DotsMark = '*';
 
@@ -114,10 +115,10 @@ public static class DeepLinkMapper
     /// decoded value may hold the characters of the route syntax, so every other segment is written as a route writes a
     /// value, which leaves the names of the segments as they are and escapes a leading qualifier that the link escaped.
     /// </summary>
-    private static string ToRouteToken(string segment)
+    private static string ToRouteToken(string segment, Func<string, string> unescape)
      => segment.Length > Qualifiers.Dialog.Length && segment.StartsWith(Qualifiers.Dialog, StringComparison.Ordinal)
         ? Qualifiers.Dialog + RoutePath.EscapeValue(Uri.UnescapeDataString(segment[Qualifiers.Dialog.Length..]))
-        : RoutePath.EscapeValue(UnescapeSegment(segment));
+        : RoutePath.EscapeValue(unescape(segment));
 
     private static string? RemoveBasePath(string absolutePath, string basePath)
     {
