@@ -74,7 +74,9 @@ public static class DeepLinkMapper
         // serves a link of the custom scheme
         if (isWeb && segments is [var only] && string.Equals(only, "index.html", StringComparison.OrdinalIgnoreCase)) return null;
 
-        var text = string.Join('/', segments.Select(ToRouteToken));
+        // Only an address of the browser drops a segment of dots, so only there a value of dots is written behind a mark
+        Func<string, string> unescape = isWeb ? UnescapeSegment : Uri.UnescapeDataString;
+        var text = string.Join('/', segments.Select(segment => ToRouteToken(segment, unescape)));
         // Blanks name no page, and the route that waits for the first page of a window must have a text
         if (string.IsNullOrWhiteSpace(text)) return null;
         return RoutePath.TryParse(text, out var path) && path.Start == RoutePathStart.Local && path.Query is null
@@ -83,8 +85,9 @@ public static class DeepLinkMapper
     }
 
     /// <summary>
-    /// An address drops a segment of dots, also an escaped one, so a value of dots is written behind a mark. A value
-    /// that starts with the mark itself has it escaped, so the two are told apart.
+    /// An address of the web drops a segment of dots, also an escaped one, so a value of dots is written behind a mark
+    /// there. A value that starts with the mark itself has it escaped, so the two are told apart. A link of the custom
+    /// scheme is read as it is written.
     /// </summary>
     private const char DotsMark = '*';
 
@@ -109,10 +112,10 @@ public static class DeepLinkMapper
     /// decoded value may hold the characters of the route syntax, so every other segment is written as a route writes a
     /// value, which leaves the names of the segments as they are and escapes a leading qualifier that the link escaped.
     /// </summary>
-    private static string ToRouteToken(string segment)
+    private static string ToRouteToken(string segment, Func<string, string> unescape)
      => segment.Length > Qualifiers.Dialog.Length && segment.StartsWith(Qualifiers.Dialog, StringComparison.Ordinal)
         ? Qualifiers.Dialog + RoutePath.EscapeValue(Uri.UnescapeDataString(segment[Qualifiers.Dialog.Length..]))
-        : RoutePath.EscapeValue(UnescapeSegment(segment));
+        : RoutePath.EscapeValue(unescape(segment));
 
     private static string? RemoveBasePath(string absolutePath, string basePath)
     {
