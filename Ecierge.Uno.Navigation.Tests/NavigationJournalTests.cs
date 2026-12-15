@@ -331,6 +331,76 @@ public class NavigationJournalTests
     }
 
     [TestMethod]
+    public void A_change_that_a_listener_makes_while_it_is_told_of_another_must_reach_every_listener_after_that_one()
+    {
+        var journal = new NavigationJournal();
+        journal.Changed += (_, e) =>
+        {
+            if (e.Entry?.Path == "B") journal.Record(RouteOf("C"), HistoryMode.Push);
+        };
+        var changes = Listen(journal);
+
+        journal.Record(RouteOf("A"), HistoryMode.Push);
+        journal.Record(RouteOf("B"), HistoryMode.Push);
+
+        Assert.AreSequenceEqual(new[] { "A", "B", "C" }, changes.Select(change => change.Entry!.Path), "Expected the listener that is told later to hear of the changes in the order in which they were made.");
+        Assert.AreSequenceEqual(new[] { "A", "B", "C" }, journal.Entries.Select(entry => entry.Path), "Expected the change of the listener to be recorded.");
+    }
+
+    [TestMethod]
+    public void A_change_that_a_listener_makes_while_a_reset_is_announced_must_follow_the_whole_reset()
+    {
+        var journal = new NavigationJournal();
+        journal.Record(RouteOf("A"), HistoryMode.Push);
+        journal.Changed += (_, e) =>
+        {
+            if (e.Change == JournalChange.Cleared) journal.Record(RouteOf("C"), HistoryMode.Push);
+        };
+        var changes = Listen(journal);
+
+        journal.Record(RouteOf("B"), HistoryMode.Reset);
+
+        Assert.AreSequenceEqual(new[] { "Cleared ", "Pushed B", "Pushed C" }, changes.Select(change => $"{change.Change} {change.Entry?.Path}"), "Expected the change of the listener after the clear and the entry of the reset.");
+    }
+
+    [TestMethod]
+    public async Task A_change_that_another_thread_makes_while_a_listener_is_busy_must_be_announced_on_that_thread()
+    {
+        var journal = new NavigationJournal();
+        using var isBusy = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var threads = new Dictionary<string, int>();
+        journal.Changed += (_, e) =>
+        {
+            lock (threads) threads[e.Entry!.Path] = Environment.CurrentManagedThreadId;
+            if (e.Entry.Path != "A") return;
+
+            isBusy.Set();
+            release.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        };
+        var testThread = Environment.CurrentManagedThreadId;
+        var first = Task.Run(() => journal.Record(RouteOf("A"), HistoryMode.Push), TestContext.CancellationToken);
+        Assert.IsTrue(isBusy.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "Expected the listener to be told of the first page.");
+
+        try
+        {
+            journal.Record(RouteOf("B"), HistoryMode.Push);
+
+            lock (threads)
+            {
+                Assert.IsTrue(threads.TryGetValue("B", out var thread), "Expected the change of another thread not to wait for the listener that is busy with an earlier change.");
+                Assert.AreEqual(testThread, thread, "Expected the change to be announced on the thread that made it.");
+            }
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await first;
+    }
+
+    [TestMethod]
     public void Entries_must_be_a_copy_that_later_visits_do_not_change()
     {
         var journal = new NavigationJournal();
