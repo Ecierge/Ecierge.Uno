@@ -238,6 +238,12 @@ internal sealed class FakeSelectorNavigator : SelectorNavigator<Microsoft.UI.Xam
     {
         if (!Dispatcher.HasThreadAccess) throw new InvalidOperationException("The view is read off the thread of the user interface.");
 
+        if (Region.Segment.Nested.FirstOrDefault(s => s.Name == Selected) is { } loaded
+            && plan.Loading?.Invoke(loaded) is { } loading)
+        {
+            await loading;
+        }
+
         if (!regions.ContainsKey(Selected)
             && Region.Segment.Nested.FirstOrDefault(s => s.Name == Selected) is { } segment
             && plan.ChildNavigatorType(segment) is not null
