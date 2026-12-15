@@ -116,8 +116,8 @@ internal sealed class FakeHistoryNavigation(NavigationJournal journal) : IHistor
     /// <summary>Gets the routes of the pages that were shown again after a move that failed.</summary>
     public List<string> Restored { get; } = new();
 
-    /// <summary>Gets or sets a value that tells whether a page can be shown again.</summary>
-    public bool CanRestore { get; set; } = true;
+    /// <summary>Gets or sets what becomes of a page that is shown again.</summary>
+    public RestoreOutcome Restoring { get; set; } = RestoreOutcome.Shown;
 
     /// <inheritdoc />
     public Routing.Route ShownRoute { get; set; } = Routing.Route.Empty;
@@ -168,10 +168,10 @@ internal sealed class FakeHistoryNavigation(NavigationJournal journal) : IHistor
     }
 
     /// <inheritdoc />
-    public ValueTask<bool> RestoreAsync(Routing.Route route)
+    public ValueTask<RestoreOutcome> RestoreAsync(Routing.Route route)
     {
         Restored.Add(route.ToPath());
-        return ValueTask.FromResult(CanRestore);
+        return ValueTask.FromResult(Restoring);
     }
 
     /// <inheritdoc />

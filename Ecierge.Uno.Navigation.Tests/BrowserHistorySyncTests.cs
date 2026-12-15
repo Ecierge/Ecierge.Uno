@@ -179,7 +179,7 @@ public class BrowserHistorySyncTests
     }
 
     [TestMethod]
-    public async Task A_move_that_the_browser_does_not_answer_must_not_hold_the_writes_back_for_ever()
+    public async Task A_move_that_the_browser_does_not_answer_must_not_hold_the_page_back_for_ever()
     {
         var browser = new FakeBrowserHistory { IgnoresMoves = true };
         using var sync = new BrowserHistorySync(journal, browser, new NavigationOptions(), navigation, NullLogger.Instance)
@@ -191,9 +191,11 @@ public class BrowserHistorySyncTests
         journal.Move(-1);
         Visit("C");
         // The page is written on another thread, and the number of the items grows before the item is there
-        for (var attempt = 0; attempt < 250 && browser.Log.LastOrDefault() != "push /C"; attempt++) await Task.Delay(20, TestContext.CancellationToken);
+        for (var attempt = 0; attempt < 250 && browser.Log.LastOrDefault() is not ("push /C" or "replace /C"); attempt++) await Task.Delay(20, TestContext.CancellationToken);
 
-        Assert.AreEqual("push /C", browser.Log[^1], "Expected the page to be written when the browser did not answer.");
+        Assert.AreEqual("replace /C", browser.Log[^1], "Expected the page to take the place of the entry where the browser stayed.");
+        Assert.AreSequenceEqual(new[] { "/A", "/C" }, browser.Paths, "Expected Back of the browser to lead where the journal does not.");
+        Assert.AreEqual("C", Assert.ContainsSingle(journal.Entries, "Expected the journal to start anew where the browser is.").Path, "Expected the page that is shown.");
     }
 
     [TestMethod]
@@ -537,7 +539,7 @@ public class BrowserHistorySyncTests
         using var sync = Start(browser);
         Visit("A", "B");
         navigation.CanShowEntry = _ => false;
-        navigation.CanRestore = false;
+        navigation.Restoring = RestoreOutcome.Failed;
         navigation.ShownRoute = RouteOf("Shell");
 
         browser.UserGoes(-1);
@@ -546,6 +548,44 @@ public class BrowserHistorySyncTests
         Assert.AreEqual("Shell", journal.Current!.Path, "Expected the journal to record what is shown.");
         Assert.AreEqual("/Shell", browser.Paths[browser.Index], "Expected the address of what is shown.");
         Assert.AreEqual(1, browser.Index, "Expected the browser at the entry of the page that failed to stay.");
+    }
+
+    [TestMethod]
+    public void A_page_that_a_later_move_gave_up_while_it_was_shown_again_must_not_be_recorded()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+        Visit("A", "B", "C");
+        navigation.CanShowEntry = _ => false;
+        navigation.Restoring = RestoreOutcome.Superseded;
+        navigation.ShownRoute = RouteOf("Shell");
+
+        browser.UserGoes(-1);
+        browser.DeliverPops();
+
+        Assert.AreSequenceEqual(new[] { "A", "B", "C" }, journal.Entries.Select(entry => entry.Path), "Expected the entry of the page to stay for Forward.");
+        Assert.AreEqual("C", journal.Current!.Path, "Expected the journal to be left to the later move.");
+    }
+
+    [TestMethod]
+    public void A_move_that_a_listener_makes_while_the_journal_follows_the_browser_must_move_the_browser()
+    {
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(browser);
+        Visit("A", "B", "C");
+        var isMoved = false;
+        journal.Changed += (_, e) =>
+        {
+            if (isMoved || e.Change != JournalChange.Moved) return;
+            isMoved = true;
+            journal.Move(-1);
+        };
+
+        browser.UserGoes(-1);
+        browser.DeliverPops();
+
+        Assert.AreEqual(0, journal.CurrentIndex, "Expected the listener to move the journal on.");
+        Assert.AreEqual(0, browser.Index, "Expected the browser to follow the move of the listener.");
     }
 
     [TestMethod]
