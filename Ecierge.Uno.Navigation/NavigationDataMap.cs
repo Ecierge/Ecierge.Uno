@@ -33,14 +33,21 @@ public interface INavigationDataMap : INavigationDataMapEntityTypeInfo
     /// <summary>
     /// Retrieves the primitive <see cref="string"/> value from the entity.
     /// </summary>
-    /// <param name="entity">Entity to get the value from.</param>
+    /// <param name="entity">The entity, its handle or its value as text.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="entity"/> is <see langword="null"/>.</exception>
+    /// <exception cref="NotSupportedException">
+    /// <paramref name="entity"/> is not an entity of this map, the handle of one or a text.
+    /// </exception>
     string GetStringValue(object entity);
     /// <summary>
     /// Retrieves the primitive <see cref="string"/> value from the navigation data by name.
     /// If navigation data contains entity, it gets the primitive value from it.
     /// </summary>
-    /// <exception cref="ArgumentException">
-    /// Thrown when <paramref name="data"/> is null.
+    /// <exception cref="ArgumentNullException"><paramref name="data"/> is <see langword="null"/>.</exception>
+    /// <exception cref="KeyNotFoundException">The data has no value under <paramref name="name"/>.</exception>
+    /// <exception cref="NotSupportedException">
+    /// The value under <paramref name="name"/> is not an entity of this map, the handle of one or a text, also when it
+    /// is <see langword="null"/>.
     /// </exception>
     string GetStringValue(INavigationData data, string name);
     /// <summary>
@@ -49,9 +56,9 @@ public interface INavigationDataMap : INavigationDataMapEntityTypeInfo
     /// if entity provided returns task from this entity,
     /// if primitive value provided returns task that loads entity for it.
     /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="obj"/> is <see langword="null"/>.</exception>
     /// <exception cref="NotSupportedException">
-    /// Thrown when <paramref name="obj"/> is not a <see cref="string"/>,
-    /// a handle, an entity, nor a task of an entity.
+    /// <paramref name="obj"/> is not a <see cref="string"/>, a handle, an entity, nor a task of an entity.
     /// </exception>
     Task GetEntityTask(object obj);
     /// <summary>
@@ -60,9 +67,11 @@ public interface INavigationDataMap : INavigationDataMapEntityTypeInfo
     /// if data contains entity returns task from this entity,
     /// if data contains primitive value returns task that loads entity for it.
     /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="data"/> is <see langword="null"/>.</exception>
+    /// <exception cref="KeyNotFoundException">The data has no value under <paramref name="name"/>.</exception>
     /// <exception cref="NotSupportedException">
-    /// Thrown when the value is not a <see cref="string"/>,
-    /// a handle, an entity, nor a task of an entity.
+    /// The value under <paramref name="name"/> is not a <see cref="string"/>, a handle, an entity, nor a task of an
+    /// entity, also when it is <see langword="null"/>.
     /// </exception>
     Task GetEntityTask(INavigationData data, string name);
     /// <summary>
@@ -92,6 +101,10 @@ public interface INavigationDataMap : INavigationDataMapEntityTypeInfo
     /// </summary>
     /// <exception cref="ArgumentNullException">
     /// Thrown when <paramref name="data"/> is null.
+    /// </exception>
+    /// <exception cref="KeyNotFoundException">The data has no value under <paramref name="name"/>.</exception>
+    /// <exception cref="NotSupportedException">
+    /// The value under <paramref name="name"/> is not an entity, a handle or a text.
     /// </exception>
     Task LoadEntityAsync(INavigationData data, string name);
 
@@ -136,17 +149,24 @@ public interface INavigationDataMap : INavigationDataMapEntityTypeInfo
     /// <param name="name">The name of the data segment.</param>
     /// <param name="primitive">The value of the data segment.</param>
     /// <returns>The shared handle, or a new one.</returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="data"/> or <paramref name="primitive"/> is <see langword="null"/>.
+    /// </exception>
     INavigationEntity GetOrCreateEntity(INavigationData data, string name, string primitive);
 
     /// <summary>
     /// Gets the handle of the entity that the data holds under the name. The data holds the handle, or the entity,
-    /// or the value as text.
+    /// or a task of the entity that has completed successfully, or the value as text.
     /// </summary>
     /// <param name="data">The data of the route.</param>
     /// <param name="name">The name of the data segment.</param>
     /// <returns>The handle.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="data"/> is <see langword="null"/>.</exception>
     /// <exception cref="KeyNotFoundException">The data has nothing under the name.</exception>
-    /// <exception cref="NotSupportedException">The data holds something else.</exception>
+    /// <exception cref="NotSupportedException">
+    /// The data holds something else: <see langword="null"/>, a value of another type, or a task of the entity that has
+    /// not completed successfully, which does not know the value of its entity.
+    /// </exception>
     INavigationEntity GetEntity(INavigationData data, string name);
 }
 
@@ -197,15 +217,15 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
     // string come before the arms of the entity everywhere below
 
     /// <inheritdoc />
-    /// <exception cref="ArgumentNullException"><paramref name="obj"/> is <see langword="null"/>.</exception>
-    /// <exception cref="NotSupportedException"><paramref name="obj"/> is not an entity, a handle or a text.</exception>
-    string INavigationDataMap.GetStringValue(object obj) => obj switch
+    /// <exception cref="ArgumentNullException"><paramref name="entity"/> is <see langword="null"/>.</exception>
+    /// <exception cref="NotSupportedException"><paramref name="entity"/> is not an entity, a handle or a text.</exception>
+    string INavigationDataMap.GetStringValue(object entity) => entity switch
     {
-        null => throw new ArgumentNullException(nameof(obj), "Value cannot be null."),
+        null => throw new ArgumentNullException(nameof(entity), "Value cannot be null."),
         NavigationEntity<TEntity> handle => handle.Primitive,
         string primitive => primitive,
-        TEntity entity => ToPrimitive(entity),
-        _ => throw new NotSupportedException($"Value of type {obj.GetType()} is not supported.")
+        TEntity value => ToPrimitive(value),
+        _ => throw new NotSupportedException($"Value of type {entity.GetType()} is not supported.")
     };
 
     /// <inheritdoc cref="INavigationDataMap.GetStringValue(INavigationData, string)"/>
