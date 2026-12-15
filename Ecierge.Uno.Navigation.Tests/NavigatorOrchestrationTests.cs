@@ -296,6 +296,31 @@ public class NavigatorOrchestrationTests
     }
 
     [TestMethod]
+    public async Task A_skipped_repeat_whose_view_is_not_loaded_in_time_after_the_page_was_removed_must_not_put_back_its_entity()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());
+        host.Plan.CanClear = _ => true;
+        var provider = host.RootScope.ServiceProvider;
+        var shown = new Building("b1", "Hall");
+        provider.SetScopedInstance(shown);
+        var load = new TaskCompletionSource();
+        bool IsRepeat(NavigationRequest request)
+         => request.NameSegment.Name == TestRoutes.Building
+            && host.Plan.Navigated.Count(navigated => navigated.Request.NameSegment.Name == TestRoutes.Building) == 2;
+        host.Plan.Loading = segment => segment.Name == TestRoutes.Building ? load.Task : null;
+        host.Plan.Intercept = (_, request) => IsRepeat(request) ? new NavigationResult(request, isSkipped: true) : null;
+        var first = host.Root.NavigateRouteAsync(this, "Building/b2/Menu", NavigationData.Empty.SetItem(TestRoutes.BuildingData, new Building("b2", "Annex"))).AsTask();
+        var repeated = host.Root.NavigateRouteAsync(this, "Building/b2/Menu").AsTask();
+
+        load.SetException(new TimeoutException("The view of 'Building' was not loaded."));
+        await first;
+        await repeated;
+
+        Assert.AreSame(shown, provider.GetInstance<Building>(), "Expected the page that was shown before both navigations to keep its building.");
+        Assert.AreEqual(1, ((FakeNavigator)host.Root).ClearCount, "Expected the page to be removed once.");
+    }
+
+    [TestMethod]
     public async Task A_page_whose_view_a_skipped_repeat_finds_loaded_must_not_be_removed_when_a_later_navigation_fails()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer());
