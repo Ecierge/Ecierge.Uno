@@ -513,4 +513,10 @@ public abstract class Navigator
     /// </summary>
     /// <returns>A task that completes when the content is loaded.</returns>
     protected virtual ValueTask WaitForVisualTree() => ValueTask.CompletedTask;
+
+    /// <summary>
+    /// Lets go of the control of the region, which was detached from it. A navigator that handles the events of the
+    /// control stops here: the control can get another region, whose navigator handles them from then on.
+    /// </summary>
+    internal virtual void OnRegionDetached() { }
 }
