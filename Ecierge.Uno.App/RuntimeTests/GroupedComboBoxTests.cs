@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Ecierge.Uno.Controls;
 
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -138,6 +139,18 @@ public sealed class GroupedComboBoxTests
 
         Assert.AreEqual(Visibility.Visible, header.Visibility);
         Assert.AreEqual(Visibility.Visible, description.Visibility);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Field_that_takes_the_focus_must_carry_the_accessible_name_of_the_box(bool isEditable)
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable, configure: box => AutomationProperties.SetName(box, "Floor"));
+
+        var field = isEditable ? (FrameworkElement)page.TextBox : page.Field;
+
+        Assert.AreEqual("Floor", AutomationProperties.GetName(field));
     }
 
     [TestMethod]

@@ -149,6 +149,7 @@
                     </Border>
                   </Popup>
                   <TextBox x:Name="EditableText"
+                           AutomationProperties.Name="{TemplateBinding AutomationProperties.Name}"
                            Grid.Column="0"
                            Grid.ColumnSpan="2"
                            Width="{TemplateBinding Width}"
