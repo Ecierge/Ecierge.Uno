@@ -198,6 +198,10 @@ internal sealed record BreadcrumbTrail(ImmutableArray<NavigationBreadcrumb> Item
     public static async ValueTask<BreadcrumbOutcome> OpenAsync(Navigator root, NavigationBreadcrumb breadcrumb, object initiator)
     {
         var shown = PageRouteOf(root);
+        // The default pages of the level of the last breadcrumb would lead away from the pages below it that are left
+        // out of the breadcrumbs, and the breadcrumb stands for the page that is shown
+        if (IsLastAbovePagesLeftOut(breadcrumb.Route, shown)) return RefreshPage(root);
+
         if (WithDefaultPages(breadcrumb.Route, shown, root.ServiceProvider) is not { } target)
             return BreadcrumbOutcome.NothingToOpen;
 
@@ -206,10 +210,23 @@ internal sealed record BreadcrumbTrail(ImmutableArray<NavigationBreadcrumb> Item
             // The level is shown, but it has no default page that differs from the pages below it
             if (target.Segments.Length < shown.Segments.Length) return BreadcrumbOutcome.NothingToOpen;
 
-            return root.TryRefreshPage() ? BreadcrumbOutcome.Refreshed : BreadcrumbOutcome.NotRefreshable;
+            return RefreshPage(root);
         }
 
         var response = await root.NavigateToAsync(initiator, target).ConfigureAwait(true);
         return response.Success ? BreadcrumbOutcome.Navigated : BreadcrumbOutcome.NavigationFailed;
     }
+
+    private static BreadcrumbOutcome RefreshPage(Navigator root)
+     => root.TryRefreshPage() ? BreadcrumbOutcome.Refreshed : BreadcrumbOutcome.NotRefreshable;
+
+    /// <summary>
+    /// Tells whether a level is the last breadcrumb of the route that is shown while the route goes on below it through
+    /// segments that are left out of the breadcrumbs.
+    /// </summary>
+    private static bool IsLastAbovePagesLeftOut(Routing.Route level, Routing.Route shown)
+     => level.Segments.Length < shown.Segments.Length
+        && Build(shown, static _ => string.Empty, static _ => null).Items is [.., var last]
+        && last.Route.Segments.Length == level.Segments.Length
+        && last.Route.CommonPrefixLength(level) == level.Segments.Length;
 }
