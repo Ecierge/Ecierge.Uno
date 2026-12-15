@@ -505,7 +505,8 @@ internal static class BrowserHistoryUrl
 
     /// <summary>
     /// The dialog qualifier is written as it is, as the browser does not need it escaped. A value is decoded from the
-    /// escapes of the route text first, so that a link of the address reads it back once.
+    /// escapes of the route text first, so that a link of the address reads it back once. The qualifier at the start of
+    /// a value is escaped again, as <c>%21</c>, so that the link reads the value and not a dialog.
     /// </summary>
     private static string Escape(string segment)
      => segment.StartsWith('!')

@@ -194,6 +194,25 @@ public class BrowserHistoryNavigationTests
     }
 
     [TestMethod]
+    [DataRow("Building/%21x/Menu", "!x")]
+    [DataRow("Building/%21!private/Menu", "!!private")]
+    [DataRow("Building/%21/Menu", "!")]
+    public async Task The_address_of_a_value_that_starts_with_an_exclamation_mark_must_open_the_page_of_that_value(string route, string value)
+    {
+        var server = new BuildingServer();
+        using var host = TestRoutes.CreateHost(server);
+        var browser = new FakeBrowserHistory((BrowserHistoryUrl.Create(route, "/"), null));
+        using var sync = Start(host, browser);
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+
+        browser.UserGoes(-1);
+        await sync.HandlePopAsync(browser.TakeNextPop());
+
+        Assert.AreEqual(route, host.Root.Journal.Current!.Path, "Expected the address that the application wrote to open its page again.");
+        Assert.AreEqual(value, server.Requests[^1], "Expected the building of the value to be loaded, with the mark, and no dialog to be looked for.");
+    }
+
+    [TestMethod]
     public async Task An_unknown_entry_of_the_page_that_is_shown_must_start_the_history_anew()
     {
         var browser = new FakeBrowserHistory(("/Building/b1/Assets", null));

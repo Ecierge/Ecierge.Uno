@@ -616,6 +616,8 @@ public class BrowserHistorySyncTests
     [DataRow("Building/50%25/Menu")]
     [DataRow("Building/why%3F/Menu")]
     [DataRow("Building/%21x/Menu")]
+    [DataRow("Building/%21!private/Menu")]
+    [DataRow("Building/%21/Menu")]
     [DataRow("Building/a b/Menu/!AddAsset")]
     [DataRow("Building/./Menu")]
     [DataRow("Building/../Menu")]
@@ -626,9 +628,6 @@ public class BrowserHistorySyncTests
 
         var read = DeepLinkMapper.ToRoutePath(address, new NavigationOptions());
 
-        Assert.AreEqual(Normalized(route), Normalized(read), "Expected the link of the address to name the same pages and values.");
+        Assert.AreEqual(route, read, "Expected the link of the address to name the same pages and values, and a value that starts with the dialog qualifier not to become a dialog.");
     }
-
-    // The values that a route writes differently but reads the same are compared decoded
-    private static string? Normalized(string? route) => route is null ? null : string.Join('|', route.Split('/').Select(Uri.UnescapeDataString));
 }
