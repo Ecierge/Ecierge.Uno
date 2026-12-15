@@ -190,10 +190,11 @@ public class BrowserHistorySyncTests
 
         journal.Move(-1);
         Visit("C");
-        // The page is written on another thread, and the number of the items grows before the item is there
-        for (var attempt = 0; attempt < 250 && browser.Log.LastOrDefault() is not ("push /C" or "replace /C"); attempt++) await Task.Delay(20, TestContext.CancellationToken);
+        // The page is written on another thread, so the test waits for the browser to have done it
+        var isWritten = await browser.WaitForAsync("replace /C", TimeSpan.FromSeconds(5), TestContext.CancellationToken);
 
-        Assert.AreEqual("replace /C", browser.Log[^1], "Expected the page to take the place of the entry where the browser stayed.");
+        Assert.IsTrue(isWritten, "Expected the page to take the place of the entry where the browser stayed.");
+        Assert.AreEqual("replace /C", browser.Log[^1], "Expected nothing to be written after the page.");
         Assert.AreSequenceEqual(new[] { "/A", "/C" }, browser.Paths, "Expected Back of the browser to lead where the journal does not.");
         Assert.AreEqual("C", Assert.ContainsSingle(journal.Entries, "Expected the journal to start anew where the browser is.").Path, "Expected the page that is shown.");
     }

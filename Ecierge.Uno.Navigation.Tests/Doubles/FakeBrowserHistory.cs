@@ -9,8 +9,11 @@ using Ecierge.Uno.Navigation;
 /// </summary>
 internal sealed class FakeBrowserHistory : IBrowserHistory
 {
+    // The application may ask on another thread, so what a request does and what the log says of it change together
+    private readonly object gate = new();
     private readonly List<(string Path, string? Token)> entries = new();
     private readonly Queue<Func<BrowserHistoryPopEventArgs?>> pending = new();
+    private readonly List<(string Request, TaskCompletionSource Done)> waiters = new();
 
     /// <summary>
     /// Creates a browser that shows the page the application was loaded at, after entries that other pages made.
@@ -41,17 +44,23 @@ internal sealed class FakeBrowserHistory : IBrowserHistory
     /// <inheritdoc />
     public void Push(string path, string token)
     {
-        Log.Add("push " + path);
-        entries.RemoveRange(Index + 1, entries.Count - Index - 1);
-        entries.Add((path, token));
-        Index = entries.Count - 1;
+        lock (gate)
+        {
+            entries.RemoveRange(Index + 1, entries.Count - Index - 1);
+            entries.Add((path, token));
+            Index = entries.Count - 1;
+            Complete("push " + path);
+        }
     }
 
     /// <inheritdoc />
     public void Replace(string path, string token)
     {
-        Log.Add("replace " + path);
-        entries[Index] = (path, token);
+        lock (gate)
+        {
+            entries[Index] = (path, token);
+            Complete("replace " + path);
+        }
     }
 
     /// <summary>Gets or sets a value that makes the browser leave the moves it is asked for unanswered.</summary>
@@ -60,8 +69,55 @@ internal sealed class FakeBrowserHistory : IBrowserHistory
     /// <inheritdoc />
     public void Go(int delta)
     {
-        Log.Add("go " + delta);
-        if (!IgnoresMoves) pending.Enqueue(() => MoveBy(delta));
+        lock (gate)
+        {
+            if (!IgnoresMoves) pending.Enqueue(() => MoveBy(delta));
+            Complete("go " + delta);
+        }
+    }
+
+    /// <summary>
+    /// Waits until the browser has handled a request, which is done when the log shows it. The application may ask on
+    /// another thread, as a timeout does, so a test cannot read the entries before this returns.
+    /// </summary>
+    /// <param name="request">The request, as the log writes it.</param>
+    /// <param name="timeout">How long to wait.</param>
+    /// <param name="cancellationToken">Cancels the wait.</param>
+    /// <returns><see langword="true"/> if the browser has handled the request, also before the call, in time.</returns>
+    public async Task<bool> WaitForAsync(string request, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        TaskCompletionSource done;
+        lock (gate)
+        {
+            if (Log.Contains(request)) return true;
+
+            done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            waiters.Add((request, done));
+        }
+
+        try
+        {
+            await done.Task.WaitAsync(timeout, cancellationToken);
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Writes the request to the log, after the browser has done what it asks, and wakes up whoever waits for it. Called
+    /// with the gate held.
+    /// </summary>
+    private void Complete(string request)
+    {
+        Log.Add(request);
+        foreach (var waiter in waiters.Where(waiter => waiter.Request == request).ToArray())
+        {
+            waiters.Remove(waiter);
+            waiter.Done.TrySetResult();
+        }
     }
 
     /// <summary>The user presses the Back or Forward button, or picks an entry of the history menu.</summary>
