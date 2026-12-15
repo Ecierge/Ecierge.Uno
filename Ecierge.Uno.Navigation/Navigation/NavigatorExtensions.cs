@@ -551,6 +551,21 @@ public static class NavigatorExtensions
             return dialog is not null && !ReferenceEquals(dialog.Parent?.ChildNavigator, dialog) ? DialogClosed() : null;
         }
 
+        // Empties the region of a page, which shows pages that the route does not have. The response when nobody waits
+        // for the rest of the route any more or the region cannot be emptied, or null
+        async ValueTask<NavigationResponse?> EmptyRegionAsync(Navigator page, Navigator region, string action)
+        {
+            switch (await TryEmptyAsync(region, () => navigation.IsSuperseded))
+            {
+                case null:
+                    return Superseded();
+                case false:
+                    return Failed(page.ActualRoute, [$"The region that shows '{region.Route.ToPath()}' cannot be emptied to {action}"]);
+                default:
+                    return null;
+            }
+        }
+
         var navigatableSegments = route.GetNavigatableSegments();
         var currentNavigator = navigator;
         NavigationResult result = default;
@@ -667,28 +682,31 @@ public static class NavigatorExtensions
             {
                 var child = currentNavigator.ChildNavigator;
                 // A page that a selector shows again still shows what it showed when it was hidden, and the dialog of the
-                // route is opened over the page, not over that
-                if (i + 1 < navigatableSegments.Length
-                    && child is not null
-                    && child.Route.Segments.Length > currentNavigator.Route.Segments.Length
-                    && IsInRestoredRegion(child))
+                // route is opened over the page, not over that. Pages of another value of the page are not the pages of
+                // the route, whatever follows
+                var isDialogNext = i + 1 < navigatableSegments.Length;
+                if (child is not null
+                    && (ShowsOtherValue(child, currentNavigator)
+                        || (isDialogNext
+                            && child.Route.Segments.Length > currentNavigator.Route.Segments.Length
+                            && IsInRestoredRegion(child))))
                 {
-                    switch (await TryEmptyAsync(child, () => navigation.IsSuperseded))
-                    {
-                        case null:
-                            return Superseded();
-                        case false:
-                            return Failed(
-                                currentNavigator.ActualRoute,
-                                [$"The region that shows '{child.Route.ToPath()}' cannot be emptied to open '{navigatableSegments[i + 1].Segment.Name}'"]
-                            );
-                    }
+                    var action = isDialogNext
+                        ? $"open '{navigatableSegments[i + 1].Segment.Name}'"
+                        : $"show '{currentNavigator.Route.ToPath()}'";
+                    if (await EmptyRegionAsync(currentNavigator, child, action) is { } notEmptied) return notEmptied;
                 }
 
                 currentNavigator = child ?? currentNavigator;
             }
             else if (await currentNavigator.WaitForChildNavigatorAsync(shown, navigation.Superseded) is { } childNavigator)
             {
+                // The page below replaces what the region shows, unless the region has it already, as the item of a selector
+                // does, and then everything below the item stays
+                if (ShowsOtherValue(childNavigator, currentNavigator)
+                    && await EmptyRegionAsync(currentNavigator, childNavigator, $"show '{currentNavigator.Route.ToPath()}'") is { } notEmptied)
+                    return notEmptied;
+
                 currentNavigator = childNavigator;
             }
             else
@@ -732,6 +750,19 @@ public static class NavigatorExtensions
 
         return false;
     }
+
+    /// <summary>
+    /// Gets a value that tells whether the region of a page still shows the pages that it showed when a selector hid the
+    /// page for another value, for example the pages of the value 1 when the page is shown for the value 2. The pages are
+    /// not those of the route that shows the page, and nothing says that they will be replaced.
+    /// </summary>
+    /// <param name="region">The navigator of the region inside the page.</param>
+    /// <param name="page">The navigator of the region that shows the page.</param>
+    /// <returns><see langword="true"/> if the region shows pages of another value of the page.</returns>
+    private static bool ShowsOtherValue(Navigator region, Navigator page)
+     => region.IsRestored
+        && region.Route.Segments.Length > page.Route.Segments.Length
+        && region.Route.CommonPrefixLength(page.Route) < page.Route.Segments.Length;
 
     /// <summary>
     /// Gets a value that tells whether a wait for the region inside a page that ended without a region was given up:

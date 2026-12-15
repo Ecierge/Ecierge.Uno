@@ -22,8 +22,9 @@ public class SelectorRegionTests
     private static FakeSelectorNavigator SelectorOf(NavigationTestHost host) => (FakeSelectorNavigator)host.Root.ChildNavigator!;
 
     /// <summary>
-    /// Creates a host with the page Form, whose selector has the items Mechanical, Physical and Digital and the dialog
-    /// Note. The pages of Physical and Digital have a selector of their own, and Physical has the dialog Edit.
+    /// Creates a host with the page Form, whose selector has the items Mechanical, Physical, Digital and Report and the
+    /// dialog Note. The pages of Physical and Digital have a selector of their own, and Physical has the dialog Edit.
+    /// The page of Report is for the report of a value, with the page Details below it.
     /// </summary>
     private static NavigationTestHost CreateHost(FakeTimeProvider? time = null)
     {
@@ -41,6 +42,7 @@ public class SelectorRegionTests
                             new DialogSegment("Edit", v[typeof(PageView)])
                         ]),
                         new NameSegment("Digital", nested: [new NameSegment("Domain", isDefault: true), new NameSegment("Website")]),
+                        new NameSegment("Report", v[typeof(PageView)], new DataSegment("ReportId", null, true, new NameSegment("Details", v[typeof(PageView)]))),
                         new DialogSegment("Note", v[typeof(PageView)])
                     ])
                 ]);
@@ -631,5 +633,69 @@ public class SelectorRegionTests
 
         var superseded = Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected nobody to wait for the region of a page that was left.");
         Assert.AreEqual("Form/Physical/Owned", superseded.Route.ToPath(), "Expected the route from the root that the selection asked for, with the page around the selector.");
+    }
+
+    /// <summary>
+    /// Opens Form/Report/1/Details and then another item, so that the page of Report is hidden with the pages that it
+    /// showed for the value 1.
+    /// </summary>
+    private static async Task<(NavigationTestHost Host, FakeNavigator Region)> OpenHiddenReport(bool canClear)
+    {
+        var host = CreateHost();
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Report" => typeof(FakeNavigator),
+            _ => null
+        };
+        host.Plan.CanClear = _ => canClear;
+        await host.Root.NavigateRouteAsync(typeof(SelectorRegionTests), "Form/Report/1/Details");
+        var region = (FakeNavigator)SelectorOf(host).ChildNavigator!;
+        await SelectorOf(host).NavigateRouteAsync(typeof(SelectorRegionTests), "Mechanical");
+        return (host, region);
+    }
+
+    [TestMethod]
+    public async Task A_move_to_another_value_of_a_page_that_the_selector_shows_again_must_empty_what_the_page_showed_for_the_value_before()
+    {
+        var (host, region) = await OpenHiddenReport(canClear: true);
+        using var _ = host;
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2"));
+
+        Assert.IsTrue(response.Success, "Expected the page of the value to be shown.");
+        Assert.AreEqual("Form/Report/2", host.Root.ActualRoute.ToPath(), "Expected the page of the value without pages.");
+        Assert.AreEqual(1, region.ClearCount, "Expected the region to be emptied before the page is shown for another value.");
+        Assert.IsNull(region.NavigatedName, "Expected the page of the value before to be gone from the region.");
+    }
+
+    [TestMethod]
+    public async Task A_move_to_another_value_of_a_page_that_the_selector_shows_again_must_fail_when_what_the_page_showed_for_the_value_before_cannot_be_emptied()
+    {
+        var (host, _) = await OpenHiddenReport(canClear: false);
+        using var _ = host;
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2"));
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the move to fail.");
+        Assert.AreSequenceEqual(new[] { "The region that shows 'Form/Report/1/Details' cannot be emptied to show 'Form/Report/2'" }, failed.Errors, "Expected the reason.");
+        Assert.AreEqual("Form/Mechanical", host.Root.Journal.Current!.Path, "Expected the history to stay.");
+    }
+
+    [TestMethod]
+    public async Task A_move_to_another_value_of_a_page_that_the_selector_shows_again_must_show_the_pages_below_it_anew()
+    {
+        var (host, region) = await OpenHiddenReport(canClear: true);
+        using var _ = host;
+        // A page that is shown already is skipped, as the item of a selector is
+        host.Plan.Intercept = (navigator, request) => navigator.NavigatedName == request.NameSegment.Name
+            ? new NavigationResult(request, isSkipped: true)
+            : null;
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2/Details"));
+
+        Assert.IsTrue(response.Success, "Expected the page of the value to be shown.");
+        Assert.AreEqual("Form/Report/2/Details", host.Root.ActualRoute.ToPath(), "Expected the page below it for the value.");
+        Assert.AreEqual(1, region.ClearCount, "Expected the page of the value before not to be taken for the page of the route.");
     }
 }
