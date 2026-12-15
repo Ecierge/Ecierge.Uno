@@ -161,9 +161,21 @@ public static class Navigation
     }
 
     /// <summary>
-    /// Detaches the region of the element: its scope is disposed, the marks that it put on the ancestors are removed,
-    /// and the control of the region is let go by its navigator.
+    /// Detaches the region of the element, so that the navigation lookups no longer find it: the element and the
+    /// ancestors that the region marked lose it, and the elements that still hold it ignore it from now on.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The scope of the region is not disposed yet: its disposal is queued on the dispatcher of the element, and
+    /// <see cref="NavigationScope.DisposeAsync"/> waits a while before it disposes the services of the scope.
+    /// </para>
+    /// <para>
+    /// The region keeps its <see cref="Regions.NavigationRegion.Target"/>, and its navigator keeps the control. A
+    /// navigator that handles the events of the control, as the one of a <see cref="NavigationView"/> or of a
+    /// <see cref="SelectorBar"/>, stops handling them, and the back button of a <see cref="NavigationView"/> no longer
+    /// goes back in the history of the window.
+    /// </para>
+    /// </remarks>
     /// <param name="element">The element that the region was attached to.</param>
     public static void DetachRegion([NotNull] this FrameworkElement element)
     {
