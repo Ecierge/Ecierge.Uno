@@ -259,6 +259,64 @@ public sealed class NavigationRegionTests
         Assert.AreSame(tree.RootRegion, RegionOf(element)?.Parent, "Expected the element to have a region under the region above the host.");
     }
 
+    [TestMethod]
+    public async Task A_selector_bar_that_is_loaded_again_must_report_the_route_of_the_item_that_it_still_shows()
+    {
+        var tree = await CreateTreeAsync();
+        var item = new SelectorBarItem { Text = "Tab2" };
+        var bar = new SelectorBar { Items = { item } };
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(bar, MainSegment);
+        await ShowInHostAsync(tree, bar);
+        await CountNavigationsAsync(tree, () => bar.SelectedItem = item);
+        var shown = tree.RootRegion.Navigator.ActualRoute.ToPath();
+        await RemoveFromHostAsync(tree, bar);
+
+        await ShowInHostAsync(tree, bar);
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual("Tab2", shown, "Expected the selection of the item to be the route that is shown before the bar is loaded again.");
+        Assert.AreSame(item, bar.SelectedItem, "Expected the bar to keep its selection.");
+        Assert.AreEqual(shown, tree.RootRegion.Navigator.ActualRoute.ToPath(), "Expected the region of the bar to report the item that the bar still shows.");
+    }
+
+    [TestMethod]
+    public async Task A_selector_bar_that_is_loaded_again_must_navigate_to_the_item_that_is_selected_after_it()
+    {
+        var tree = await CreateTreeAsync();
+        var first = new SelectorBarItem { Text = "Tab1" };
+        var second = new SelectorBarItem { Text = "Tab2" };
+        var bar = new SelectorBar { Items = { first, second } };
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(bar, MainSegment);
+        await ShowInHostAsync(tree, bar);
+        await CountNavigationsAsync(tree, () => bar.SelectedItem = second);
+        await RemoveFromHostAsync(tree, bar);
+        await ShowInHostAsync(tree, bar);
+        await UIHelper.WaitForIdle();
+
+        var started = await CountNavigationsAsync(tree, () => bar.SelectedItem = first);
+
+        Assert.AreEqual(1, started, "Expected one navigation for one selection.");
+        Assert.AreEqual("Tab1", tree.RootRegion.Navigator.ActualRoute.ToPath(), "Expected the route of the item that was selected.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_view_that_shows_an_item_when_its_region_is_attached_must_report_the_route_of_the_item()
+    {
+        var tree = await CreateTreeAsync();
+        var item = new NavigationViewItem { Content = "Tab2" };
+        global::Ecierge.Uno.Navigation.Route.SetSegmentName(item, "Tab2");
+        var view = new NavigationView { PaneDisplayMode = NavigationViewPaneDisplayMode.Top, MenuItems = { item } };
+        await ShowInHostAsync(tree, view);
+        view.SelectedItem = item;
+        await UIHelper.WaitForIdle();
+
+        view.AttachRegion(MainSegment);
+        await UIHelper.WaitForIdle();
+
+        Assert.AreSame(item, view.SelectedItem, "Expected the view to keep its selection.");
+        Assert.AreEqual("Tab2", tree.RootRegion.Navigator.ActualRoute.ToPath(), "Expected the region of the view to report the item that the view shows.");
+    }
+
     /// <summary>
     /// Clicks the back button of the view while the history of the window has two entries to go back to, and gives the
     /// number of the navigations that the click has started.

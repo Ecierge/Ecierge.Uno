@@ -562,6 +562,32 @@ public abstract class Navigator
     }
 
     /// <summary>
+    /// Takes over what the control of the region shows already, when the region is attached to the control. A control
+    /// that is loaded again keeps its selection while the region that it had is gone, and the new region starts at the
+    /// route of the region around it. A navigator that can tell what its control shows overrides this and calls
+    /// <see cref="TryRestoreShown"/>; the default does nothing, so a region shows nothing until it navigates.
+    /// </summary>
+    internal virtual void RestoreShown() { }
+
+    /// <summary>
+    /// Takes the page of the segment as the one that the region shows, without navigating to it. The route and the
+    /// name of the segment on the control change as a navigation changes them, but nothing is created, selected,
+    /// announced or recorded: the control shows the page, and the history has it from the navigation that showed it.
+    /// </summary>
+    /// <param name="segment">The segment of the page that the control shows.</param>
+    /// <returns>
+    /// <see langword="false"/> if the segment cannot follow the route of the region, which then stays as it is.
+    /// </returns>
+    internal bool TryRestoreShown(NameSegment segment)
+    {
+        if (!Route.CanAdd(segment)) return false;
+
+        Target?.SetNestedSegmentName(segment.Name);
+        Route = Route.Add(segment);
+        return true;
+    }
+
+    /// <summary>
     /// Shows the content of the request in the region of the navigator.
     /// </summary>
     /// <param name="request">The request to navigate.</param>
