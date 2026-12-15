@@ -117,7 +117,7 @@
                   </Storyboard>
                 </VisualState>
 
-                <VisualState x:Name="SelectedPointerOver">
+                <VisualState x:Name="PointerOverSelected">
                   <Storyboard>
                     <ObjectAnimationUsingKeyFrames Storyboard.TargetName="Pill" Storyboard.TargetProperty="Opacity">
                       <DiscreteObjectKeyFrame KeyTime="0" Value="1" />
@@ -134,7 +134,7 @@
                   </Storyboard>
                 </VisualState>
 
-                <VisualState x:Name="SelectedPressed">
+                <VisualState x:Name="PressedSelected">
                   <Storyboard>
                     <ObjectAnimationUsingKeyFrames Storyboard.TargetName="Pill" Storyboard.TargetProperty="Opacity">
                       <DiscreteObjectKeyFrame KeyTime="0" Value="1" />

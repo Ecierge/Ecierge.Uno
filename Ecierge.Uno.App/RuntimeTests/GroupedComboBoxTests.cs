@@ -289,6 +289,19 @@ public sealed class GroupedComboBoxTests
     }
 
     [TestMethod]
+    public async Task Item_template_must_have_the_states_that_a_selected_item_goes_to_under_the_pointer()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync();
+        await page.SetDropDownOpenAsync(true);
+
+        var templateRoot = (FrameworkElement)VisualTreeHelper.GetChild(page.ContainerOf(page.Floors[0]), 0);
+        var states = VisualStateManager.GetVisualStateGroups(templateRoot).SelectMany(group => group.States).Select(state => state.Name).ToList();
+
+        Assert.Contains("PointerOverSelected", states);
+        Assert.Contains("PressedSelected", states);
+    }
+
+    [TestMethod]
     public async Task Items_added_and_removed_after_loading_must_be_reflected_in_the_drop_down()
     {
         var page = await GroupedComboBoxPage.LoadAsync();
