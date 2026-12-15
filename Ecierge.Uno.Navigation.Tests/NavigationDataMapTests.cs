@@ -755,6 +755,18 @@ public class NavigationDataMapTests
     }
 
     [TestMethod]
+    public void GetOrCreateEntity_must_refuse_a_missing_value()
+    {
+        var map = Map;
+
+        var error = Assert.ThrowsExactly<ArgumentNullException>(
+            () => map.GetOrCreateEntity(NavigationData.Empty, Name, null!),
+            "Expected the handle of a value that is missing to be refused.");
+
+        Assert.AreEqual("primitive", error.ParamName, "Expected the value to be named as the argument that is missing.");
+    }
+
+    [TestMethod]
     public void GetEntity_must_make_a_handle_of_whatever_the_data_holds()
     {
         var map = (INavigationDataMap)Map;
