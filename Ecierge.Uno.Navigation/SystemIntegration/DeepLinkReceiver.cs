@@ -107,13 +107,15 @@ internal sealed class DeepLinkReceiver
     }
 
     /// <summary>
-    /// Opens the link in one window. Its failure does not keep the other windows from opening the link.
+    /// Opens the link in one window, on the thread of that window: the source raises the link on any thread, and the
+    /// navigation closes dialogs and uses the controls of the pages. Its failure does not keep the other windows from
+    /// opening the link.
     /// </summary>
     private async Task OpenAsync(Navigator root, Uri link)
     {
         try
         {
-            var response = await root.NavigateToLinkAsync(source, link).ConfigureAwait(true);
+            var response = await root.Dispatcher.EnqueueAsync(() => root.NavigateToLinkAsync(source, link)).ConfigureAwait(true);
             if (!response.Success) logger.LogWarning("The link {Link} could not be opened", link);
         }
         catch (Exception ex)

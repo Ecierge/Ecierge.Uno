@@ -122,6 +122,34 @@ public class DeepLinkNavigationTests
     }
 
     [TestMethod]
+    public void A_link_that_reaches_the_application_on_another_thread_must_be_opened_on_the_thread_of_the_window()
+    {
+        var source = new RunningSource();
+        var dispatcher = new ImmediateDispatcher();
+        var rulesOnThread = new List<bool>();
+        using var host = CreateHost(services =>
+        {
+            services.RemoveAll<ImmediateDispatcher>();
+            services.AddSingleton(dispatcher);
+            services.AddSingleton<IDeepLinkSource>(source);
+            services.RemoveAll<IAuthorizationService>();
+            services.AddSingleton<IAuthorizationService>(new PredicateAuthorizationService(_ =>
+            {
+                rulesOnThread.Add(dispatcher.HasThreadAccess);
+                return true;
+            }));
+        });
+        WindowIntegration.Attach(host.Root);
+        dispatcher.HasThreadAccess = false;
+
+        source.Receive("ecierge-console://Building/b1/Assets");
+
+        Assert.AreEqual("Building/b1/Assets", host.Root.Journal.Current!.Path, "Expected the page of the link to open.");
+        Assert.IsNotEmpty(rulesOnThread, "Expected the rules to be asked about the page.");
+        Assert.DoesNotContain(false, rulesOnThread, "Expected the whole navigation of the link to run on the thread of the window, as the controls of the pages are used there.");
+    }
+
+    [TestMethod]
     public void The_next_window_must_open_a_link_after_the_first_is_closed()
     {
         var source = new RunningSource();
