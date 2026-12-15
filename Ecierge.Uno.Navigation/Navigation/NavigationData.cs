@@ -207,10 +207,12 @@ internal static class RouteExtensions
     /// </remarks>
     /// <param name="route">The route.</param>
     /// <param name="serviceProvider">The services that give the data maps.</param>
+    /// <param name="above">The steps of the routes above the route, which the data of the route holds the values of.</param>
     /// <returns>The route with the handles in its data.</returns>
-    public static Routing.Route WithEntityHandles(this Routing.Route route, IServiceProvider serviceProvider)
+    public static Routing.Route WithEntityHandles(this Routing.Route route, IServiceProvider serviceProvider, ImmutableArray<RouteSegmentInstance> above = default)
     {
         var data = route.Data;
+        var steps = above.IsDefaultOrEmpty ? route.Segments : above.AddRange(route.Segments);
         foreach (var step in route.Segments.OfType<DataSegmentInstance>())
         {
             if (step.DataSegment.DataMap is not { } mapType)
@@ -226,7 +228,7 @@ internal static class RouteExtensions
             if (!HoldsHandleOf(data, name, step.Primitive)
                 && (HandleOf(route.Data, name, step.Primitive) ?? step.KeptHandle) is { } known)
                 data = data.SetItem(name, known);
-            var seen = data.AsSeenBy(step.DataSegment, serviceProvider);
+            var seen = data.AsSeenBy(step.DataSegment, serviceProvider, steps);
             var entity = step.Data is { } task && GetTaskResultType(task) == map.EntityType && !HoldsHandleOf(seen, name, step.Primitive)
                 ? map.CreateEntity(task, step.Primitive, seen.Remove(name))
                 : map.GetOrCreateEntity(seen, name, step.Primitive);
@@ -284,11 +286,17 @@ internal static class RouteExtensions
     /// <param name="route">The route, whose data holds the handles of all its steps.</param>
     /// <param name="above">The data of the route of the pages above.</param>
     /// <param name="serviceProvider">The services that give the data maps.</param>
+    /// <param name="stepsAbove">The steps of the route of the pages above.</param>
     /// <returns>
     /// The data of the pages before the dialog, and the values of the steps of the dialog and of the pages inside it;
     /// the data of the route and nothing when the route has no dialog.
     /// </returns>
-    internal static (INavigationData Pages, INavigationData? Dialog) SplitAtDialog(this Routing.Route route, INavigationData above, IServiceProvider serviceProvider)
+    internal static (INavigationData Pages, INavigationData? Dialog) SplitAtDialog(
+        this Routing.Route route,
+        INavigationData above,
+        IServiceProvider serviceProvider,
+        ImmutableArray<RouteSegmentInstance> stepsAbove = default
+    )
     {
         var pages = route.WithoutDialog();
         if (pages.Segments.Length == route.Segments.Length) return (route.Data, null);
@@ -297,7 +305,7 @@ internal static class RouteExtensions
         // pages above hold, and a page of the route with such a name gets the handle of its own step
         var dialog = route.Data.RemoveRange(pages.Data.Keys);
         var data = route.Data.Union(new NavigationData(above.Where(pair => dialog.ContainsKey(pair.Key))));
-        return ((pages with { Data = data }).WithEntityHandles(serviceProvider).Data, dialog);
+        return ((pages with { Data = data }).WithEntityHandles(serviceProvider, stepsAbove).Data, dialog);
     }
 
     /// <summary>
@@ -331,21 +339,26 @@ internal static class RouteExtensions
     /// that was shown before it in the same way, and so on, so only the values above the segment stay, and the values
     /// that no segment is named after. The place of a dialog among the segments does not tell the page that it is
     /// opened over, so the values of all the pages that it may be opened over stay for it, except the values of the
-    /// pages below a page that shows the entity of the dialog where the route has the pages above that page.
+    /// pages below a page that shows the entity of the dialog where the route has that page.
     /// </remarks>
     /// <param name="data">The data of the route.</param>
     /// <param name="segment">The data segment.</param>
     /// <param name="serviceProvider">The services that give the data maps.</param>
+    /// <param name="steps">
+    /// The steps of the route that the data belongs to, from the root, with the ones of the routes above. The route has
+    /// a page when it has the step of the data of the page. Without the steps, the route has the pages whose parents
+    /// the data holds the values of.
+    /// </param>
     /// <returns>The data. The entities above the segment are in it as handles, as the loaders expect them.</returns>
-    public static INavigationData AsSeenBy(this INavigationData data, DataSegment segment, IServiceProvider serviceProvider)
+    public static INavigationData AsSeenBy(this INavigationData data, DataSegment segment, IServiceProvider serviceProvider, IEnumerable<RouteSegmentInstance>? steps = null)
     {
         if (data.Count == 0) return data;
 
         var parents = DataSegmentsAbove(segment).Reverse().ToList();
         var allPages = DataSegmentsOfPagesUnderDialog(segment).ToList();
-        // A page that shows the entity of a dialog counts only where the route has the pages above it
+        // A page that shows the entity of a dialog counts only where the route has the page
         var samePages = allPages
-            .Where(page => nameComparer.Equals(page.Name, segment.Name) && DataSegmentsAbove(page).All(parent => data.ContainsKey(parent.Name)))
+            .Where(page => nameComparer.Equals(page.Name, segment.Name) && HasPage(page, data, steps))
             .ToList();
         // The pages below a page that shows the entity of a dialog are not around the entity, as the ones below the
         // segment are not
@@ -365,7 +378,7 @@ internal static class RouteExtensions
                 .Select(other => other.Name)
                 .Except(around.Select(other => other.Name).Append(segment.Name), nameComparer)
                 .ToList())
-            .WithHandlesOf(around, serviceProvider);
+            .WithHandlesOf(around, serviceProvider, steps);
 
         // A handle that was made without the data of a route loads by its value alone, so it fits anywhere
         if (!data.TryGetValue(segment.Name, out var value)
@@ -378,7 +391,7 @@ internal static class RouteExtensions
         var above = parents
             .Concat(samePages.Count > 0 ? samePages.SelectMany(DataSegmentsAbove) : pages)
             .Where(other => !nameComparer.Equals(other.Name, segment.Name));
-        var place = PlaceOf(made.WithHandlesOf(around, serviceProvider), data, above, around);
+        var place = PlaceOf(made.WithHandlesOf(around, serviceProvider, steps), data, above, around);
         if (place == HandlePlace.Same) return data;
 
         // An entity that was given before its place was known is the entity of this place, so it is not requested again.
@@ -395,8 +408,9 @@ internal static class RouteExtensions
     /// <param name="data">The data of the route.</param>
     /// <param name="segments">The data segments of the entities, every one after the segments above it.</param>
     /// <param name="serviceProvider">The services that give the data maps.</param>
+    /// <param name="steps">The steps of the route, as <see cref="AsSeenBy"/> takes them.</param>
     /// <returns>The data.</returns>
-    private static INavigationData WithHandlesOf(this INavigationData data, IReadOnlyList<DataSegment> segments, IServiceProvider serviceProvider)
+    private static INavigationData WithHandlesOf(this INavigationData data, IReadOnlyList<DataSegment> segments, IServiceProvider serviceProvider, IEnumerable<RouteSegmentInstance>? steps)
     {
         foreach (var segment in segments)
         {
@@ -407,7 +421,7 @@ internal static class RouteExtensions
 
             var map = (INavigationDataMap)serviceProvider.GetRequiredService(mapType);
             if (value is string || map.TryGetEntity(data, segment.Name, out _))
-                data = data.SetItem(segment.Name, map.GetEntity(data.AsSeenBy(segment, serviceProvider), segment.Name));
+                data = data.SetItem(segment.Name, map.GetEntity(data.AsSeenBy(segment, serviceProvider, steps), segment.Name));
         }
 
         return data;
@@ -466,6 +480,15 @@ internal static class RouteExtensions
         string text => text,
         _ => null
     };
+
+    /// <summary>
+    /// Tells that a route has a page: its steps hold the step of the data of the page. Where the steps are not known,
+    /// the data tells: it holds the values of the segments above the page.
+    /// </summary>
+    private static bool HasPage(DataSegment page, INavigationData data, IEnumerable<RouteSegmentInstance>? steps)
+     => steps is null
+        ? DataSegmentsAbove(page).All(parent => data.ContainsKey(parent.Name))
+        : steps.Any(step => step is DataSegmentInstance own && ReferenceEquals(own.DataSegment, page));
 
     private static RouteSegment RootOf(RouteSegment segment)
     {

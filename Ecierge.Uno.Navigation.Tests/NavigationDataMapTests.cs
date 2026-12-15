@@ -628,6 +628,19 @@ public class NavigationDataMapTests
     }
 
     [TestMethod]
+    public void A_handle_of_a_dialog_must_get_the_values_of_a_page_that_the_route_opens_it_over_after_a_route_without_that_page()
+    {
+        using var host = CreateRoomHost([]);
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/!EditRoom/r1", null, out var first, out _), "Expected the route to be read.");
+
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/Hall/h1/!EditRoom/r1", first.Route.Data, out var second, out _), "Expected the route to be read.");
+        var room = (IRouteBoundEntity)second.Route.Data[RoomName];
+
+        Assert.IsTrue(room.Context!.ContainsKey(HallName), "Expected the loader to get the hall that the dialog is opened over.");
+        Assert.AreNotSame(first.Route.Data[RoomName], second.Route.Data[RoomName], "Expected the handle that was made without the hall to be made again.");
+    }
+
+    [TestMethod]
     public void A_dialog_must_share_the_handle_of_a_page_above_the_one_that_it_is_opened_over()
     {
         using var host = CreateRoomHost([]);
@@ -653,6 +666,18 @@ public class NavigationDataMapTests
         Assert.IsTrue(host.Root.TryResolveRoute("Building/b2/Room/r2/!EditBuilding/b3", first.Route.Data, out var second, out _), "Expected the route to be read.");
 
         Assert.IsEmpty(Kept((INavigationEntity)second.Route.Data[Name]), "Expected the building of the dialog to keep no room and no building of the routes before.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_requested_through_a_navigator_must_not_keep_the_values_below_the_page_that_shows_its_entity()
+    {
+        using var host = CreateRoomHost([]);
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Room/r1");
+
+        var response = await host.Root.NavigateDialogSegmentAsync(this, "EditBuilding", "b2");
+
+        Assert.IsTrue(response.Success, "Expected the dialog to open.");
+        Assert.IsEmpty(Kept((INavigationEntity)host.Root.ActualRoute.Data[Name]), "Expected the building of the dialog to keep no room.");
     }
 
     [TestMethod]
