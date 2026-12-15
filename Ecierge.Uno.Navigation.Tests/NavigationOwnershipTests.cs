@@ -121,6 +121,54 @@ public class NavigationOwnershipTests
         Assert.AreSequenceEqual(new[] { "Login" }, Paths(host), "Expected the route of the navigation that succeeded, not of the one that failed.");
     }
 
+    /// <summary>
+    /// A host where the end of Login makes its listener start the navigation to a building, as a page that goes on after
+    /// the sign-in does. The building loads when the test says so.
+    /// </summary>
+    private static (NavigationTestHost Host, TaskCompletionSource<Building> Load, List<Task<NavigationResponse>> Started) CreateHostThatGoesOnAfterLogin()
+    {
+        var load = new TaskCompletionSource<Building>();
+        var host = TestRoutes.CreateHost(new BuildingServer { Answer = _ => load.Task });
+        var started = new List<Task<NavigationResponse>>();
+        host.Status.NavigationFinished += (_, response) =>
+        {
+            if (response.Success && response.Route.ToPath() == TestRoutes.Login)
+                started.Add(host.Root.NavigateRouteAsync(host, "Building/b2/Menu").AsTask());
+        };
+        return (host, load, started);
+    }
+
+    [TestMethod]
+    public async Task A_navigation_that_the_listener_of_an_end_starts_and_that_fails_must_not_replace_the_route_that_succeeded()
+    {
+        var (host, load, started) = CreateHostThatGoesOnAfterLogin();
+        using var _ = host;
+        await host.Root.NavigateRouteAsync(this, "Login");
+
+        load.SetException(new HttpRequestException("The server is down"));
+        var response = await Assert.ContainsSingle(started);
+
+        Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the page below the building to need the building.");
+        Assert.AreSequenceEqual(new[] { "Login" }, Paths(host), "Expected the route of Login, not the pages that the listener started to create.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_that_the_listener_of_an_end_starts_and_that_fails_must_announce_the_region_that_succeeded()
+    {
+        var (host, load, started) = CreateHostThatGoesOnAfterLogin();
+        using var _ = host;
+        var announced = new List<RouteChangedEventArgs>();
+        host.Services.GetRequiredService<IRouteNotifier>().RouteChanged += (_, args) => announced.Add(args);
+        await host.Root.NavigateRouteAsync(this, "Login");
+
+        load.SetException(new HttpRequestException("The server is down"));
+        await Assert.ContainsSingle(started);
+
+        var args = Assert.ContainsSingle(announced);
+        Assert.AreEqual(TestRoutes.Login, args.Response!.Route.ToPath(), "Expected the response of the navigation that succeeded.");
+        Assert.AreSame(host.Root, args.Navigator, "Expected the region where Login was shown, not the one of the pages that the listener started to create.");
+    }
+
     [TestMethod]
     public async Task A_reset_that_is_refused_after_a_push_must_not_lose_the_push()
     {

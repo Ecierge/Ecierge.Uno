@@ -117,13 +117,40 @@ internal sealed class RouteNavigation
     public bool TryCommit(Action change) => notifier.TryCommit(state, overlap, change);
 
     /// <summary>
+    /// Reads what is shown now. The end of a navigation reads it before the listeners of the end run, because one of
+    /// them can start another navigation, whose pages are not what the ended one showed.
+    /// </summary>
+    /// <returns>The route that is shown and the navigator of its innermost region.</returns>
+    public ShownRoute ReadShown()
+    {
+        var leaf = root.LeafNavigator;
+        return new ShownRoute(leaf.Route, leaf);
+    }
+
+    /// <summary>
     /// Marks the end of the navigation. When it is the outermost one, the history is updated and the change is
     /// announced on the thread of the user interface.
     /// </summary>
     /// <param name="response">The outcome of the navigation.</param>
     /// <returns>A task that completes when the change was announced.</returns>
-    public ValueTask CompleteAsync(NavigationResponse response) => notifier.CompleteAsync(this, root, state, overlap, response);
+    public ValueTask CompleteAsync(NavigationResponse response) => CompleteAsync(response, ReadShown());
+
+    /// <summary>
+    /// Marks the end of the navigation, which showed what it read before.
+    /// </summary>
+    /// <param name="response">The outcome of the navigation.</param>
+    /// <param name="shown">What was shown when the navigation ended, read with <see cref="ReadShown"/>.</param>
+    /// <returns>A task that completes when the change was announced.</returns>
+    public ValueTask CompleteAsync(NavigationResponse response, ShownRoute shown)
+     => notifier.CompleteAsync(this, root, state, overlap, response, shown);
 }
+
+/// <summary>
+/// What a navigation showed when it ended.
+/// </summary>
+/// <param name="Route">The whole route that was shown.</param>
+/// <param name="Leaf">The navigator of the innermost region at that time.</param>
+internal readonly record struct ShownRoute(Routing.Route Route, Navigator Leaf);
 
 /// <summary>
 /// Counts the navigations of every window that overlap. When the last one of them ends, it updates the history of the
@@ -297,12 +324,19 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
     /// <param name="state">The navigations of the window.</param>
     /// <param name="overlap">The navigations that overlap.</param>
     /// <param name="response">The outcome of the navigation.</param>
-    internal async ValueTask CompleteAsync(RouteNavigation navigation, Navigator root, RootState state, Overlap overlap, NavigationResponse response)
+    /// <param name="shown">What the navigation showed when it ended.</param>
+    internal async ValueTask CompleteAsync(
+        RouteNavigation navigation,
+        Navigator root,
+        RootState state,
+        Overlap overlap,
+        NavigationResponse response,
+        ShownRoute shown
+    )
     {
-        // Read now: the publication can wait for the thread of the user interface while another navigation changes
-        // the page
-        var leaf = root.LeafNavigator;
-        var route = leaf.Route;
+        // Read when the steps ended: the publication can wait for the thread of the user interface while another
+        // navigation changes the page, and a listener of the end can have started one already
+        var (route, leaf) = shown;
         lock (state)
         {
             if (navigation.Decides && !response.Success) overlap.HasDecisionFailed = true;
