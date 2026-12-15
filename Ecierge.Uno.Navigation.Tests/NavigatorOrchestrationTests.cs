@@ -271,6 +271,31 @@ public class NavigatorOrchestrationTests
     }
 
     [TestMethod]
+    public async Task Two_pages_whose_views_are_not_loaded_in_time_must_put_back_the_entity_from_before_the_first_navigation()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());
+        var provider = host.RootScope.ServiceProvider;
+        var shown = new Building("b1", "Hall");
+        provider.SetScopedInstance(shown);
+        var load = new TaskCompletionSource();
+        var creation = new TaskCompletionSource();
+        bool IsNewer(NavigationRequest request)
+         => request.NameSegment.Name == TestRoutes.Building
+            && host.Plan.Navigated.Count(navigated => navigated.Request.NameSegment.Name == TestRoutes.Building) == 2;
+        host.Plan.Loading = segment => segment.Name == TestRoutes.Building ? load.Task : null;
+        host.Plan.Hold = (_, request) => IsNewer(request) ? creation.Task : null;
+        var older = host.Root.NavigateRouteAsync(this, "Building/b2/Menu", NavigationData.Empty.SetItem(TestRoutes.BuildingData, new Building("b2", "Annex"))).AsTask();
+        var newer = host.Root.NavigateRouteAsync(this, "Building/b3/Menu").AsTask();
+
+        load.SetException(new TimeoutException("The view of 'Building' was not loaded."));
+        await older;
+        creation.SetResult();
+        await newer;
+
+        Assert.AreSame(shown, provider.GetInstance<Building>(), "Expected the page that was shown before both navigations to get its building back.");
+    }
+
+    [TestMethod]
     public async Task A_page_that_a_view_not_loaded_in_time_replaced_must_stay_recorded_as_when_the_two_do_not_overlap()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer());
