@@ -512,7 +512,10 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
      => data is null ? CreateEntity(task, primitive) : CreateEntity(task, primitive, data);
 
     /// <inheritdoc cref="INavigationDataMap.GetOrCreateEntity(INavigationData, string, string)"/>
-    /// <exception cref="ArgumentNullException"><paramref name="data"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="data"/> is <see langword="null"/>, or <paramref name="primitive"/> is <see langword="null"/>, which
+    /// the handle that is created for it refuses.
+    /// </exception>
     public NavigationEntity<TEntity> GetOrCreateEntity(INavigationData data, string name, string primitive)
     {
         data = data ?? throw new ArgumentNullException(nameof(data));
