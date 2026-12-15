@@ -296,6 +296,83 @@ public class NavigatorOrchestrationTests
     }
 
     [TestMethod]
+    public async Task A_page_that_replaces_a_page_whose_view_is_not_loaded_yet_must_put_back_the_entity_from_before_both_when_neither_view_is_loaded_in_time()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());
+        var provider = host.RootScope.ServiceProvider;
+        var shown = new Building("b1", "Hall");
+        provider.SetScopedInstance(shown);
+        var olderLoad = new TaskCompletionSource();
+        var newerLoad = new TaskCompletionSource();
+        var loads = new Queue<Task>([olderLoad.Task, newerLoad.Task]);
+        host.Plan.Loading = segment => segment.Name == TestRoutes.Building && loads.TryDequeue(out var load) ? load : null;
+        var older = host.Root.NavigateRouteAsync(this, "Building/b2/Menu", NavigationData.Empty.SetItem(TestRoutes.BuildingData, new Building("b2", "Annex"))).AsTask();
+        var newer = host.Root.NavigateRouteAsync(this, "Building/b3/Menu", NavigationData.Empty.SetItem(TestRoutes.BuildingData, new Building("b3", "Cellar"))).AsTask();
+
+        olderLoad.SetException(new TimeoutException("The view of 'Building' was not loaded."));
+        await older;
+        newerLoad.SetException(new TimeoutException("The view of 'Building' was not loaded."));
+        await newer;
+
+        Assert.AreSame(shown, provider.GetInstance<Building>(), "Expected the page that was shown before both navigations to get its building back.");
+    }
+
+    [TestMethod]
+    public async Task A_page_whose_view_is_not_loaded_in_time_must_not_put_back_the_entity_from_before_a_page_whose_view_loaded_before_it()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());
+        var provider = host.RootScope.ServiceProvider;
+        provider.SetScopedInstance(new Building("b1", "Hall"));
+        var olderLoad = new TaskCompletionSource();
+        var newerLoad = new TaskCompletionSource();
+        var loads = new Queue<Task>([olderLoad.Task, newerLoad.Task, Task.FromException(new TimeoutException("The view of 'Building' was not loaded."))]);
+        host.Plan.Loading = segment => segment.Name == TestRoutes.Building && loads.TryDequeue(out var load) ? load : null;
+        var cellar = new Building("b3", "Cellar");
+        var older = host.Root.NavigateRouteAsync(this, "Building/b2/Menu", NavigationData.Empty.SetItem(TestRoutes.BuildingData, new Building("b2", "Annex"))).AsTask();
+        var newer = host.Root.NavigateRouteAsync(this, "Building/b3/Menu", NavigationData.Empty.SetItem(TestRoutes.BuildingData, cellar)).AsTask();
+        olderLoad.SetException(new TimeoutException("The view of 'Building' was not loaded."));
+        await older;
+        newerLoad.SetResult();
+        await newer;
+
+        await host.Root.NavigateRouteAsync(this, "Building/b4/Menu", NavigationData.Empty.SetItem(TestRoutes.BuildingData, new Building("b4", "Roof")));
+
+        Assert.AreSame(cellar, provider.GetInstance<Building>(), "Expected the page whose view had loaded to get its building back.");
+    }
+
+    [TestMethod]
+    public async Task Three_pages_whose_views_are_not_loaded_in_time_one_after_the_other_must_put_back_the_entity_from_before_the_first_navigation()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());
+        var provider = host.RootScope.ServiceProvider;
+        var shown = new Building("b1", "Hall");
+        provider.SetScopedInstance(shown);
+        var firstLoad = new TaskCompletionSource();
+        var secondLoad = new TaskCompletionSource();
+        var thirdLoad = new TaskCompletionSource();
+        var creation = new TaskCompletionSource();
+        var loads = new Queue<Task>([firstLoad.Task, secondLoad.Task, thirdLoad.Task]);
+        bool IsSecond(NavigationRequest request)
+         => request.NameSegment.Name == TestRoutes.Building
+            && host.Plan.Navigated.Count(navigated => navigated.Request.NameSegment.Name == TestRoutes.Building) == 2;
+        host.Plan.Loading = segment => segment.Name == TestRoutes.Building && loads.TryDequeue(out var load) ? load : null;
+        host.Plan.Hold = (_, request) => IsSecond(request) ? creation.Task : null;
+        var first = host.Root.NavigateRouteAsync(this, "Building/b2/Menu", NavigationData.Empty.SetItem(TestRoutes.BuildingData, new Building("b2", "Annex"))).AsTask();
+        var second = host.Root.NavigateRouteAsync(this, "Building/b3/Menu", NavigationData.Empty.SetItem(TestRoutes.BuildingData, new Building("b3", "Cellar"))).AsTask();
+        firstLoad.SetException(new TimeoutException("The view of 'Building' was not loaded."));
+        await first;
+        creation.SetResult();
+        var third = host.Root.NavigateRouteAsync(this, "Building/b4/Menu", NavigationData.Empty.SetItem(TestRoutes.BuildingData, new Building("b4", "Roof"))).AsTask();
+
+        secondLoad.SetException(new TimeoutException("The view of 'Building' was not loaded."));
+        await second;
+        thirdLoad.SetException(new TimeoutException("The view of 'Building' was not loaded."));
+        await third;
+
+        Assert.AreSame(shown, provider.GetInstance<Building>(), "Expected the page that was shown before the three navigations to get its building back.");
+    }
+
+    [TestMethod]
     public async Task A_skipped_repeat_whose_view_is_not_loaded_in_time_after_the_page_was_removed_must_not_put_back_its_entity()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());

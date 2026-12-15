@@ -41,9 +41,9 @@ internal sealed class NavigationAttempts
     /// <param name="RemovePage">Removes the page from the region.</param>
     /// <param name="PutBack">
     /// Puts back the state from before the page, and from before the pages that it replaced and whose views were not
-    /// loaded either.
+    /// loaded either, or <see langword="null"/> if there is none.
     /// </param>
-    private sealed record Withdrawal(Action RemovePage, Action PutBack);
+    private sealed record Withdrawal(Action RemovePage, Action? PutBack);
 
     private readonly object gate = new();
 
@@ -63,10 +63,11 @@ internal sealed class NavigationAttempts
     private Withdrawal? withdrawal;
 
     /// <summary>
-    /// Puts back the state from before a page whose view was not loaded and that the page the region records as shown
-    /// replaced; kept until the view of that page has loaded, in case it is not loaded either.
+    /// Puts back the state from before the page that the region records as shown, and from before the pages that it
+    /// replaced and whose views had not loaded; kept until the view of the page has loaded, in case it is not loaded
+    /// either. A page keeps it also when a newer one replaces it before its view has loaded or has timed out.
     /// </summary>
-    private Action? putBackReplaced;
+    private Action? putBackUnloaded;
 
     /// <summary>
     /// Gets the number of the navigation whose page the region records as shown.
@@ -140,38 +141,24 @@ internal sealed class NavigationAttempts
     /// <summary>
     /// Asks to take back a page whose view was not loaded. Nothing is asked if a newer navigation has shown its page or
     /// emptied the region since; what is due is given by <see cref="TakeWithdrawal"/>. A request that is due already
-    /// is kept: a repeat of the navigation that waits for the same view started after that page, so what it would put
-    /// back keeps the entities of that page.
+    /// is kept: a repeat of the navigation that waits for the same view asks for the same page.
     /// </summary>
     /// <param name="shown">The value of <see cref="Shown"/> when the page was recorded.</param>
     /// <param name="removePage">Removes the page from the region.</param>
-    /// <param name="putBack">Puts back the state from before the page.</param>
-    public void Withdraw(long shown, Action removePage, Action putBack)
+    public void Withdraw(long shown, Action removePage)
     {
         lock (gate)
         {
             if (shown != succeeded || withdrawal is not null) return;
 
-            // The page replaced one whose view was not loaded either, so the state from before that one comes back too
-            var replaced = putBackReplaced;
-            putBackReplaced = null;
-            withdrawal = new Withdrawal(
-                removePage,
-                replaced is null
-                    ? putBack
-                    : () =>
-                    {
-                        putBack();
-                        replaced();
-                    }
-            );
+            withdrawal = new Withdrawal(removePage, putBackUnloaded);
         }
     }
 
     /// <summary>
-    /// Marks that the view of a page has loaded. What a page that it replaced would put back is not needed any more,
-    /// and the page is not taken back: a repeat of its navigation, which is skipped, can find the view loaded after
-    /// the navigation that showed the page stopped waiting for it.
+    /// Marks that the view of a page has loaded. What it and the pages that it replaced would put back is not needed
+    /// any more, and the page is not taken back: a repeat of its navigation, which is skipped, can find the view loaded
+    /// after the navigation that showed the page stopped waiting for it.
     /// </summary>
     /// <param name="shown">The value of <see cref="Shown"/> when the page was recorded.</param>
     public void Loaded(long shown)
@@ -180,7 +167,7 @@ internal sealed class NavigationAttempts
         {
             if (shown != succeeded) return;
 
-            putBackReplaced = null;
+            putBackUnloaded = null;
             withdrawal = null;
         }
     }
@@ -217,7 +204,7 @@ internal sealed class NavigationAttempts
             return () =>
             {
                 due.RemovePage();
-                due.PutBack();
+                due.PutBack?.Invoke();
             };
         }
     }
@@ -239,14 +226,16 @@ internal sealed class NavigationAttempts
 
     /// <summary>
     /// Marks that a navigation has put its page into the region: the ones that started before it have nothing to put back,
-    /// and nobody waits for the view of the page that was there. A page whose view was not loaded is not taken back any
-    /// more, but what it would put back is kept until the view of the new page has loaded.
+    /// and nobody waits for the view of the page that was there. A page whose view has not loaded, or was not loaded in
+    /// time, is not taken back any more, but what it would put back is kept with what the new page puts back, until the
+    /// view of the new page has loaded.
     /// </summary>
     /// <param name="attempt">The navigation.</param>
+    /// <param name="putBack">Puts back the state from before the page.</param>
     /// <param name="removesPage">
     /// Whether the page that was there is taken out, unlike the page of an item that a selector hides, which can still load.
     /// </param>
-    public void Succeed(Attempt attempt, bool removesPage)
+    public void Succeed(Attempt attempt, Action putBack, bool removesPage)
     {
         Attempt replaced;
         lock (gate)
@@ -254,7 +243,18 @@ internal sealed class NavigationAttempts
             if (attempt.Number > succeeded)
             {
                 succeeded = attempt.Number;
-                putBackReplaced = withdrawal?.PutBack;
+
+                // The page that is replaced may be one whose view has not loaded yet or was not loaded in time, with or
+                // without a withdrawal asked for. If the view of the new page is not loaded either, the state from
+                // before that page comes back after the state from before the new one
+                var before = putBackUnloaded;
+                putBackUnloaded = before is null
+                    ? putBack
+                    : () =>
+                    {
+                        putBack();
+                        before();
+                    };
                 withdrawal = null;
             }
             pending.RemoveAll(other => other.Number <= attempt.Number);
@@ -323,7 +323,7 @@ internal sealed class NavigationAttempts
             succeeded = ++started;
             pending.Clear();
             withdrawal = null;
-            putBackReplaced = null;
+            putBackUnloaded = null;
             var replaced = page;
             page = new(succeeded, static () => { });
             return replaced;
