@@ -65,6 +65,8 @@ public static class DeepLinkMapper
         if (segments is [var only] && string.Equals(only, "index.html", StringComparison.OrdinalIgnoreCase)) return null;
 
         var text = string.Join('/', segments.Select(ToRouteToken));
+        // Blanks name no page, and the route that waits for the first page of a window must have a text
+        if (string.IsNullOrWhiteSpace(text)) return null;
         return RoutePath.TryParse(text, out var path) && path.Start == RoutePathStart.Local && path.Query is null
             ? text
             : null;

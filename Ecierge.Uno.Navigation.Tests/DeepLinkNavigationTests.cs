@@ -72,6 +72,18 @@ public class DeepLinkNavigationTests
         Assert.IsNull(pending.Path, "Expected the second window to open its first page.");
     }
 
+    [TestMethod]
+    public void A_launch_link_of_blanks_must_leave_the_first_page_to_the_window()
+    {
+        var source = new LaunchedWith(new Uri("ecierge-console:/%20"));
+        using var host = CreateHost(services => services.AddSingleton<IDeepLinkSource>(source));
+        var pending = host.Services.GetRequiredService<IPendingNavigation>();
+
+        WindowIntegration.Attach(host.Root);
+
+        Assert.IsNull(pending.Path, "Expected the window to start with its default page instead of failing.");
+    }
+
     /// <summary>
     /// Hands links to an application that runs.
     /// </summary>
