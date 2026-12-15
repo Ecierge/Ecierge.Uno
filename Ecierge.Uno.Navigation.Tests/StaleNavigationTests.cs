@@ -110,6 +110,23 @@ public class StaleNavigationTests
     }
 
     [TestMethod]
+    public async Task A_reset_that_waits_for_a_navigation_that_becomes_stale_must_clear_the_history()
+    {
+        var time = new FakeTimeProvider();
+        using var host = CreateHost(time);
+        await host.Root.NavigateRouteAsync(this, "Login");
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var reset = host.Services.GetRequiredService<IRouteUpdater>().StartNavigation(host.Root, HistoryMode.Reset, NavigationMode.New);
+        _ = Start(host);
+        await reset.CompleteAsync(Success(host));
+        time.Advance(StaleAfter + TimeSpan.FromSeconds(1));
+
+        await host.Root.NavigateRouteAsync(this, "Login");
+
+        Assert.AreSequenceEqual(new[] { "Login" }, Paths(host), "Expected the reset to decide for the navigation that started before it was recorded.");
+    }
+
+    [TestMethod]
     public async Task A_stale_navigation_that_ends_late_must_not_be_announced_while_another_navigation_is_open()
     {
         var time = new FakeTimeProvider();
