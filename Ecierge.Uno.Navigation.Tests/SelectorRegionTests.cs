@@ -23,7 +23,7 @@ public class SelectorRegionTests
 
     /// <summary>
     /// Creates a host with the page Form, whose selector has the items Mechanical, Physical and Digital. The pages of
-    /// the last two have a selector of their own.
+    /// the last two have a selector of their own, and Physical has the dialog Edit.
     /// </summary>
     private static NavigationTestHost CreateHost(FakeTimeProvider? time = null)
     {
@@ -37,7 +37,8 @@ public class SelectorRegionTests
                         new NameSegment("Mechanical", isDefault: true),
                         new NameSegment("Physical", nested: [
                             new NameSegment("Owned", isDefault: true),
-                            new NameSegment("Leased", nested: [new NameSegment("Contract")])
+                            new NameSegment("Leased", nested: [new NameSegment("Contract")]),
+                            new DialogSegment("Edit", v[typeof(PageView)])
                         ]),
                         new NameSegment("Digital", nested: [new NameSegment("Domain", isDefault: true), new NameSegment("Website")])
                     ])
