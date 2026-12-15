@@ -150,6 +150,33 @@ public class DeepLinkNavigationTests
     }
 
     [TestMethod]
+    public async Task A_link_that_reaches_the_application_must_add_an_entry_to_the_history()
+    {
+        var source = new RunningSource();
+        using var host = CreateHost(services => services.AddSingleton<IDeepLinkSource>(source));
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        WindowIntegration.Attach(host.Root);
+
+        source.Receive("ecierge-console://Building/b1/Assets");
+
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu", "Building/b1/Assets" }, host.Root.Journal.Entries.Select(e => e.Path), "Expected the link to add an entry, because the user works and may want to go back.");
+        Assert.IsTrue(host.Root.Journal.CanGoBack, "Expected the user to be able to return to the page that the link left.");
+    }
+
+    [TestMethod]
+    public async Task A_link_that_cannot_be_opened_must_leave_the_page_that_is_shown()
+    {
+        var source = new RunningSource();
+        using var host = CreateHost(services => services.AddSingleton<IDeepLinkSource>(source));
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        WindowIntegration.Attach(host.Root);
+
+        source.Receive("ecierge-console://Nope/x");
+
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu" }, host.Root.Journal.Entries.Select(e => e.Path), "Expected the page to stay: the default page opens only for the link that started the application.");
+    }
+
+    [TestMethod]
     public void The_next_window_must_open_a_link_after_the_first_is_closed()
     {
         var source = new RunningSource();
