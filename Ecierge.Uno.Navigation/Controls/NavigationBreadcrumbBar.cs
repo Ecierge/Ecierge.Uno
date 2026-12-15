@@ -111,7 +111,13 @@ public sealed partial class NavigationBreadcrumbBar : Control
 
     private void Attach()
     {
-        if (FindRootNavigator() is { } navigator)
+        var navigator = FindRootNavigator();
+        // A bar that is put back before its late Unloaded gets Loaded again while it still follows the navigator: it
+        // follows it once, and stops following another navigator or waiting for one before it goes on
+        if (navigator is not null && ReferenceEquals(navigator, root)) return;
+
+        Detach();
+        if (navigator is not null)
         {
             Follow(navigator);
             return;
