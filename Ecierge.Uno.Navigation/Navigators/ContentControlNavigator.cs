@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 public abstract class ContentControlNavigatorBase<TContentControl>(IServiceProvider serviceProvider) : FactoryNavigator<TContentControl>(serviceProvider)
     where TContentControl : ContentControl
 {
+    /// <inheritdoc/>
     protected override FrameworkElement? WaitForVisualTreeTarget => Target.Content as FrameworkElement;
 
     /// <inheritdoc/>
