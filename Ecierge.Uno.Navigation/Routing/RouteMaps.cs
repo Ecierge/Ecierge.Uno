@@ -105,7 +105,7 @@ namespace Ecierge.Uno.Navigation
             };
             INavigationData navigationData = data as INavigationData ?? NavigationData.Empty;
             // The loader of an entity also needs the values of the pages around; the route holds only what was given
-            var around = RouteDataAround(serviceProvider);
+            var around = RouteDataAround(serviceProvider, isDialog: this is DialogSegment);
             if (DataSegment is { } dataSegment)
             {
                 // The data is the value of the segment, or the data of a whole route that has a value for the segment
@@ -161,10 +161,15 @@ namespace Ecierge.Uno.Navigation
         /// <summary>
         /// The route that an entity is part of is the one of the navigator that builds it and of the navigators around
         /// it, so a view without a view model gives the values too. The data that the view model of the page was
-        /// created with adds what no route holds yet; the nearest value of a name wins.
+        /// created with adds what no route holds yet; the nearest value of a name wins. A dialog is opened over the
+        /// innermost region, which can be below the navigator that builds its route, so for a dialog the values are
+        /// taken from there.
         /// </summary>
-        private static INavigationData? RouteDataAround(IServiceProvider serviceProvider)
+        private static INavigationData? RouteDataAround(IServiceProvider serviceProvider, bool isDialog)
         {
+            if (isDialog && serviceProvider.GetInstance<Navigator>()?.LeafNavigator is { } leaf)
+                serviceProvider = leaf.ServiceProvider;
+
             var sources = new List<INavigationData?>();
             for (var navigator = serviceProvider.GetInstance<Navigator>(); navigator is not null; navigator = navigator.Parent)
             {
