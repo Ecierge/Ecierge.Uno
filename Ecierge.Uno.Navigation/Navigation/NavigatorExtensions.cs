@@ -658,6 +658,10 @@ public static class NavigatorExtensions
             // whole page was shown, and that page is the one that was asked for last
             if (i > 0 && segment is not DialogSegmentInstance && currentNavigator.OrderOfShownPage > navigation.Order) return Superseded();
 
+            // The route of the page of this step, as the navigator will have it. It is taken before the page is shown:
+            // a newer navigation can replace the page while it loads, and then the region below it is not the one that
+            // the rest of the route is for. The page of a dialog is a navigator of its own, which nobody can replace
+            Routing.Route? shown = null;
             try
             {
                 switch (segment)
@@ -745,7 +749,7 @@ public static class NavigatorExtensions
 
             navigation.HasShownStep = true;
             // Child navigator is created after UI is created and attached to a visual tree
-            var shown = currentNavigator.Route;
+            shown ??= currentNavigator.Route;
             await currentNavigator.WaitForVisualTreeAsync();
             if (i + 1 >= navigatableSegments.Length || navigatableSegments[i + 1] is DialogSegmentInstance)
             {
