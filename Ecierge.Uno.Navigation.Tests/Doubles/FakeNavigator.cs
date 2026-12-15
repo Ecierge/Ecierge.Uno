@@ -306,10 +306,7 @@ internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
 
         if (IsOpen) CloseCount++;
         IsOpen = false;
-        if (Parent is { } parent && ReferenceEquals(parent.ChildNavigator, this))
-        {
-            parent.ChildNavigator = null;
-        }
+        Parent?.DetachDialog(this);
 
         return Task.FromResult(true);
     }
@@ -318,10 +315,7 @@ internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
     public void CloseByUser()
     {
         IsOpen = false;
-        if (Parent is { } parent && ReferenceEquals(parent.ChildNavigator, this))
-        {
-            parent.ChildNavigator = null;
-        }
+        Parent?.DetachDialog(this);
 
         DialogHistory.OnClosedByUserAsync(this).AsTask().GetAwaiter().GetResult();
     }

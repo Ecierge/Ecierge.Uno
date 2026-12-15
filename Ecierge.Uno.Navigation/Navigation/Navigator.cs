@@ -143,6 +143,16 @@ public abstract class Navigator
     internal virtual void AttachChildNavigator(Navigator navigator) => ChildNavigator = navigator;
 
     /// <summary>
+    /// Lets go of the navigator of a dialog that was shown over the content of this region, so that the content is the
+    /// last thing that the region shows again.
+    /// </summary>
+    /// <param name="dialog">The navigator of the dialog.</param>
+    internal virtual void DetachDialog(Navigator dialog)
+    {
+        if (ReferenceEquals(ChildNavigator, dialog)) ChildNavigator = null;
+    }
+
+    /// <summary>
     /// Finds the region of the page that was just shown. The default does nothing: a page that is created for a
     /// navigation attaches its region when it is loaded.
     /// </summary>
