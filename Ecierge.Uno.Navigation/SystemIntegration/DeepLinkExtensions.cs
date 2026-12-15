@@ -66,9 +66,13 @@ public static class DeepLinkExtensions
             }
             else if (segment.DataMap is { } mapType)
             {
-                // The handle that reading the link made holds the handles above it that were replaced just now
+                // The handle that reading the link made holds the handles above it that were replaced just now. The
+                // handle of a page that stays is kept, as a dialog of the same entity shares it when it fits the place
                 var map = (INavigationDataMap)serviceProvider.GetRequiredService(mapType);
-                var seen = data.Remove(segment.Name).AsSeenBy(segment, serviceProvider);
+                var isRead = data.TryGetValue(segment.Name, out var held)
+                    && route.Data.TryGetValue(segment.Name, out var read)
+                    && ReferenceEquals(held, read);
+                var seen = (isRead ? data.Remove(segment.Name) : data).AsSeenBy(segment, serviceProvider);
                 data = data.SetItem(segment.Name, map.GetOrCreateEntity(seen, segment.Name, step.Primitive));
             }
         }
