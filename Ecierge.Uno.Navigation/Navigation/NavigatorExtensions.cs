@@ -1350,7 +1350,8 @@ public static class NavigatorExtensions
     /// that the user left there, and these stay. The page of an item may attach its region only when it is laid out,
     /// after the item was selected, so the default pages wait for it as long as <see cref="NavigationOptions.RegionTimeout"/>.
     /// A page that has attached no region by then fails the selection, and a selection whose page a newer navigation
-    /// replaces meanwhile is given up with a <see cref="NavigationSupersededResponse"/>, as a route that goes on below
+    /// replaces meanwhile, also while the page of the item is still shown, is given up with a
+    /// <see cref="NavigationSupersededResponse"/> that names the route of the selection, as a route that goes on below
     /// the page is.
     /// </remarks>
     /// <param name="selector">The navigator of the selector.</param>
@@ -1362,17 +1363,19 @@ public static class NavigatorExtensions
         const HistoryMode historyMode = HistoryMode.Push;
         const NavigationMode mode = NavigationMode.New;
         var item = Routing.Route.Empty.Add(segment);
+        // The page of the item from the root, taken now: a newer navigation can replace the page, or the pages around the
+        // selector, while the item is shown and while its region is waited for
+        var shown = RequestedRouteFromRoot(selector, item);
         return selector.RunAsNavigationAsync(historyMode, mode, async navigation =>
         {
             var response = await NavigateSegmentsAsync(navigation, selector, initiator, item, historyMode, mode);
             if (!response.Success || DefaultPagesBelow(segment, selector) is not { } defaultPages) return response;
 
-            var shown = selector.Route;
             if (await selector.WaitForChildNavigatorAsync(shown, navigation.Superseded) is not { } content)
             {
                 // The selection ends as a route to the item and its default pages would, not with the response of the
                 // item alone
-                var requested = RequestedRouteFromRoot(selector, item.Join(defaultPages));
+                var requested = shown.Join(defaultPages);
                 return IsRegionWaitGivenUp(selector, shown, navigation)
                     ? new NavigationSupersededResponse(requested, selector) { Mode = mode }
                     : new NavigationFailedResponse(selector.ActualRoute, selector)

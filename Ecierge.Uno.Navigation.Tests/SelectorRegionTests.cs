@@ -587,4 +587,49 @@ public class SelectorRegionTests
         var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the move to fail.");
         Assert.AreSequenceEqual(new[] { "The region that shows 'Form/Physical/Owned' cannot be emptied to show 'Form/Physical'" }, failed.Errors, "Expected the reason.");
     }
+
+    [TestMethod]
+    public async Task A_selected_item_whose_page_another_item_replaces_while_the_page_loads_must_not_get_its_default_pages_in_the_region_of_the_new_page()
+    {
+        using var host = CreateHost();
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Physical" or "Digital" => typeof(FakeNavigator),
+            _ => null
+        };
+        await host.Root.NavigateRouteAsync(this, "Form/Mechanical");
+        var loading = new TaskCompletionSource();
+        host.Plan.Loading = segment => segment.Name == "Physical" ? loading.Task : null;
+        var selecting = SelectorOf(host).SelectByUserAsync("Physical").AsTask();
+        // The newer selection has the region of its page, and its default page is still to be shown
+        var domain = new TaskCompletionSource();
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == "Domain" ? domain.Task : null;
+        var newer = SelectorOf(host).SelectByUserAsync("Digital").AsTask();
+
+        loading.SetResult();
+        var response = await selecting.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        domain.SetResult();
+        var shown = await newer;
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the selection of the page that was replaced to be given up.");
+        Assert.DoesNotContain(step => step.Request.NameSegment.Name == "Owned", host.Plan.Navigated, "Expected no default page of the replaced page in the region of the new one.");
+        Assert.IsTrue(shown.Success, "Expected the newer selection to show its page.");
+        Assert.AreEqual("Form/Digital/Domain", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection with its default page.");
+    }
+
+    [TestMethod]
+    public async Task A_selected_item_whose_page_is_replaced_while_its_region_is_waited_for_must_keep_the_route_that_it_asked_for()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        var pending = SelectorOf(host).SelectByUserAsync("Physical").AsTask();
+
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Login"));
+        var response = await pending;
+
+        var superseded = Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected nobody to wait for the region of a page that was left.");
+        Assert.AreEqual("Form/Physical/Owned", superseded.Route.ToPath(), "Expected the route from the root that the selection asked for, with the page around the selector.");
+    }
 }
