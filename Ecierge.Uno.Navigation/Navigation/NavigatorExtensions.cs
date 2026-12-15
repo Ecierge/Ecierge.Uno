@@ -1066,12 +1066,18 @@ public static class NavigatorExtensions
     /// </param>
     /// <returns>
     /// <see langword="true"/> if the command of the page ran; <see langword="false"/> if no page implements
-    /// <see cref="IRefreshable"/> or its command cannot run now.
+    /// <see cref="IRefreshable"/>, its command cannot run now, or the navigator is a region of a dialog.
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="navigator"/> is <see langword="null"/>.</exception>
     public static bool TryRefreshPage([NotNull] this Navigator navigator)
     {
         navigator = navigator ?? throw new ArgumentNullException(nameof(navigator));
+
+        // A region inside a dialog shows a page of the dialog, not the page
+        for (var parent = navigator.Parent; parent is not null; parent = parent.Parent)
+        {
+            if (parent is IDialogNavigator) return false;
+        }
 
         // The regions from the navigator down to the page that is shown; a dialog and what it shows are not the page
         var chain = new List<Navigator>();

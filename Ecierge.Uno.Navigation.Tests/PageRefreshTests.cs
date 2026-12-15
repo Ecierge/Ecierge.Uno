@@ -108,4 +108,28 @@ public class PageRefreshTests
         Assert.IsTrue(host.Root.TryRefreshPage(), "Expected the page that stayed on the screen to answer.");
         Assert.AreEqual(1, page.Command.Executions, "Expected the page that stayed on the screen to load again.");
     }
+
+    [TestMethod]
+    public async Task A_region_inside_a_dialog_must_not_load_the_page_of_the_dialog_again()
+    {
+        var inside = new RefreshablePage();
+        using var host = NavigationTestHost.Create((views, _, routes) =>
+        {
+            views.Register(new ViewMap<PageView>());
+            routes.Register((v, _) => [
+                new NameSegment(
+                    "Login",
+                    v[typeof(PageView)],
+                    nested: [new DialogSegment("Edit", v[typeof(PageView)], nested: [new NameSegment("Name", v[typeof(PageView)])])]
+                )
+            ]);
+        });
+        host.Plan.Intercept = (_, request) => request.NameSegment.Name == "Name" ? new NavigationResult(request, inside) : null;
+        await host.Root.NavigateRouteAsync(this, "Login/!Edit/Name");
+
+        var refreshed = host.Root.LeafNavigator.TryRefreshPage();
+
+        Assert.IsFalse(refreshed, "Expected a region inside a dialog to find no page.");
+        Assert.AreEqual(0, inside.Command.Executions, "Expected the page of the dialog to be left alone.");
+    }
 }
