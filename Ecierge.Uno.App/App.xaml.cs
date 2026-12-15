@@ -135,9 +135,11 @@ public partial class App : Application
                             new ("Tab2") { Title = "Second tab" },
                             // A page that needs all the room hides the breadcrumbs
                             new ("Tab3") { Title = "Full screen", Breadcrumb = BreadcrumbVisibility.BarHidden },
+                            // The page of the dialog has the third tab too, so selecting it finds its segment
                             new DialogSegment("Dialog", views[typeof(MainPage)], nested:[
                                     new ("Tab1", isDefault: true),
                                     new ("Tab2"),
+                                    new ("Tab3"),
                                 ])
                         ]) { Title = "MainPageTitle" },
                     // The breadcrumb of the entity shows its name once it has loaded, and "Second page" until then
