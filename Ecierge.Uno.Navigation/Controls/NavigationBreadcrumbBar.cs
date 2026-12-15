@@ -238,7 +238,7 @@ public sealed partial class NavigationBreadcrumbBar : Control
 #pragma warning disable CA1031 // Do not catch general exceptions: a localizer or a data map that fails must not break the window
         try
         {
-            var route = root.ActualRoute.WithoutDialog();
+            var route = BreadcrumbTrail.PageRouteOf(root);
             var built = BreadcrumbTrail.Build(
                 route,
                 segment => BreadcrumbTrail.TitleOf(segment, localizer),
