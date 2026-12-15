@@ -585,6 +585,28 @@ public class NavigationDataMapTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task A_handle_under_a_parent_that_has_completed_since_must_get_the_handle_of_the_parent(bool isLoaded)
+    {
+        var requests = new List<string>();
+        using var host = CreateRoomHost(requests);
+        var segment = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["Building"].DataSegment!["Room"];
+        var building = new TaskCompletionSource<Building>();
+        var given = DataWith(building.Task).Add(RoomName, isLoaded ? new Room("b1", "r1") : "r1");
+        var first = segment.BuildDefaultRoute(host.Services, given);
+        building.SetResult(new Building("b1", "Hall"));
+
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/Room/r1", first.Data, out var second, out _), "Expected the route to be read.");
+        var room = (NavigationEntity<Room>)second.Route.Data[RoomName];
+        var wasLoaded = room.IsLoaded;
+        await room.ReloadAsync();
+
+        Assert.AreEqual(isLoaded, wasLoaded, "Expected a room that was given as an entity to stay loaded.");
+        Assert.AreSequenceEqual(new[] { "b1/r1" }, requests, "Expected the reload to find the handle of the building.");
+    }
+
+    [TestMethod]
     public void A_loaded_text_given_outside_the_pages_must_not_be_requested_inside_a_parent()
     {
         using var host = CreateRoomHost([]);
