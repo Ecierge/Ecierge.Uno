@@ -668,14 +668,10 @@ public static class NavigatorExtensions
             else
             {
                 if (Left() is { } leftMeanwhile) return leftMeanwhile;
-                // A newer navigation has replaced the page or opened a dialog over it, so nobody waits for what is below it
-                if (!currentNavigator.IsShowing(shown) || currentNavigator.ChildNavigator is IDialogNavigator) return Superseded();
+                if (IsRegionWaitGivenUp(currentNavigator, shown, navigation)) return Superseded();
 
                 // The next page would replace this one in its region
-                return Failed(
-                    currentNavigator.ActualRoute,
-                    [$"The page '{currentNavigator.ActualRoute.ToPath()}' has no region to show '{navigatableSegments[i + 1].Segment.Name}'"]
-                );
+                return Failed(currentNavigator.ActualRoute, [NoRegionError(currentNavigator.ActualRoute, navigatableSegments[i + 1])]);
             }
         }
 
@@ -710,6 +706,28 @@ public static class NavigatorExtensions
 
         return false;
     }
+
+    /// <summary>
+    /// Gets a value that tells whether a wait for the region inside a page that ended without a region was given up:
+    /// the navigation was superseded, a newer navigation has replaced the page or emptied its region, or a dialog was
+    /// opened over the page. Nobody waits for what is below the page then. Otherwise the page has attached no region in
+    /// <see cref="NavigationOptions.RegionTimeout"/>.
+    /// </summary>
+    /// <param name="page">The navigator of the region that shows the page.</param>
+    /// <param name="shown">The route from the root to the page.</param>
+    /// <param name="navigation">The navigation that waited.</param>
+    /// <returns><see langword="true"/> if the navigation is given up rather than failed.</returns>
+    private static bool IsRegionWaitGivenUp(Navigator page, Routing.Route shown, RouteNavigation navigation)
+     => navigation.IsSuperseded || !page.IsShowing(shown) || page.ChildNavigator is IDialogNavigator;
+
+    /// <summary>
+    /// Gets the reason of a navigation that fails because its page has attached no region in time.
+    /// </summary>
+    /// <param name="page">The route from the root to the page.</param>
+    /// <param name="next">The step that the region would show.</param>
+    /// <returns>The reason.</returns>
+    private static string NoRegionError(Routing.Route page, RouteSegmentInstance next)
+     => $"The page '{page.ToPath()}' has no region to show '{next.Segment.Name}'";
 
     /// <summary>
     /// Navigates to a whole route, starting at the first navigator whose segment does not show what the route
@@ -887,10 +905,9 @@ public static class NavigatorExtensions
                     var shown = start.Route;
                     if (await start.WaitForChildNavigatorAsync(shown, navigation.Superseded) is not { } childNavigator)
                     {
-                        if (navigation.IsSuperseded || !start.IsShowing(shown) || start.ChildNavigator is IDialogNavigator)
-                            return new NavigationSupersededResponse(target, root) { Mode = mode };
-
-                        return Failed($"The page '{shown.ToPath()}' has no region to show '{tail[0].Segment.Name}'");
+                        return IsRegionWaitGivenUp(start, shown, navigation)
+                            ? new NavigationSupersededResponse(target, root) { Mode = mode }
+                            : Failed(NoRegionError(shown, tail[0]));
                     }
 
                     current = childNavigator;
@@ -1326,6 +1343,9 @@ public static class NavigatorExtensions
     /// The item is navigated alone first: an item that was selected before can still have its region with the pages
     /// that the user left there, and these stay. The page of an item may attach its region only when it is laid out,
     /// after the item was selected, so the default pages wait for it as long as <see cref="NavigationOptions.RegionTimeout"/>.
+    /// A page that has attached no region by then fails the selection, and a selection whose page a newer navigation
+    /// replaces meanwhile is given up with a <see cref="NavigationSupersededResponse"/>, as a route that goes on below
+    /// the page is.
     /// </remarks>
     /// <param name="selector">The navigator of the selector.</param>
     /// <param name="initiator">The object that starts the navigation.</param>
@@ -1339,10 +1359,27 @@ public static class NavigatorExtensions
         return selector.RunAsNavigationAsync(historyMode, mode, async navigation =>
         {
             var response = await NavigateSegmentsAsync(navigation, selector, initiator, item, historyMode, mode);
-            if (!response.Success
-                || DefaultPagesBelow(segment, selector) is not { } defaultPages
-                || await selector.WaitForChildNavigatorAsync(selector.Route, navigation.Superseded) is not { } content
-                || (selector.Route.IsPrefixOf(content.Route) && content.Route.Segments.Length > selector.Route.Segments.Length))
+            if (!response.Success || DefaultPagesBelow(segment, selector) is not { } defaultPages) return response;
+
+            var shown = selector.Route;
+            if (await selector.WaitForChildNavigatorAsync(shown, navigation.Superseded) is not { } content)
+            {
+                // The selection ends as a route to the item and its default pages would, not with the response of the
+                // item alone
+                var requested = RequestedRouteFromRoot(selector, item.Join(defaultPages));
+                return IsRegionWaitGivenUp(selector, shown, navigation)
+                    ? new NavigationSupersededResponse(requested, selector) { Mode = mode }
+                    : new NavigationFailedResponse(selector.ActualRoute, selector)
+                    {
+                        Mode = mode,
+                        Errors = [NoRegionError(shown, defaultPages.Segments[0])],
+                        RequestedRoute = requested,
+                        Retry = () => selector.RootNavigator.NavigateToAsync(initiator, requested, historyMode, NavigationMode.Refresh)
+                    };
+            }
+
+            // The region of an item that was selected before keeps the pages that the user left there
+            if (selector.Route.IsPrefixOf(content.Route) && content.Route.Segments.Length > selector.Route.Segments.Length)
                 return response;
 
             return await NavigateSegmentsAsync(navigation, content, initiator, defaultPages, historyMode, mode);
