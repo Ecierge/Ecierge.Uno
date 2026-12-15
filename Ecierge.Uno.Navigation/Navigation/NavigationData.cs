@@ -391,7 +391,12 @@ internal static class RouteExtensions
         var above = parents
             .Concat(samePages.Count > 0 ? samePages.SelectMany(DataSegmentsAbove) : pages)
             .Where(other => !nameComparer.Equals(other.Name, segment.Name));
-        var place = PlaceOf(made.WithHandlesOf(around, serviceProvider, steps), data, above, around);
+        var normalized = made.WithHandlesOf(around, serviceProvider, steps);
+        var place = PlaceOf(normalized, data, above, around);
+        // A parent that the handle holds as a task or an entity is the same parent as the handle that the data holds,
+        // but the loader of the handle would not get the handle of the parent, which a loader expects. The handle is
+        // made again, and keeps the entity that it has loaded.
+        if (place == HandlePlace.Same && !ReferenceEquals(normalized, made)) place = HandlePlace.Unknown;
         if (place == HandlePlace.Same) return data;
 
         // An entity that was given before its place was known is the entity of this place, so it is not requested again.
@@ -438,7 +443,8 @@ internal static class RouteExtensions
         Same,
 
         /// <summary>
-        /// Where a parent that the data holds was not known, so the handle cannot load an entity that is found inside it.
+        /// Where a parent that the data holds was not known, or was not given as its handle, so the handle cannot load
+        /// an entity that is found inside it.
         /// </summary>
         Unknown,
 
