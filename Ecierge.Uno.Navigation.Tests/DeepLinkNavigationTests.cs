@@ -290,4 +290,35 @@ public class DeepLinkNavigationTests
 
         await Assert.ThrowsExactlyAsync<ArgumentNullException>(async () => await host.Root.NavigateToLinkAsync(this, null!), "Expected a missing link to be refused.");
     }
+
+    [TestMethod]
+    public async Task A_link_to_a_dialog_of_the_entity_of_a_page_that_stays_must_share_its_handle()
+    {
+        var server = new BuildingServer();
+        using var host = NavigationTestHost.Create(
+            (views, data, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                data.Register<BuildingMap>();
+                routes.Register((v, d) => [
+                    new NameSegment(
+                        TestRoutes.Building,
+                        v[typeof(PageView)],
+                        new DataSegment(TestRoutes.BuildingData, d[typeof(Building)], true, new NameSegment("Menu", v[typeof(PageView)]))),
+                    new DialogSegment("EditBuilding", v[typeof(PageView)], new DataSegment(TestRoutes.BuildingData, d[typeof(Building)]))
+                ]);
+            },
+            services => services.AddSingleton(server),
+            options => options with { DeepLinkScheme = "ecierge-console" });
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var held = (INavigationEntity)host.Root.ActualRoute.Data[TestRoutes.BuildingData];
+        await held.LoadTask;
+
+        var response = await host.Root.NavigateToLinkAsync(this, new Uri("ecierge-console://Building/b1/Menu/%21EditBuilding/b1"));
+
+        Assert.IsTrue(response.Success, "Expected the dialog to open.");
+        Assert.IsInstanceOfType<FakeDialogNavigator>(host.Root.LeafNavigator, "Expected the dialog to be the innermost region.");
+        Assert.AreSame(held, host.Root.LeafNavigator.Route.Data[TestRoutes.BuildingData], "Expected the dialog to share the handle of the page.");
+        Assert.AreSequenceEqual(new[] { "b1" }, server.Requests, "Expected the building not to be loaded again.");
+    }
 }
