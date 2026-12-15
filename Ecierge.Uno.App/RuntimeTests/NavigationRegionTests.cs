@@ -650,6 +650,27 @@ public sealed class NavigationRegionTests
         return started;
     }
 
+    /// <summary>
+    /// Takes the content out of the host and waits until it is unloaded.
+    /// </summary>
+    private static async Task RemoveFromHostAsync(TestTree tree, FrameworkElement content)
+    {
+        var unloaded = new TaskCompletionSource();
+        void OnUnloaded(object sender, RoutedEventArgs e) => unloaded.TrySetResult();
+        content.Unloaded += OnUnloaded;
+        try
+        {
+            tree.Host.Content = null;
+            await unloaded.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            content.Unloaded -= OnUnloaded;
+        }
+
+        await UIHelper.WaitForIdle();
+    }
+
     private sealed record TestTree(ContentControl Root, Region RootRegion, StackPanel Panel, ContentControl Host);
 
     private static async Task<TestTree> CreateTreeAsync()
