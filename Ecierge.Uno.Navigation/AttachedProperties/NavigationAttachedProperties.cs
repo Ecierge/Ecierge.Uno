@@ -160,6 +160,11 @@ public static class Navigation
         navigationRegion.Navigator.RestoreShown(shownBefore);
     }
 
+    /// <summary>
+    /// Detaches the region of the element: its scope is disposed, the marks that it put on the ancestors are removed,
+    /// and the control of the region is let go by its navigator.
+    /// </summary>
+    /// <param name="element">The element that the region was attached to.</param>
     public static void DetachRegion([NotNull] this FrameworkElement element)
     {
         // Before the region is looked up: a region nested below can have put its mark on the element

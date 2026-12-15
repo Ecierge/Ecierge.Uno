@@ -81,11 +81,12 @@ public partial class NavigateLocalSegmentAction : NavigateSegmentActionBase, IAc
     /// </exception>
     /// <exception cref="ArgumentException">
     /// The segment, or a default segment below it, needs data that <see cref="NavigateSegmentActionBase.SegmentData"/>
-    /// does not give; with no data at all it is an <see cref="ArgumentNullException"/>.
+    /// does not give. It is an <see cref="ArgumentNullException"/> when the segment itself needs data and
+    /// <see cref="NavigateSegmentActionBase.SegmentData"/> is <see langword="null"/>.
     /// </exception>
     /// <exception cref="NotSupportedException">A data map does not support the data.</exception>
     /// <exception cref="InvalidOperationException">
-    /// A data segment has no data map, or a segment has more than one default segment.
+    /// A data segment has no data map and its value is not text, or a segment has more than one default segment.
     /// </exception>
     public object? Execute(object sender, object parameter)
     {
@@ -114,15 +115,16 @@ public partial class NavigateNestedSegmentAction : NavigateSegmentActionBase, IA
     /// The target element, or the sender, is not in a navigation region.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// The content of the region has no region inside it, a data segment has no data map, or a segment has more than
-    /// one default segment.
+    /// The content of the region has no region inside it, a data segment has no data map and its value is not text,
+    /// or a segment has more than one default segment.
     /// </exception>
     /// <exception cref="Routing.NestedSegmentMissingException">
     /// The region inside has no nested segment named <see cref="NavigateSegmentActionBase.SegmentName"/>.
     /// </exception>
     /// <exception cref="ArgumentException">
     /// The segment, or a default segment below it, needs data that <see cref="NavigateSegmentActionBase.SegmentData"/>
-    /// does not give; with no data at all it is an <see cref="ArgumentNullException"/>.
+    /// does not give. It is an <see cref="ArgumentNullException"/> when the segment itself needs data and
+    /// <see cref="NavigateSegmentActionBase.SegmentData"/> is <see langword="null"/>.
     /// </exception>
     /// <exception cref="NotSupportedException">A data map does not support the data.</exception>
     public object? Execute(object sender, object parameter)
@@ -151,11 +153,12 @@ public partial class NavigateDialogSegmentAction : NavigateSegmentActionBase, IA
     /// </exception>
     /// <exception cref="ArgumentException">
     /// The dialog, or a default segment below it, needs data that <see cref="NavigateSegmentActionBase.SegmentData"/>
-    /// does not give; with no data at all it is an <see cref="ArgumentNullException"/>.
+    /// does not give. It is an <see cref="ArgumentNullException"/> when the dialog itself needs data and
+    /// <see cref="NavigateSegmentActionBase.SegmentData"/> is <see langword="null"/>.
     /// </exception>
     /// <exception cref="NotSupportedException">A data map does not support the data.</exception>
     /// <exception cref="InvalidOperationException">
-    /// A data segment has no data map, or a segment has more than one default segment.
+    /// A data segment has no data map and its value is not text, or a segment has more than one default segment.
     /// </exception>
     public object? Execute(object sender, object parameter)
     {
