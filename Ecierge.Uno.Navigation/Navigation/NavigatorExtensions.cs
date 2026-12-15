@@ -639,7 +639,26 @@ public static class NavigatorExtensions
             await currentNavigator.WaitForVisualTreeAsync();
             if (i + 1 >= navigatableSegments.Length || navigatableSegments[i + 1] is DialogSegmentInstance)
             {
-                currentNavigator = currentNavigator.ChildNavigator ?? currentNavigator;
+                var child = currentNavigator.ChildNavigator;
+                // A page that a selector shows again still shows what it showed when it was hidden, and the dialog of the
+                // route is opened over the page, not over that
+                if (i + 1 < navigatableSegments.Length
+                    && child is { IsRestored: true }
+                    && child.Route.Segments.Length > currentNavigator.Route.Segments.Length)
+                {
+                    switch (await TryEmptyAsync(child, navigation))
+                    {
+                        case null:
+                            return Superseded();
+                        case false:
+                            return Failed(
+                                currentNavigator.ActualRoute,
+                                [$"The region that shows '{child.Route.ToPath()}' cannot be emptied to open '{navigatableSegments[i + 1].Segment.Name}'"]
+                            );
+                    }
+                }
+
+                currentNavigator = child ?? currentNavigator;
             }
             else if (await currentNavigator.WaitForChildNavigatorAsync(shown, navigation.Superseded) is { } childNavigator)
             {
@@ -661,6 +680,17 @@ public static class NavigatorExtensions
 
         return Left() ?? new NavigationSuccessfulResponse(currentNavigator.ActualRoute, navigator) { Mode = mode };
     }
+
+    /// <summary>
+    /// Empties a region on the thread of the user interface. Whether the user went on is asked there: a later move may
+    /// have shown its page in the region while this one waited for the thread.
+    /// </summary>
+    /// <returns>
+    /// <see langword="true"/> if the region is empty, <see langword="false"/> if it cannot be emptied, and
+    /// <see langword="null"/> if the navigation was given up.
+    /// </returns>
+    private static async ValueTask<bool?> TryEmptyAsync(Navigator region, RouteNavigation navigation)
+     => await region.Dispatcher.EnqueueAsync(() => navigation.IsSuperseded ? (bool?)null : region.TryClear());
 
     /// <summary>
     /// Navigates to a whole route, starting at the first navigator whose segment does not show what the route
@@ -808,11 +838,10 @@ public static class NavigatorExtensions
             }
 
             // A page that the target does not have must not stay, or the history would show another page than the
-            // screen. Whether the user went on is asked again on the thread of the user interface: a later move may have
-            // shown its page in the region while this one waited for the thread
+            // screen
             async ValueTask<NavigationResponse> EmptyAsync(Navigator region)
             {
-                var isEmptied = await region.Dispatcher.EnqueueAsync(() => navigation.IsSuperseded ? (bool?)null : region.TryClear());
+                var isEmptied = await TryEmptyAsync(region, navigation);
                 return isEmptied switch
                 {
                     true => new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode },
