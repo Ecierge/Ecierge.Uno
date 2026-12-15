@@ -97,6 +97,10 @@ public sealed class JournalChangedEventArgs : EventArgs
 /// <para>
 /// The journal is safe to use from any thread. <see cref="Changed"/> is raised on the thread that made the change.
 /// </para>
+/// <para>
+/// A change that a listener makes while it is told of another one is raised after every listener has been told of that
+/// one, so a listener hears of the changes in the order in which they were made, whichever listener made them.
+/// </para>
 /// </remarks>
 public sealed class NavigationJournal
 {
@@ -105,6 +109,12 @@ public sealed class NavigationJournal
     private readonly int capacity;
     private int currentIndex = -1;
     private long nextId;
+
+    /// <summary>
+    /// The changes that are still to be raised, for every thread that is raising <see cref="Changed"/> now. A queue is
+    /// used by its thread only; the dictionary is guarded by the gate.
+    /// </summary>
+    private readonly Dictionary<int, Queue<JournalChangedEventArgs>> raising = new();
 
     /// <summary>
     /// Creates an empty journal.
@@ -123,7 +133,9 @@ public sealed class NavigationJournal
     public string SessionId { get; } = Guid.NewGuid().ToString("N");
 
     /// <summary>
-    /// Raised after the journal changed.
+    /// Raised after the journal changed. The changes are raised one after the other, in the order in which they were
+    /// made: a change that a listener makes meanwhile is raised once the listeners have been told of the change that
+    /// they are told of now.
     /// </summary>
     public event EventHandler<JournalChangedEventArgs>? Changed;
 
@@ -232,7 +244,7 @@ public sealed class NavigationJournal
             entry = RecordCore(route, mode, changes);
         }
 
-        foreach (var change in changes) Announce(change);
+        Raise(changes);
         return entry;
     }
 
@@ -271,7 +283,7 @@ public sealed class NavigationJournal
             RecordCore(route, mode, changes);
         }
 
-        foreach (var change in changes) Announce(change);
+        Raise(changes);
     }
 
     /// <summary>
@@ -359,7 +371,7 @@ public sealed class NavigationJournal
             args = SetPosition(currentIndex + delta);
         }
 
-        if (args is not null) Changed?.Invoke(this, args);
+        Announce(args);
     }
 
     /// <summary>
@@ -375,7 +387,7 @@ public sealed class NavigationJournal
             args = SetPosition(index);
         }
 
-        if (args is not null) Changed?.Invoke(this, args);
+        Announce(args);
     }
 
     /// <summary>
@@ -417,7 +429,43 @@ public sealed class NavigationJournal
     /// <param name="change">The change, or <see langword="null"/> if the position stayed.</param>
     internal void Announce(JournalChangedEventArgs? change)
     {
-        if (change is not null) Changed?.Invoke(this, change);
+        if (change is not null) Raise([change]);
+    }
+
+    /// <summary>
+    /// Raises <see cref="Changed"/> for the changes, in order. When the thread is raising it already, as a listener
+    /// changes the journal, the changes wait until the listeners have been told of the change that they are told of now,
+    /// so that none of them hears of a later change before an earlier one.
+    /// </summary>
+    /// <param name="changes">The changes, in the order in which they were made.</param>
+    private void Raise(IReadOnlyCollection<JournalChangedEventArgs> changes)
+    {
+        if (changes.Count == 0) return;
+
+        var thread = Environment.CurrentManagedThreadId;
+        Queue<JournalChangedEventArgs>? queue;
+        lock (gate)
+        {
+            if (raising.TryGetValue(thread, out queue))
+            {
+                foreach (var change in changes) queue.Enqueue(change);
+                return;
+            }
+
+            raising.Add(thread, queue = new(changes));
+        }
+
+        try
+        {
+            while (queue.TryDequeue(out var change)) Changed?.Invoke(this, change);
+        }
+        finally
+        {
+            lock (gate)
+            {
+                raising.Remove(thread);
+            }
+        }
     }
 
     /// <summary>
@@ -466,6 +514,6 @@ public sealed class NavigationJournal
             args = new JournalChangedEventArgs(JournalChange.Cleared, null, -1, previous);
         }
 
-        Changed?.Invoke(this, args);
+        Announce(args);
     }
 }
