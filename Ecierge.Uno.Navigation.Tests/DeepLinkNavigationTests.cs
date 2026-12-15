@@ -285,11 +285,26 @@ public class DeepLinkNavigationTests
     }
 
     [TestMethod]
+    [DataRow("ecierge-console://Building/%21private/Menu", "!private")]
+    [DataRow("https://console.example.com/Building/%21private/Menu", "!private")]
+    [DataRow("ecierge-console://Building/%21/Menu", "!")]
+    public async Task A_link_to_a_value_that_starts_with_an_exclamation_mark_must_open_the_page_of_that_value(string link, string value)
+    {
+        var server = new BuildingServer();
+        using var host = TestRoutes.CreateHost(server, null, options => options with { DeepLinkScheme = "ecierge-console" });
+
+        var response = await host.Root.NavigateToLinkAsync(this, new Uri(link));
+
+        Assert.IsTrue(response.Success, "Expected the page of the building to open.");
+        Assert.AreSequenceEqual(new[] { value }, server.Requests, "Expected the escaped mark to be a part of the value and not the qualifier of a dialog.");
+    }
+
+    [TestMethod]
     public async Task A_link_to_a_dialog_must_open_the_dialog_over_its_page()
     {
         using var host = CreateHost();
 
-        var response = await host.Root.NavigateToLinkAsync(this, new Uri("ecierge-console://Building/b1/Menu/%21AddAsset"));
+        var response = await host.Root.NavigateToLinkAsync(this, new Uri("ecierge-console://Building/b1/Menu/!AddAsset"));
 
         Assert.IsTrue(response.Success, "Expected the page and the dialog to open.");
         Assert.IsInstanceOfType<FakeDialogNavigator>(host.Root.LeafNavigator, "Expected the dialog to be the innermost region.");
@@ -326,7 +341,7 @@ public class DeepLinkNavigationTests
         var held = (INavigationEntity)host.Root.ActualRoute.Data[TestRoutes.BuildingData];
         await held.LoadTask;
 
-        var response = await host.Root.NavigateToLinkAsync(this, new Uri("ecierge-console://Building/b1/Menu/%21EditBuilding/b1"));
+        var response = await host.Root.NavigateToLinkAsync(this, new Uri("ecierge-console://Building/b1/Menu/!EditBuilding/b1"));
 
         Assert.IsTrue(response.Success, "Expected the dialog to open.");
         Assert.IsInstanceOfType<FakeDialogNavigator>(host.Root.LeafNavigator, "Expected the dialog to be the innermost region.");
