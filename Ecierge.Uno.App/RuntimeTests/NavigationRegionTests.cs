@@ -190,6 +190,41 @@ public sealed class NavigationRegionTests
         Assert.AreEqual(0, started, "Expected the view to be let go by the region that it had.");
     }
 
+    [TestMethod]
+    public async Task A_selection_in_a_view_that_is_attached_again_must_navigate_once()
+    {
+        var tree = await CreateTreeAsync();
+        var item = new NavigationViewItem { Content = "Tab2" };
+        global::Ecierge.Uno.Navigation.Route.SetSegmentName(item, "Tab2");
+        var view = new NavigationView { PaneDisplayMode = NavigationViewPaneDisplayMode.Top, MenuItems = { item } };
+        await ShowInHostAsync(tree, view);
+        view.AttachRegion(MainSegment);
+        view.DetachRegion();
+        view.AttachRegion(MainSegment);
+        await UIHelper.WaitForIdle();
+
+        var started = await CountNavigationsAsync(tree, () => view.SelectedItem = item);
+
+        Assert.AreEqual(1, started, "Expected one navigation for one selection.");
+    }
+
+    [TestMethod]
+    public async Task A_selection_in_a_selector_bar_that_is_attached_again_must_navigate_once()
+    {
+        var tree = await CreateTreeAsync();
+        var item = new SelectorBarItem { Text = "Tab2" };
+        var bar = new SelectorBar { Items = { item } };
+        await ShowInHostAsync(tree, bar);
+        bar.AttachRegion(MainSegment);
+        bar.DetachRegion();
+        bar.AttachRegion(MainSegment);
+        await UIHelper.WaitForIdle();
+
+        var started = await CountNavigationsAsync(tree, () => bar.SelectedItem = item);
+
+        Assert.AreEqual(1, started, "Expected one navigation for one selection.");
+    }
+
     /// <summary>
     /// Clicks the back button of the view while the history of the window has two entries to go back to, and gives the
     /// number of the navigations that the click has started.
@@ -205,13 +240,21 @@ public sealed class NavigationRegionTests
 
         await UIHelper.WaitForIdle();
         var button = FindDescendant<Button>(view, "NavigationViewBackButton") ?? throw new InvalidOperationException("The view has no back button.");
-        var status = navigator.ServiceProvider.GetRequiredService<INavigationStatus>();
+        return await CountNavigationsAsync(tree, () => ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke());
+    }
+
+    /// <summary>
+    /// Runs the action and gives the number of the navigations that it has started.
+    /// </summary>
+    private static async Task<int> CountNavigationsAsync(TestTree tree, Action action)
+    {
+        var status = tree.RootRegion.Navigator.ServiceProvider.GetRequiredService<INavigationStatus>();
         var started = 0;
         void OnStarted(object? sender, object route) => started++;
         status.NavigationStarted += OnStarted;
         try
         {
-            ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
+            action();
             await Task.Delay(200);
             await UIHelper.WaitForIdle();
         }

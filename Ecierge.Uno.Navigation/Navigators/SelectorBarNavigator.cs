@@ -22,8 +22,14 @@ internal class SelectorBarNavigator : SelectorNavigator<SelectorBar>
 
     public SelectorBarNavigator(IServiceProvider serviceProvider) : base(serviceProvider)
     {
-        Target.SelectionChanged += async (s, e) => await HandleEventAsync(nameof(Target.SelectionChanged), () => OpenSelectedItemAsync(s));
+        Target.SelectionChanged += OnSelectionChanged;
     }
+
+    /// <inheritdoc/>
+    internal override void OnRegionDetached() => Target.SelectionChanged -= OnSelectionChanged;
+
+    private async void OnSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+     => await HandleEventAsync(nameof(SelectorBar.SelectionChanged), () => OpenSelectedItemAsync(sender));
 
     /// <summary>
     /// Navigates to the segment of the item that the user selected.

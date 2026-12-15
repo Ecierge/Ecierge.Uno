@@ -197,8 +197,14 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
         Type itemSelectorType = NavigationRegion.GetItemSelectorType(Target) ?? typeof(ByNameNavigationViewItemSelector);
         itemSelector = (ItemSelector<NavigationView>)ServiceProvider.GetRequiredService(itemSelectorType);
         NavigationViewBackButton.Attach(this, Target);
-        Target.SelectionChanged += async (s, e) => await HandleEventAsync(nameof(Target.SelectionChanged), () => OpenSelectedItemAsync(s));
+        Target.SelectionChanged += OnSelectionChanged;
     }
+
+    /// <inheritdoc/>
+    internal override void OnRegionDetached() => Target.SelectionChanged -= OnSelectionChanged;
+
+    private async void OnSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+     => await HandleEventAsync(nameof(NavigationView.SelectionChanged), () => OpenSelectedItemAsync(sender));
 
     /// <summary>
     /// Navigates to the segment of the item that the user selected.

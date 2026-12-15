@@ -601,4 +601,10 @@ public abstract class Navigator
     /// <returns>A task that completes when the content is loaded, or is cancelled with the token.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     protected virtual ValueTask WaitForVisualTree(CancellationToken cancellationToken) => ValueTask.CompletedTask;
+
+    /// <summary>
+    /// Lets go of the control of the region, which was detached from it. A navigator that handles the events of the
+    /// control stops here: the control can get another region, whose navigator handles them from then on.
+    /// </summary>
+    internal virtual void OnRegionDetached() { }
 }

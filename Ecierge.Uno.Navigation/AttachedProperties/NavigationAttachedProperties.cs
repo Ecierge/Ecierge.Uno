@@ -39,6 +39,7 @@ public static class Navigation
 
         // Elements that stored the region keep it, but GetNavigationRegion ignores it from now on, so their next lookup searches again.
         navigationRegion.IsDetached = true;
+        navigationRegion.Navigator.OnRegionDetached();
     }
 
     /// <summary>
