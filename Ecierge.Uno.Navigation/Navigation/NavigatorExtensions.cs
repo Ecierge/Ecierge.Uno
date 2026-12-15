@@ -643,8 +643,9 @@ public static class NavigatorExtensions
                 // A page that a selector shows again still shows what it showed when it was hidden, and the dialog of the
                 // route is opened over the page, not over that
                 if (i + 1 < navigatableSegments.Length
-                    && child is { IsRestored: true }
-                    && child.Route.Segments.Length > currentNavigator.Route.Segments.Length)
+                    && child is not null
+                    && child.Route.Segments.Length > currentNavigator.Route.Segments.Length
+                    && IsInRestoredRegion(child))
                 {
                     switch (await TryEmptyAsync(child, navigation))
                     {
@@ -691,6 +692,24 @@ public static class NavigatorExtensions
     /// </returns>
     private static async ValueTask<bool?> TryEmptyAsync(Navigator region, RouteNavigation navigation)
      => await region.Dispatcher.EnqueueAsync(() => navigation.IsSuperseded ? (bool?)null : region.TryClear());
+
+    /// <summary>
+    /// Gets a value that tells whether a region still shows what it showed when a selector hid the page around it. The
+    /// selector marks only the region that it finds again, and a page inside that region that is shown already is
+    /// skipped, so the regions inside it are not marked themselves.
+    /// </summary>
+    /// <param name="region">The navigator of the region.</param>
+    /// <returns><see langword="true"/> if the region or a region around it is restored.</returns>
+    private static bool IsInRestoredRegion(Navigator region)
+    {
+        // A dialog was opened over the pages, so no selector has kept what it shows
+        for (var current = region; current is not (null or IDialogNavigator); current = current.Parent)
+        {
+            if (current.IsRestored) return true;
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// Navigates to a whole route, starting at the first navigator whose segment does not show what the route
