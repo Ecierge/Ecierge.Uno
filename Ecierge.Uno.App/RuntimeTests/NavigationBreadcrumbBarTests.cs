@@ -12,6 +12,7 @@ using Ecierge.Uno.Navigation.Controls;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -112,18 +113,25 @@ public sealed class NavigationBreadcrumbBarTests
     {
         var pointer = TestInput.RequirePointer();
 
-        return CheckThatTheLastBreadcrumbLoadsThePageAgainAsync(button =>
+        return CheckThatTheLastBreadcrumbLoadsThePageAgainAsync(item =>
         {
-            try { pointer.Tap(button); }
+            try { pointer.Tap(ButtonOf(item)!); }
             finally { pointer.CleanupPointers(); }
         });
     }
 
     [TestMethod]
     public Task The_last_breadcrumb_must_load_the_page_again_for_a_screen_reader()
-     => CheckThatTheLastBreadcrumbLoadsThePageAgainAsync(button => new ButtonAutomationPeer(button).Invoke());
+     => CheckThatTheLastBreadcrumbLoadsThePageAgainAsync(item =>
+        {
+            // A screen reader finds the peer of the item: the button inside the item is hidden from it
+            var peer = FrameworkElementAutomationPeer.CreatePeerForElement(item);
 
-    private async Task CheckThatTheLastBreadcrumbLoadsThePageAgainAsync(Action<Button> click)
+            Assert.IsTrue(peer.IsControlElement(), "Expected a screen reader to find the last breadcrumb.");
+            Assert.IsInstanceOfType<IInvokeProvider>(peer.GetPattern(PatternInterface.Invoke), "Expected a screen reader to be able to invoke the last breadcrumb.").Invoke();
+        });
+
+    private async Task CheckThatTheLastBreadcrumbLoadsThePageAgainAsync(Action<BreadcrumbBarItem> click)
     {
         var (navigator, bar, _) = await CreateBarAsync();
         var entity = EntityMap.CreateEntity(new Entity("sunset-tower", "Sunset Tower"));
@@ -134,9 +142,9 @@ public sealed class NavigationBreadcrumbBarTests
         entity.Changed += OnChanged;
         try
         {
-            var button = await LoadedButtonOfAsync(bar, "Notes");
+            var item = await LoadedItemOfAsync(bar, "Notes");
 
-            click(button);
+            click(item);
             await UIHelper.WaitForIdle();
 
             Assert.AreEqual(1, reloads, "Expected the page to load its entity again, once.");
@@ -200,22 +208,24 @@ public sealed class NavigationBreadcrumbBarTests
     }
 
     /// <summary>
-    /// Gives the button of a breadcrumb once it is loaded, which is when the item starts to listen to it. It is looked up
-    /// again after every wait, because WinUI may create the items again in a later layout.
+    /// Gives the item of a breadcrumb once its button is loaded, which is when the item starts to listen to it. It is
+    /// looked up again after every wait, because WinUI may create the items again in a later layout.
     /// </summary>
-    private static async Task<Button> LoadedButtonOfAsync(NavigationBreadcrumbBar bar, string title)
+    private static async Task<BreadcrumbBarItem> LoadedItemOfAsync(NavigationBreadcrumbBar bar, string title)
     {
         for (var attempt = 0; attempt < 100; attempt++)
         {
             bar.UpdateLayout();
             var item = UIHelper.GetChildren<BreadcrumbBarItem>(bar).SingleOrDefault(item => (item.Content as NavigationBreadcrumb)?.Title == title);
-            if (item is not null && UIHelper.GetChild<Button>("PART_ItemButton", item) is { IsLoaded: true } button) return button;
+            if (item is not null && ButtonOf(item) is { IsLoaded: true }) return item;
 
             await Task.Delay(20);
         }
 
         throw new TimeoutException($"The breadcrumb '{title}' has no loaded button.");
     }
+
+    private static Button? ButtonOf(BreadcrumbBarItem item) => UIHelper.GetChild<Button>("PART_ItemButton", item);
 
     private static EntityNavigationDataMap EntityMap => TestRootRegion.Services.GetRequiredService<EntityNavigationDataMap>();
 
