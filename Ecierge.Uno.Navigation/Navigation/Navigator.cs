@@ -363,7 +363,9 @@ public abstract class Navigator
         if (result.Success)
         {
             // A navigation that was left, and whose page a newer one has replaced, records nothing in the region
-            if (!result.IsSkipped && !attempts.Succeed(attempt) && request.Superseded.IsCancellationRequested)
+            if (!result.IsSkipped
+                && !attempts.Succeed(attempt, restoreScopedInstances)
+                && request.Superseded.IsCancellationRequested)
                 return result;
 
             // The page that the region records now, which a newer navigation may replace while the view loads
@@ -396,8 +398,7 @@ public abstract class Navigator
                     {
                         TryClearContent();
                         ForgetShownStep();
-                    },
-                    restoreScopedInstances
+                    }
                 );
                 await TakeBackUnloadedPageAsync();
                 return new NavigationResult(ex.Message);
