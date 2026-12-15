@@ -121,6 +121,15 @@ public class DeepLinkMapperTests
     }
 
     [TestMethod]
+    [DataRow("ecierge-console:/%20")]
+    [DataRow("ecierge-console:%20%09")]
+    [DataRow("https://console.example.com/%20%09/")]
+    public void A_link_whose_route_is_only_blanks_must_name_no_page(string link)
+    {
+        Assert.IsNull(Map(link), "Expected blanks not to be taken for a route.");
+    }
+
+    [TestMethod]
     public void A_missing_argument_must_be_refused()
     {
         Assert.ThrowsExactly<ArgumentNullException>(() => DeepLinkMapper.ToRoutePath(null!, Options), "Expected a missing link to be refused.");
