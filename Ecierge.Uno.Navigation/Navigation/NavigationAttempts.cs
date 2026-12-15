@@ -202,7 +202,7 @@ internal sealed class NavigationAttempts
     /// <summary>
     /// Gets what has to be taken back now. Nothing is due while a navigation that may replace the page is under way.
     /// The caller is on the thread of the user interface and takes it back at once: a navigation that shows its page
-    /// later could not stop it any more.
+    /// later could not stop it any more. The region counts as taken over then, as by <see cref="Overtake"/>.
     /// </summary>
     /// <returns>What takes the page back, only once, or <see langword="null"/>.</returns>
     public Action? TakeWithdrawal()
@@ -211,7 +211,9 @@ internal sealed class NavigationAttempts
         {
             if (pending.Count > 0 || withdrawal is not { } due) return null;
 
-            withdrawal = null;
+            // A repeat of the navigation that still waits for the same view must not take the page back once more and
+            // put back the entities that it found, which are those of the page
+            Overtake();
             return () =>
             {
                 due.RemovePage();
