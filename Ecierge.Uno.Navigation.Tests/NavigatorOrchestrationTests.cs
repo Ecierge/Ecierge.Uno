@@ -296,6 +296,34 @@ public class NavigatorOrchestrationTests
     }
 
     [TestMethod]
+    public async Task A_page_whose_view_a_skipped_repeat_finds_loaded_must_not_be_removed_when_a_later_navigation_fails()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        host.Plan.CanClear = _ => true;
+        var load = new TaskCompletionSource();
+        var creation = new TaskCompletionSource();
+        bool IsRepeat(NavigationRequest request)
+         => request.NameSegment.Name == TestRoutes.Login
+            && host.Plan.Navigated.Count(navigated => navigated.Request.NameSegment.Name == TestRoutes.Login) == 2;
+        host.Plan.Loading = segment => segment.Name == TestRoutes.Login ? load.Task : null;
+        host.Plan.Hold = (_, request) => IsRepeat(request) ? creation.Task : null;
+        host.Plan.Intercept = (_, request) => IsRepeat(request) ? new NavigationResult(request, isSkipped: true) : null;
+        var first = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+        var repeated = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+        load.SetException(new TimeoutException("The view of 'Login' was not loaded."));
+        await first;
+        host.Plan.Loading = null;
+        creation.SetResult();
+        Assert.IsTrue((await repeated).Success, "Expected the repeat to find the view loaded.");
+        host.Plan.Intercept = (_, request) => request.NameSegment.Name == TestRoutes.Building ? new NavigationResult("No building") : null;
+
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the page whose view has loaded to stay.");
+        Assert.AreEqual(0, ((FakeNavigator)host.Root).ClearCount, "Expected the region not to be emptied.");
+    }
+
+    [TestMethod]
     public async Task A_page_that_a_view_not_loaded_in_time_replaced_must_stay_recorded_as_when_the_two_do_not_overlap()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer());

@@ -49,7 +49,7 @@ internal sealed class NavigationAttempts
 
     /// <summary>
     /// Takes back a page whose view was not loaded; kept while a newer navigation, which would replace it, is under
-    /// way.
+    /// way, unless the view loads meanwhile.
     /// </summary>
     private Withdrawal? withdrawal;
 
@@ -105,14 +105,19 @@ internal sealed class NavigationAttempts
     }
 
     /// <summary>
-    /// Marks that the view of a page has loaded. What a page that it replaced would put back is not needed any more.
+    /// Marks that the view of a page has loaded. What a page that it replaced would put back is not needed any more,
+    /// and the page is not taken back: a repeat of its navigation, which is skipped, can find the view loaded after
+    /// the navigation that showed the page stopped waiting for it.
     /// </summary>
     /// <param name="shown">The value of <see cref="Shown"/> when the page was recorded.</param>
     public void Loaded(long shown)
     {
         lock (gate)
         {
-            if (shown == succeeded) putBackReplaced = null;
+            if (shown != succeeded) return;
+
+            putBackReplaced = null;
+            withdrawal = null;
         }
     }
 
