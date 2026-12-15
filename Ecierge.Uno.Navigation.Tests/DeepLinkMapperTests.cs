@@ -41,9 +41,9 @@ public class DeepLinkMapperTests
     }
 
     [TestMethod]
-    public void A_dialog_and_an_escaped_value_must_be_decoded()
+    public void A_dialog_must_keep_its_qualifier_and_an_escaped_value_must_be_decoded()
     {
-        Assert.AreEqual("Building/3f2a/Menu/!AddAsset", Map("ecierge-console://Building/3f2a/Menu/%21AddAsset"), "Expected the escaped dialog qualifier to be read.");
+        Assert.AreEqual("Building/3f2a/Menu/!AddAsset", Map("ecierge-console://Building/3f2a/Menu/!AddAsset"), "Expected the dialog qualifier to be read.");
         Assert.AreEqual("Building/a b/Menu", Map("ecierge-console://Building/a%20b/Menu"), "Expected the escaped value to be read.");
     }
 
@@ -52,6 +52,10 @@ public class DeepLinkMapperTests
     [DataRow("ecierge-console://Building/50%25/Menu", "Building/50%25/Menu")]
     [DataRow("https://console.example.com/Building/why%3F/Menu", "Building/why%3F/Menu")]
     [DataRow("ecierge-console://Building/%21", "Building/%21")]
+    [DataRow("ecierge-console://Building/!", "Building/%21")]
+    [DataRow("ecierge-console://Building/%21private/Menu", "Building/%21private/Menu")]
+    [DataRow("https://console.example.com/Building/%21private/Menu", "Building/%21private/Menu")]
+    [DataRow("ecierge-console://Building/%21%21/Menu", "Building/%21!/Menu")]
     public void A_value_with_the_characters_of_the_route_syntax_must_stay_one_value(string link, string route)
     {
         Assert.AreEqual(route, Map(link), "Expected the value to be written as a route writes values.");
