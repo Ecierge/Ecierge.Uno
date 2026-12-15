@@ -408,7 +408,9 @@ internal static class RouteExtensions
 
     /// <summary>
     /// Gives the data with the handles of the entities that it holds as something else: as the entity, as its value or
-    /// as a task that succeeded. A pending task does not know the value of its entity, so it stays.
+    /// as a task that succeeded. A pending task does not know the value of its entity, so it stays. A handle that was
+    /// made under other values of the segments above it is made again, as <see cref="AsSeenBy"/> does for the handle of
+    /// its own segment, because it loads the entity of those values.
     /// </summary>
     /// <param name="data">The data of the route.</param>
     /// <param name="segments">The data segments of the entities, every one after the segments above it.</param>
@@ -419,14 +421,20 @@ internal static class RouteExtensions
     {
         foreach (var segment in segments)
         {
-            if (segment.DataMap is not { } mapType
-                || !data.TryGetValue(segment.Name, out var value)
-                || value is INavigationEntity)
+            if (segment.DataMap is not { } mapType || !data.TryGetValue(segment.Name, out var value))
                 continue;
 
             var map = (INavigationDataMap)serviceProvider.GetRequiredService(mapType);
-            if (value is string || map.TryGetEntity(data, segment.Name, out _))
-                data = data.SetItem(segment.Name, map.GetEntity(data.AsSeenBy(segment, serviceProvider, steps), segment.Name));
+            var isHandle = value is INavigationEntity;
+            if (!isHandle && value is not string && !map.TryGetEntity(data, segment.Name, out _))
+                continue;
+
+            var seen = data.AsSeenBy(segment, serviceProvider, steps);
+            // A handle that comes back is the one that fits the values above it
+            if (isHandle && seen.TryGetValue(segment.Name, out var kept) && ReferenceEquals(kept, value))
+                continue;
+
+            data = data.SetItem(segment.Name, map.GetEntity(seen, segment.Name));
         }
 
         return data;
