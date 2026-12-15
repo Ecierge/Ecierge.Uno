@@ -243,4 +243,30 @@ public class NavigatorOrchestrationTests
         Assert.AreEqual("Building/b1/Details/Floors", host.Root.ActualRoute.ToPath(), "Expected the route to keep the tab that is shown below the page.");
         Assert.AreEqual("Building/b1/Details/Floors", host.Root.Journal.Current!.Path, "Expected the history to keep it too.");
     }
+
+    [TestMethod]
+    public async Task A_view_that_is_not_loaded_in_time_again_must_put_back_the_entity_from_before_the_first_navigation()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());
+        var provider = host.RootScope.ServiceProvider;
+        var shown = new Building("b1", "Hall");
+        provider.SetScopedInstance(shown);
+        var load = new TaskCompletionSource();
+        var creation = new TaskCompletionSource();
+        bool IsRepeat(NavigationRequest request)
+         => request.NameSegment.Name == TestRoutes.Building
+            && host.Plan.Navigated.Count(navigated => navigated.Request.NameSegment.Name == TestRoutes.Building) == 2;
+        host.Plan.Loading = segment => segment.Name == TestRoutes.Building ? load.Task : null;
+        host.Plan.Hold = (_, request) => IsRepeat(request) ? creation.Task : null;
+        host.Plan.Intercept = (_, request) => IsRepeat(request) ? new NavigationResult(request, isSkipped: true) : null;
+        var first = host.Root.NavigateRouteAsync(this, "Building/b2/Menu").AsTask();
+        var repeated = host.Root.NavigateRouteAsync(this, "Building/b2/Menu").AsTask();
+
+        load.SetException(new TimeoutException("The view of 'Building' was not loaded."));
+        await first;
+        creation.SetResult();
+        await repeated;
+
+        Assert.AreSame(shown, provider.GetInstance<Building>(), "Expected the page that was shown before both navigations to get its building back.");
+    }
 }

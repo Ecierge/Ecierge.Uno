@@ -59,7 +59,9 @@ internal sealed class NavigationAttempts
 
     /// <summary>
     /// Asks to take back a page whose view was not loaded. Nothing is asked if a newer navigation has shown its page or
-    /// emptied the region since; what is due is given by <see cref="TakeWithdrawal"/>.
+    /// emptied the region since; what is due is given by <see cref="TakeWithdrawal"/>. A request that is due already
+    /// is kept: a repeat of the navigation that waits for the same view started after that page, so what it would put
+    /// back keeps the entities of that page.
     /// </summary>
     /// <param name="shown">The value of <see cref="Shown"/> when the page was recorded.</param>
     /// <param name="withdraw">Takes the page back.</param>
@@ -67,7 +69,7 @@ internal sealed class NavigationAttempts
     {
         lock (gate)
         {
-            if (shown == succeeded) withdrawal = withdraw;
+            if (shown == succeeded) withdrawal ??= withdraw;
         }
     }
 
