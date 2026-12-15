@@ -282,7 +282,8 @@ public static class NavigatorExtensions
     /// <exception cref="FormatException">The text is not a well formed route.</exception>
     /// <exception cref="InvalidOperationException">
     /// The text only goes back, starts in a region that has no parent or child region to start in, or has more than one
-    /// dialog; or the data holds a value that is not text for a data segment of a default page that has no data map.
+    /// dialog; or the data holds a value that is not text for a data segment that has no data map and whose value the
+    /// text does not give, whether the page of the segment is named in the text or is a default page.
     /// </exception>
     /// <exception cref="NotSupportedException">A data map does not support a value that the data holds.</exception>
     public static Routing.Route ParseRoute([NotNull] this Navigator navigator, string route, INavigationData? navigationData = null)
@@ -312,8 +313,9 @@ public static class NavigatorExtensions
     /// <exception cref="NestedSegmentMissingException">No region has a dialog of a name that the text gives.</exception>
     /// <exception cref="InvalidOperationException">
     /// The text starts in a region that has no parent or child region to start in, or has more than one dialog; the data
-    /// holds a value that is not text for a data segment of a default page that has no data map; or a dialog has no
-    /// view, or no navigator is registered for its view.
+    /// holds a value that is not text for a data segment that has no data map and whose value the text does not give,
+    /// whether the page of the segment is named in the text or is a default page; or a dialog has no view, or no
+    /// navigator is registered for its view.
     /// </exception>
     /// <exception cref="NotSupportedException">A data map does not support a value that the data holds.</exception>
     public static async ValueTask<NavigationResponse> NavigateRouteAsync(
