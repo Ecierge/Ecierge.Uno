@@ -225,6 +225,40 @@ public sealed class NavigationRegionTests
         Assert.AreEqual(1, started, "Expected one navigation for one selection.");
     }
 
+    [TestMethod]
+    public async Task An_element_that_is_loaded_again_must_attach_the_region_of_its_segment_again()
+    {
+        var tree = await CreateTreeAsync();
+        var element = new ContentControl();
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(element, MainSegment);
+        await ShowInHostAsync(tree, element);
+        var first = RegionOf(element);
+        await RemoveFromHostAsync(tree, element);
+
+        await ShowInHostAsync(tree, element);
+        await UIHelper.WaitForIdle();
+
+        Assert.IsNotNull(first, "Expected the element to attach a region when it was loaded first.");
+        Assert.AreSame(tree.RootRegion, RegionOf(element)?.Parent, "Expected the element to attach a region under the region above the host again.");
+    }
+
+    [TestMethod]
+    public async Task An_element_that_is_put_back_at_once_must_keep_a_region_of_its_segment()
+    {
+        var tree = await CreateTreeAsync();
+        var element = new ContentControl();
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(element, MainSegment);
+        await ShowInHostAsync(tree, element);
+
+        tree.Host.Content = null;
+        tree.Host.Content = element;
+        await Task.Delay(200);
+        await UIHelper.WaitForIdle();
+
+        Assert.IsTrue(element.IsLoaded, "Expected the element to be in the tree.");
+        Assert.AreSame(tree.RootRegion, RegionOf(element)?.Parent, "Expected the element to have a region under the region above the host.");
+    }
+
     /// <summary>
     /// Clicks the back button of the view while the history of the window has two entries to go back to, and gives the
     /// number of the navigations that the click has started.
@@ -264,6 +298,27 @@ public sealed class NavigationRegionTests
         }
 
         return started;
+    }
+
+    /// <summary>
+    /// Takes the content out of the host and waits until it is unloaded.
+    /// </summary>
+    private static async Task RemoveFromHostAsync(TestTree tree, FrameworkElement content)
+    {
+        var unloaded = new TaskCompletionSource();
+        void OnUnloaded(object sender, RoutedEventArgs e) => unloaded.TrySetResult();
+        content.Unloaded += OnUnloaded;
+        try
+        {
+            tree.Host.Content = null;
+            await unloaded.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            content.Unloaded -= OnUnloaded;
+        }
+
+        await UIHelper.WaitForIdle();
     }
 
     private sealed record TestTree(ContentControl Root, Region RootRegion, StackPanel Panel, ContentControl Host);
