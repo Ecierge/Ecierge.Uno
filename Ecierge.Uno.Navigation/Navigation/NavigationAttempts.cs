@@ -83,6 +83,19 @@ internal sealed class NavigationAttempts
     }
 
     /// <summary>
+    /// Tells whether a newer navigation has shown its page, or the region was taken over, after the navigation started.
+    /// </summary>
+    /// <param name="attempt">The navigation.</param>
+    /// <returns><see langword="true"/> if the region shows what a newer navigation or a takeover put there.</returns>
+    public bool IsOvertaken(Attempt attempt)
+    {
+        lock (gate)
+        {
+            return succeeded > attempt.Number;
+        }
+    }
+
+    /// <summary>
     /// Marks the end of a navigation that did not happen.
     /// </summary>
     /// <param name="attempt">The navigation.</param>

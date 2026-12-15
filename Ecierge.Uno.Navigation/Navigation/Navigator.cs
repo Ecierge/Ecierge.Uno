@@ -340,12 +340,15 @@ public abstract class Navigator
 
             // If it is data requests save new request with data load task
             request = result.Request;
-            if (Target is { } target)
-            {
-                var segmentName = request.NameSegment.Name;
-                await Dispatcher.EnqueueAsync(() => target.SetNestedSegmentName(segmentName));
-            }
-            SetRoute(request);
+            // The route and the name of the segment on the control change together, on the thread of the user
+            // interface. A move back or forward can show its page while this waits for the thread, so whether the user
+            // went on is asked again there
+            var page = request;
+            var isRecorded = Target is null
+                ? TryRecordShown(page, attempt)
+                : await Dispatcher.EnqueueAsync(() => TryRecordShown(page, attempt));
+            if (!isRecorded) return result;
+
             await WaitForVisualTree();
         }
         else
@@ -356,6 +359,24 @@ public abstract class Navigator
     }
 
     private static NavigationResult SupersededResult() => new("The navigation was superseded");
+
+    /// <summary>
+    /// Sets the route and the name of the segment on the control together, to the page of the request, unless the
+    /// navigation was superseded and a newer one has shown its page in the region since.
+    /// </summary>
+    /// <param name="request">The request whose page was shown.</param>
+    /// <param name="attempt">The navigation of the request in this region.</param>
+    /// <returns>
+    /// <see langword="false"/> if the region shows the page of a newer navigation, which keeps its route.
+    /// </returns>
+    private bool TryRecordShown(NavigationRequest request, NavigationAttempts.Attempt attempt)
+    {
+        if (request.Superseded.IsCancellationRequested && attempts.IsOvertaken(attempt)) return false;
+
+        Target?.SetNestedSegmentName(request.NameSegment.Name);
+        SetRoute(request);
+        return true;
+    }
 
     /// <summary>
     /// Gives the child navigator back with the route that it shows. Setting <see cref="ChildNavigator"/> instead would
