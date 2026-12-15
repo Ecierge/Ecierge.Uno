@@ -343,7 +343,8 @@ internal static class RouteExtensions
     /// The handle keeps the data for as long as it lives. The handle of a page beside the segment would keep the page
     /// that was shown before it in the same way, and so on, so only the values above the segment stay, and the values
     /// that no segment is named after. The place of a dialog among the segments does not tell the page that it is
-    /// opened over, so the values of all the pages that it may be opened over stay for it.
+    /// opened over, so the values of all the pages that it may be opened over stay for it, except the values of the
+    /// pages below a page that shows the entity of the dialog.
     /// </remarks>
     /// <param name="data">The data of the route.</param>
     /// <param name="segment">The data segment.</param>
@@ -355,8 +356,18 @@ internal static class RouteExtensions
 
         var parents = DataSegmentsAbove(segment).Reverse().ToList();
         var allPages = DataSegmentsOfPagesUnderDialog(segment).ToList();
+        var samePages = allPages.Where(page => nameComparer.Equals(page.Name, segment.Name)).ToList();
+        // The pages below a page that shows the entity of a dialog are not around the entity, as the ones below the
+        // segment are not
         var pages = allPages
-            .ExceptBy(DataSegmentsBelow(segment.Nested).Select(below => below.Name).Append(segment.Name), page => page.Name, nameComparer)
+            .ExceptBy(
+                DataSegmentsBelow(segment.Nested)
+                    .Concat(samePages.SelectMany(page => DataSegmentsBelow(page.Nested)))
+                    .Select(below => below.Name)
+                    .Append(segment.Name),
+                page => page.Name,
+                nameComparer
+            )
             .ToList();
         List<DataSegment> around = [.. parents, .. pages];
         data = data
@@ -374,7 +385,6 @@ internal static class RouteExtensions
 
         // A page that shows the entity of a dialog tells which pages are above the entity. A page below it, whose value
         // only the data holds, does not make the handle unfit
-        var samePages = allPages.Where(page => nameComparer.Equals(page.Name, segment.Name)).ToList();
         var above = parents
             .Concat(samePages.Count > 0 ? samePages.SelectMany(DataSegmentsAbove) : pages)
             .Where(other => !nameComparer.Equals(other.Name, segment.Name));
