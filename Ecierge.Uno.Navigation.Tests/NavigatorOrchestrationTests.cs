@@ -251,8 +251,6 @@ public class NavigatorOrchestrationTests
     public async Task A_view_that_is_not_loaded_in_time_again_must_put_back_the_entity_from_before_the_first_navigation()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());
-        // The region takes the view that was not loaded out
-        host.Plan.CanClear = _ => true;
         var provider = host.RootScope.ServiceProvider;
         var shown = new Building("b1", "Hall");
         provider.SetScopedInstance(shown);
