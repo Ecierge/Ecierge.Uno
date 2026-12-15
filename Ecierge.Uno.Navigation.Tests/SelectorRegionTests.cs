@@ -22,8 +22,8 @@ public class SelectorRegionTests
     private static FakeSelectorNavigator SelectorOf(NavigationTestHost host) => (FakeSelectorNavigator)host.Root.ChildNavigator!;
 
     /// <summary>
-    /// Creates a host with the page Form, whose selector has the items Mechanical, Physical and Digital. The pages of
-    /// the last two have a selector of their own, and Physical has the dialog Edit.
+    /// Creates a host with the page Form, whose selector has the items Mechanical, Physical and Digital and the dialog
+    /// Note. The pages of Physical and Digital have a selector of their own, and Physical has the dialog Edit.
     /// </summary>
     private static NavigationTestHost CreateHost(FakeTimeProvider? time = null)
     {
@@ -40,7 +40,8 @@ public class SelectorRegionTests
                             new NameSegment("Leased", nested: [new NameSegment("Contract")]),
                             new DialogSegment("Edit", v[typeof(PageView)])
                         ]),
-                        new NameSegment("Digital", nested: [new NameSegment("Domain", isDefault: true), new NameSegment("Website")])
+                        new NameSegment("Digital", nested: [new NameSegment("Domain", isDefault: true), new NameSegment("Website")]),
+                        new DialogSegment("Note", v[typeof(PageView)])
                     ])
                 ]);
             },
@@ -422,5 +423,21 @@ public class SelectorRegionTests
 
         Assert.IsTrue(response.Success, "Expected the dialog to be opened.");
         Assert.AreEqual("Form/Physical/!Edit", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page, without what the page showed when it was hidden.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_is_opened_while_the_region_of_a_page_is_waited_for_must_not_get_the_rest_of_the_route()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        var pending = host.Root.NavigateRouteAsync(this, "Form/Physical/Leased").AsTask();
+
+        var dialog = await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+        var response = await pending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(dialog.Success, "Expected the dialog to be opened.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation that waited for the region to be given up.");
+        Assert.AreEqual("Form/Physical/!Note", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page and nothing inside the dialog.");
     }
 }

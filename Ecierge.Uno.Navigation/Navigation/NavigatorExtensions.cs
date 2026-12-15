@@ -667,8 +667,8 @@ public static class NavigatorExtensions
             else
             {
                 if (Left() is { } leftMeanwhile) return leftMeanwhile;
-                // A newer navigation has replaced the page, so nobody waits for what is below it
-                if (!currentNavigator.IsShowing(shown)) return Superseded();
+                // A newer navigation has replaced the page or opened a dialog over it, so nobody waits for what is below it
+                if (!currentNavigator.IsShowing(shown) || currentNavigator.ChildNavigator is IDialogNavigator) return Superseded();
 
                 // The next page would replace this one in its region
                 return Failed(
@@ -868,7 +868,7 @@ public static class NavigatorExtensions
                     var shown = start.Route;
                     if (await start.WaitForChildNavigatorAsync(shown, navigation.Superseded) is not { } childNavigator)
                     {
-                        if (navigation.IsSuperseded || !start.IsShowing(shown))
+                        if (navigation.IsSuperseded || !start.IsShowing(shown) || start.ChildNavigator is IDialogNavigator)
                             return new NavigationSupersededResponse(target, root) { Mode = mode };
 
                         return Failed($"The page '{shown.ToPath()}' has no region to show '{tail[0].Segment.Name}'");
