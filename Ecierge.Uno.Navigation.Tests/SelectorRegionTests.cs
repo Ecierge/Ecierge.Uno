@@ -426,6 +426,19 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
+    public async Task A_dialog_of_a_page_that_is_shown_already_inside_a_page_that_the_selector_shows_again_must_be_opened_over_the_page()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical/Leased/Contract");
+        await SelectorOf(host).NavigateRouteAsync(this, "Digital/Website");
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical/Leased/!Edit"));
+
+        Assert.IsTrue(response.Success, "Expected the dialog to be opened.");
+        Assert.AreEqual("Form/Physical/Leased/!Edit", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page, without what the page inside it showed when it was hidden.");
+    }
+
+    [TestMethod]
     public async Task A_dialog_that_is_opened_while_the_region_of_a_page_is_waited_for_must_not_get_the_rest_of_the_route()
     {
         using var host = CreateHost();
