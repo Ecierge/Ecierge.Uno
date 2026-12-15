@@ -269,4 +269,24 @@ public class NavigatorOrchestrationTests
 
         Assert.AreSame(shown, provider.GetInstance<Building>(), "Expected the page that was shown before both navigations to get its building back.");
     }
+
+    [TestMethod]
+    public async Task A_page_that_a_view_not_loaded_in_time_replaced_must_stay_recorded_as_when_the_two_do_not_overlap()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        host.Plan.CanClear = _ => true;
+        var load = new TaskCompletionSource();
+        var creation = new TaskCompletionSource();
+        host.Plan.Loading = segment => segment.Name == TestRoutes.Building ? load.Task : null;
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == TestRoutes.Building ? creation.Task : null;
+        var replacing = host.Root.NavigateRouteAsync(this, "Building/b1/Menu").AsTask();
+        await host.Root.NavigateRouteAsync(this, "Login");
+
+        creation.SetResult();
+        load.SetException(new TimeoutException("The view of 'Building' was not loaded."));
+        await replacing;
+
+        Assert.AreEqual(string.Empty, host.Root.ActualRoute.ToPath(), "Expected the region to be emptied.");
+        Assert.AreSequenceEqual(new[] { "Login" }, host.Root.Journal.Entries.Select(entry => entry.Path), "Expected the history that the page and the failed navigation give one after the other.");
+    }
 }
