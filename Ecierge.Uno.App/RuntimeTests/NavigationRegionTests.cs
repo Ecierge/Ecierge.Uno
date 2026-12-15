@@ -624,13 +624,21 @@ public sealed class NavigationRegionTests
 
         await UIHelper.WaitForIdle();
         var button = FindDescendant<Button>(view, "NavigationViewBackButton") ?? throw new InvalidOperationException("The view has no back button.");
-        var status = navigator.ServiceProvider.GetRequiredService<INavigationStatus>();
+        return await CountNavigationsAsync(tree, () => ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke());
+    }
+
+    /// <summary>
+    /// Runs the action and gives the number of the navigations that it has started.
+    /// </summary>
+    private static async Task<int> CountNavigationsAsync(TestTree tree, Action action)
+    {
+        var status = tree.RootRegion.Navigator.ServiceProvider.GetRequiredService<INavigationStatus>();
         var started = 0;
         void OnStarted(object? sender, object route) => started++;
         status.NavigationStarted += OnStarted;
         try
         {
-            ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
+            action();
             await Task.Delay(200);
             await UIHelper.WaitForIdle();
         }
