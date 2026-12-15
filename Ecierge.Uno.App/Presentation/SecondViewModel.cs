@@ -52,15 +52,19 @@ public sealed partial class SecondViewModel : ObservableObject, IRefreshable, ID
     private async Task ShowAsync()
     {
         LoadedAt = "Loading…";
+        var load = entity.GetAsync();
         try
         {
-            var loaded = await entity.GetAsync();
+            var loaded = await load;
+            // A reload that started meanwhile shows its own result, also when the load that it replaced ends later
+            if (load != entity.LoadTask) return;
+
             Name = loaded.Name;
             LoadedAt = $"Loaded at {DateTime.Now:T}";
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            LoadedAt = $"Could not load: {ex.Message}";
+            if (load == entity.LoadTask) LoadedAt = $"Could not load: {ex.Message}";
         }
     }
 }
