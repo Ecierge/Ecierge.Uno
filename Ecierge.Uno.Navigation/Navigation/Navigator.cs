@@ -279,7 +279,17 @@ public abstract class Navigator
     /// Sets the route of the navigator from the request that it navigated.
     /// </summary>
     /// <exception cref="NotSupportedException">The request is of a kind that the navigator does not know.</exception>
-    private void SetRoute(NavigationRequest request)
+    private void SetRoute(NavigationRequest request) => Route = RouteOf(request);
+
+    /// <summary>
+    /// Gets the route that the navigator has once it has shown the page of the request, from the route of the region
+    /// around it as it is now.
+    /// </summary>
+    /// <param name="request">The request to navigate.</param>
+    /// <returns>The route from the root to the page.</returns>
+    /// <exception cref="InvalidOperationException">The segment of the request is not nested in the segment of the region around.</exception>
+    /// <exception cref="NotSupportedException">The request is of a kind that the navigator does not know.</exception>
+    internal Routing.Route RouteOf(NavigationRequest request)
     {
         var parentRoute =
             Parent?.Route
@@ -312,7 +322,7 @@ public abstract class Navigator
         }
 
         // The history records this route, and opens a dialog of it again with what the caller gave for it
-        this.Route = route.WithGivenBelow(parentRoute, request.Route.Given);
+        return route.WithGivenBelow(parentRoute, request.Route.Given);
     }
 
 

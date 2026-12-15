@@ -586,20 +586,24 @@ public static class NavigatorExtensions
             // The user went back or forward or closed the dialog meanwhile, so no more pages are created
             if (Left() is { } leftBefore) return leftBefore;
 
+            // The route of the page of this step, as the navigator will have it. It is taken before the page is shown:
+            // a newer navigation can replace the page while it loads, and then the region below it is not the one that
+            // the rest of the route is for. The page of a dialog is a navigator of its own, which nobody can replace
+            Routing.Route? shown = null;
             try
             {
                 switch (segment)
                 {
                     case NameSegmentInstance nameSegmentInstance:
-                        result = await currentNavigator.NavigateAsync(
-                            new NameSegmentNavigationRequest(initiator, nameSegmentInstance.NameSegment, route) { Superseded = navigation.Superseded }
-                        );
+                        var nameRequest = new NameSegmentNavigationRequest(initiator, nameSegmentInstance.NameSegment, route) { Superseded = navigation.Superseded };
+                        shown = currentNavigator.RouteOf(nameRequest);
+                        result = await currentNavigator.NavigateAsync(nameRequest);
                         break;
                     case DataSegmentInstance dataSegmentInstance:
                         // The route holds the handle of the entity, so the navigator creates the page with the shared handle
-                        result = await currentNavigator.NavigateAsync(
-                            new PrimitiveDataSegmentNavigationRequest(initiator, dataSegmentInstance.DataSegment, dataSegmentInstance.Primitive, route) { Superseded = navigation.Superseded }
-                        );
+                        var dataRequest = new PrimitiveDataSegmentNavigationRequest(initiator, dataSegmentInstance.DataSegment, dataSegmentInstance.Primitive, route) { Superseded = navigation.Superseded };
+                        shown = currentNavigator.RouteOf(dataRequest);
+                        result = await currentNavigator.NavigateAsync(dataRequest);
                         if (result.Success)
                             route = route with { Data = result.Request.Route.Data };
                         break;
@@ -650,7 +654,7 @@ public static class NavigatorExtensions
             }
 
             // Child navigator is created after UI is created and attached to a visual tree
-            var shown = currentNavigator.Route;
+            shown ??= currentNavigator.Route;
             await currentNavigator.WaitForVisualTreeAsync();
             if (i + 1 >= navigatableSegments.Length || navigatableSegments[i + 1] is DialogSegmentInstance)
             {

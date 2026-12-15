@@ -621,6 +621,37 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
+    public async Task A_route_below_an_item_whose_page_another_item_replaces_while_the_page_loads_must_not_get_the_rest_of_the_route_in_the_region_of_the_new_page()
+    {
+        using var host = CreateHost();
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Physical" or "Digital" => typeof(FakeNavigator),
+            _ => null
+        };
+        await host.Root.NavigateRouteAsync(this, "Form/Mechanical");
+        var loading = new TaskCompletionSource();
+        host.Plan.Loading = segment => segment.Name == "Physical" ? loading.Task : null;
+        var navigating = SelectorOf(host).NavigateRouteAsync(this, "Physical/Owned").AsTask();
+        // The newer selection has the region of its page, and its default page is still to be shown
+        var domain = new TaskCompletionSource();
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == "Domain" ? domain.Task : null;
+        var newer = SelectorOf(host).SelectByUserAsync("Digital").AsTask();
+
+        loading.SetResult();
+        var response = await navigating.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        domain.SetResult();
+        var shown = await newer;
+
+        var superseded = Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation below the page that was replaced to be given up.");
+        Assert.AreEqual("Form/Physical/Owned", superseded.Route.ToPath(), "Expected the route that the navigation asked for.");
+        Assert.DoesNotContain(step => step.Request.NameSegment.Name == "Owned", host.Plan.Navigated, "Expected no page of the route in the region of the new page.");
+        Assert.IsTrue(shown.Success, "Expected the newer selection to show its page.");
+        Assert.AreEqual("Form/Digital/Domain", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection with its default page.");
+    }
+
+    [TestMethod]
     public async Task A_selected_item_whose_page_is_replaced_while_its_region_is_waited_for_must_keep_the_route_that_it_asked_for()
     {
         using var host = CreateHost();
