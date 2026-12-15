@@ -1090,6 +1090,22 @@ public class NavigationDataMapTests
     }
 
     [TestMethod]
+    public async Task A_link_to_a_dialog_must_give_its_handle_the_building_that_is_shown_and_the_hall_that_it_is_opened_over()
+    {
+        using var host = CreateRoomHost([]);
+        await host.Root.NavigateRouteAsync(this, "Building/b1/!EditRoom/r1");
+        var building = host.Root.ActualRoute.Data[Name];
+
+        var response = await host.Root.NavigateToLinkAsync(this, new Uri("https://console.example.com/Building/b1/Hall/h1/!EditRoom/r1"));
+        var context = ((IRouteBoundEntity)host.Root.ActualRoute.Data[RoomName]).Context!;
+
+        Assert.IsTrue(response.Success, "Expected the dialog to open.");
+        Assert.AreSame(building, context[Name], "Expected the loader to get the handle of the building that the window shows, so that it is not loaded again.");
+        Assert.AreSame(host.Root.ActualRoute.Data[HallName], context[HallName], "Expected the loader to get the hall that the dialog is opened over.");
+        Assert.AreSequenceEqual(new[] { "b1" }, server.Requests, "Expected the building to be loaded once.");
+    }
+
+    [TestMethod]
     public void A_dialog_must_share_the_handle_of_a_page_above_the_one_that_it_is_opened_over()
     {
         using var host = CreateRoomHost([]);
