@@ -103,6 +103,21 @@ public sealed class GroupedComboBoxFocusTests
     [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
+    public async Task Opening_a_box_without_a_selection_must_focus_the_first_enabled_item(bool isEditable)
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable);
+        await page.DisableItemsAsync("N1");
+        await page.FocusBoxAsync();
+
+        await page.SetDropDownOpenAsync(true);
+
+        Assert.IsFalse(page.ContainerOf(page.Floors[0]).IsEnabled, "The first item is not disabled.");
+        Assert.AreEqual(page.Floors[1], page.FocusedItem);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
     public async Task Opening_the_box_must_focus_the_selected_item(bool isEditable)
     {
         var page = await GroupedComboBoxPage.LoadAsync(isEditable, configure: box => box.SelectedIndex = 7);

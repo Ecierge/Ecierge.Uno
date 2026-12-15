@@ -205,6 +205,22 @@ internal sealed class GroupedComboBoxPage
     }
 
     /// <summary>
+    /// Disables the containers of the items with the names. The drop-down opens once to create them, and a container that the box prepares again for such an item is disabled again.
+    /// </summary>
+    /// <remarks>
+    /// WinUI raises <see cref="ListViewBase.ContainerContentChanging"/> only for a virtualizing panel, so the containers that already exist are disabled directly.
+    /// </remarks>
+    public async Task DisableItemsAsync(params string[] names)
+    {
+        bool IsItemEnabled(object item) => item is not Floor floor || !names.Contains(floor.Name);
+
+        Box.ContainerContentChanging += (_, e) => e.ItemContainer.IsEnabled = IsItemEnabled(e.Item);
+        await SetDropDownOpenAsync(true);
+        foreach (var floor in Floors) ContainerOf(floor).IsEnabled = IsItemEnabled(floor);
+        await SetDropDownOpenAsync(false);
+    }
+
+    /// <summary>
     /// A template that shows a property of its data.
     /// </summary>
     public static DataTemplate TextTemplate(string path) =>
