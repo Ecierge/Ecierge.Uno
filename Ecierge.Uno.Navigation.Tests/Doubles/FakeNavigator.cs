@@ -211,8 +211,15 @@ internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
         return ValueTask.CompletedTask;
     }
 
-    public Task CloseNavigator()
+    /// <summary>
+    /// Gets or sets a value that makes the dialog refuse to close, as a handler of the closing of a content dialog can.
+    /// </summary>
+    public bool RefusesToClose { get; set; }
+
+    public Task<bool> CloseNavigator()
     {
+        if (RefusesToClose) return Task.FromResult(false);
+
         if (IsOpen) CloseCount++;
         IsOpen = false;
         if (Parent is { } parent && ReferenceEquals(parent.ChildNavigator, this))
@@ -220,7 +227,7 @@ internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
             parent.ChildNavigator = null;
         }
 
-        return Task.CompletedTask;
+        return Task.FromResult(true);
     }
 
     /// <summary>Does what a dialog does when the user closes it with one of its own buttons.</summary>
