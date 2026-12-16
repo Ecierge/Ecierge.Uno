@@ -164,9 +164,61 @@ public class NavigationOwnershipTests
         load.SetException(new HttpRequestException("The server is down"));
         await Assert.ContainsSingle(started);
 
-        var args = Assert.ContainsSingle(announced);
-        Assert.AreEqual(TestRoutes.Login, args.Response!.Route.ToPath(), "Expected the response of the navigation that succeeded.");
-        Assert.AreSame(host.Root, args.Navigator, "Expected the region where Login was shown, not the one of the pages that the listener started to create.");
+        Assert.HasCount(2, announced, "Expected one announcement for Login and one for the navigation that the listener started.");
+        Assert.AreEqual(TestRoutes.Login, announced[0].Response!.Route.ToPath(), "Expected the response of the navigation that succeeded.");
+        Assert.AreSame(host.Root, announced[0].Navigator, "Expected the region where Login was shown, not the one of the pages that the listener started to create.");
+        Assert.IsInstanceOfType<NavigationFailedResponse>(announced[1].Response, "Expected the failure of the navigation that the listener started.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_the_listener_of_an_end_shows_must_be_recorded_after_the_page_that_ended()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        Task<NavigationResponse>? next = null;
+        host.Status.NavigationFinished += (_, response) =>
+        {
+            if (response.Route.ToPath() == TestRoutes.Login)
+                next = host.Root.NavigateRouteAsync(this, "Building/b1/Menu").AsTask();
+        };
+
+        await host.Root.NavigateRouteAsync(this, "Login");
+        await next!;
+
+        Assert.AreSequenceEqual(new[] { "Login", "Building/b1/Menu" }, Paths(host), "Expected the pages in the order in which they were shown.");
+        Assert.AreEqual(1, host.Root.Journal.CurrentIndex, "Expected the history to be at the page that is shown.");
+    }
+
+    [TestMethod]
+    public async Task A_listener_of_an_end_that_goes_back_must_find_the_page_that_ended_in_the_history()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        await host.Root.NavigateRouteAsync(this, "Login");
+        Task<NavigationResponse>? back = null;
+        host.Status.NavigationFinished += (_, response) =>
+        {
+            if (response.Route.ToPath() == "Building/b1/Menu")
+                back = host.Root.GoBackAsync(this).AsTask();
+        };
+
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var response = await back!;
+
+        Assert.IsTrue(response.Success, "Expected the page before the one that ended to be found.");
+        Assert.AreEqual(TestRoutes.Login, host.Root.ActualRoute.ToPath(), "Expected the page before to be shown.");
+        Assert.AreSequenceEqual(new[] { "Login", "Building/b1/Menu" }, Paths(host), "Expected both pages to be kept.");
+        Assert.AreEqual(0, host.Root.Journal.CurrentIndex, "Expected the history to be at the page that is shown.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_the_listener_of_an_end_closes_must_not_stay_the_current_entry()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        host.Status.NavigationFinished += (_, _) => (host.Root.LeafNavigator as FakeDialogNavigator)?.CloseByUser();
+
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu/!AddAsset");
+
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu", "Building/b1/Menu/!AddAsset" }, Paths(host), "Expected the page and the dialog that were shown.");
+        Assert.AreEqual(0, host.Root.Journal.CurrentIndex, "Expected the history to move back to the page when the dialog was closed.");
     }
 
     [TestMethod]
@@ -184,6 +236,26 @@ public class NavigationOwnershipTests
 
         Assert.IsInstanceOfType<NavigationDeniedResponse>(response, "Expected the reset to be refused.");
         Assert.AreSequenceEqual(new[] { "Building/b1/Menu", "Login" }, Paths(host), "Expected the page that is shown to be recorded.");
+    }
+
+    [TestMethod]
+    public async Task A_reset_that_is_refused_while_a_push_is_under_way_must_not_clear_the_history()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var creation = new TaskCompletionSource();
+        using var host = CreateHostWithRules(
+            new GatedAuthorizationService(route => route.ToPath().StartsWith("Building/b2") ? rules.Task : null));
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var reset = host.Root.NavigateRouteAsync(this, "Building/b2/Menu", historyMode: HistoryMode.Reset).AsTask();
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == TestRoutes.Login ? creation.Task : null;
+        var push = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+
+        rules.SetResult(false);
+        await reset;
+        creation.SetResult();
+        await push;
+
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu", "Login" }, Paths(host), "Expected a reset that was refused to leave the history.");
     }
 
     [TestMethod]

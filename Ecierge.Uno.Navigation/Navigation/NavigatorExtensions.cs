@@ -809,14 +809,9 @@ public static class NavigatorExtensions
             // Read before the listeners of the end run: one of them can start another navigation, and the pages that it
             // creates are not what this one showed
             var shown = navigation.ReadShown();
-            try
-            {
-                if (announced is not null) navigator.RaiseNavigationCompleted(response);
-            }
-            finally
-            {
-                await navigation.CompleteAsync(response, shown);
-            }
+            // The listeners hear of the end after what was shown waits to be recorded
+            Action? announceEnd = announced is null ? null : () => navigator.RaiseNavigationCompleted(response);
+            await navigation.CompleteAsync(response, shown, announceEnd);
         }
     }
 

@@ -136,13 +136,16 @@ internal sealed class RouteNavigation
     public ValueTask CompleteAsync(NavigationResponse response) => CompleteAsync(response, ReadShown());
 
     /// <summary>
-    /// Marks the end of the navigation, which showed what it read before.
+    /// Marks the end of the navigation, which showed what it read before. What it showed waits to be recorded before the
+    /// listeners of the end hear of it, so that a page that one of them shows comes after it in the history, and one of
+    /// them that goes back finds it there.
     /// </summary>
     /// <param name="response">The outcome of the navigation.</param>
     /// <param name="shown">What was shown when the navigation ended, read with <see cref="ReadShown"/>.</param>
+    /// <param name="announceEnd">Tells the listeners of the end, or <see langword="null"/> if nobody is told.</param>
     /// <returns>A task that completes when the change was announced.</returns>
-    public ValueTask CompleteAsync(NavigationResponse response, ShownRoute shown)
-     => notifier.CompleteAsync(this, root, state, overlap, response, shown);
+    public ValueTask CompleteAsync(NavigationResponse response, ShownRoute shown, Action? announceEnd = null)
+     => notifier.CompleteAsync(this, root, state, overlap, response, shown, announceEnd);
 }
 
 /// <summary>
@@ -325,9 +328,48 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
     /// <param name="overlap">The navigations that overlap.</param>
     /// <param name="response">The outcome of the navigation.</param>
     /// <param name="shown">What the navigation showed when it ended.</param>
+    /// <param name="announceEnd">Tells the listeners of the end, or <see langword="null"/> if nobody is told.</param>
     internal async ValueTask CompleteAsync(
         RouteNavigation navigation,
         Navigator root,
+        RootState state,
+        Overlap overlap,
+        NavigationResponse response,
+        ShownRoute shown,
+        Action? announceEnd
+    )
+    {
+        // Queued before the listeners of the end run: what one of them shows ends after this navigation, and one of them
+        // that goes back records what waits first
+        var isQueued = TryQueuePublication(navigation, state, overlap, response, shown);
+        try
+        {
+            announceEnd?.Invoke();
+        }
+        finally
+        {
+            if (isQueued)
+            {
+                try
+                {
+                    await root.Dispatcher.EnqueueAsync(() => PublishPending(root, state));
+                }
+                catch (Exception ex)
+                {
+                    // Whoever listens to the change must not break the navigation that has already happened
+                    logger.LogError(ex, "Failed to announce the change of the route");
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Ends a navigation and, when it is the last one of those that overlap, queues what has to be recorded and
+    /// announced.
+    /// </summary>
+    /// <returns><see langword="true"/> if something was queued.</returns>
+    private bool TryQueuePublication(
+        RouteNavigation navigation,
         RootState state,
         Overlap overlap,
         NavigationResponse response,
@@ -335,7 +377,7 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
     )
     {
         // Read when the steps ended: the publication can wait for the thread of the user interface while another
-        // navigation changes the page, and a listener of the end can have started one already
+        // navigation changes the page
         var (route, leaf) = shown;
         lock (state)
         {
@@ -344,10 +386,10 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
             // response, route and effect on the history are published instead
             if (response.Success) overlap.Success = (response, navigation.HistoryMode, route, leaf);
             // Navigations that were superseded record and announce nothing
-            if (--overlap.Depth > 0 || overlap != state.Current) return;
+            if (--overlap.Depth > 0 || overlap != state.Current) return false;
 
-            // A navigation that failed decides nothing for the others, such as a reset whose handler of the failure
-            // goes elsewhere: the one that ends last decides for itself then
+            // A navigation that failed decides nothing for the others, such as a reset that fails while another
+            // navigation is under way: the one that ends last decides for itself then
             var historyMode = overlap.HasDecisionFailed ? navigation.HistoryMode : overlap.HistoryMode;
             // A page that was shown meanwhile is not lost when the one that ends last failed
             if (!response.Success && overlap.Success is { } success)
@@ -360,16 +402,7 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
 
             if (historyMode == HistoryMode.Skip && overlap.MustRecordShownRoute) historyMode = HistoryMode.Push;
             state.Pending.Enqueue(new Publication(overlap, response, historyMode, route, leaf));
-        }
-
-        try
-        {
-            await root.Dispatcher.EnqueueAsync(() => PublishPending(root, state));
-        }
-        catch (Exception ex)
-        {
-            // Whoever listens to the change must not break the navigation that has already happened
-            logger.LogError(ex, "Failed to announce the change of the route");
+            return true;
         }
     }
 

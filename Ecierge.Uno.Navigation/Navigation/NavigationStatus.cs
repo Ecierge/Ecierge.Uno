@@ -18,6 +18,9 @@ public interface INavigationStatus
     /// <summary>
     /// Raised when a route has been navigated or the navigation failed.
     /// </summary>
+    /// <remarks>
+    /// A navigation that a listener starts is one of its own: the history gets what the ended one showed first.
+    /// </remarks>
     event EventHandler<NavigationResponse> NavigationFinished;
 
     /// <summary>
