@@ -247,11 +247,15 @@ public sealed class NavigationJournal
     /// </remarks>
     /// <param name="route">The whole route from the root to the page or the dialog.</param>
     /// <param name="mode">What to do with the history, as in <see cref="Record"/>.</param>
-    internal void RecordShown(Routing.Route route, HistoryMode mode)
+    /// <param name="page">
+    /// The route of the page, for the entry below a dialog, when it holds handles that <paramref name="route"/> does not;
+    /// <see langword="null"/> takes <paramref name="route"/> without its dialog.
+    /// </param>
+    internal void RecordShown(Routing.Route route, HistoryMode mode, Routing.Route? page = null)
     {
         if (mode == HistoryMode.Skip) return;
 
-        var page = route.WithoutDialog();
+        page ??= route.WithoutDialog();
         var changes = new List<JournalChangedEventArgs>();
         lock (gate)
         {
