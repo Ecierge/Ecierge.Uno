@@ -76,7 +76,8 @@ public static partial class WindowExtensions
 
     /// <summary>
     /// Opens the page that a link asked for, or the default page of the application when there is no link, the link
-    /// names no page or its page cannot be shown, so that the application never starts empty because of a link.
+    /// names no page or its page cannot be shown, so that the application never starts empty because of a link. A link
+    /// that going back or forward gave up has not failed, and what the user went to stays.
     /// </summary>
     /// <param name="navigator">The root navigator of the window.</param>
     /// <param name="rootSegment">The segment whose default nested segment is the default page.</param>
@@ -94,7 +95,7 @@ public static partial class WindowExtensions
                 if (navigator.TryParseRoute(path, null, out var route))
                 {
                     var response = await navigator.NavigateRouteAsync(initiator, route, HistoryMode.Replace).ConfigureAwait(true);
-                    if (response.Success) return;
+                    if (response is { Success: true } or NavigationSupersededResponse) return;
                 }
             }
             catch (Exception ex)

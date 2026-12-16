@@ -6,6 +6,7 @@ using Ecierge.Uno.Navigation.Tests.Doubles;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 /// <summary>
@@ -406,7 +407,7 @@ public class DeepLinkNavigationTests
 
     /// <summary>
     /// Creates a host with the routes of a start from a link: the default page Home with the page Reports inside it, the
-    /// page Second, a building, and the dialog Wizard with the page Step inside it.
+    /// page Second, a building with the page Menu, and the dialog Wizard with the page Step inside it.
     /// </summary>
     private static NavigationTestHost CreateLaunchHost(Action<IServiceCollection>? configureServices = null)
      => NavigationTestHost.Create(
@@ -417,7 +418,10 @@ public class DeepLinkNavigationTests
                 routes.Register((v, d) => [
                     new NameSegment("Home", v[typeof(PageView)], isDefault: true, nested: [new NameSegment("Reports", v[typeof(PageView)])]),
                     new NameSegment("Second", v[typeof(PageView)]),
-                    new NameSegment(TestRoutes.Building, v[typeof(PageView)], new DataSegment(TestRoutes.BuildingData, d[typeof(Building)])),
+                    new NameSegment(
+                        TestRoutes.Building,
+                        v[typeof(PageView)],
+                        new DataSegment(TestRoutes.BuildingData, d[typeof(Building)], true, new NameSegment("Menu", v[typeof(PageView)]))),
                     new DialogSegment("Wizard", v[typeof(PageView)], nested: [new NameSegment("Step", v[typeof(PageView)])])
                 ]);
             },
@@ -481,6 +485,60 @@ public class DeepLinkNavigationTests
         await StartWithAsync(host, "Home/Reports");
 
         Assert.AreSequenceEqual(new[] { "Home" }, host.Root.Journal.Entries.Select(e => e.Path), "Expected the history to have the page that the application starts with.");
+    }
+
+    /// <summary>
+    /// Keeps what is logged.
+    /// </summary>
+    private sealed class RecordingLogger : ILogger
+    {
+        public List<string> Messages { get; } = new();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+         => Messages.Add(formatter(state, exception));
+    }
+
+    [TestMethod]
+    public async Task A_launch_link_that_the_user_went_back_from_must_not_give_way_to_the_default_page()
+    {
+        var slow = new TaskCompletionSource<Building>();
+        using var host = CreateLaunchHost(services => services.AddSingleton(new BuildingServer { Answer = _ => slow.Task }));
+        // The history has a page to go back to while the building of the link loads
+        host.Root.Journal.Record(host.Root.ParseRoute("Second"), HistoryMode.Push);
+        host.Root.Journal.Record(host.Root.ParseRoute("Home/Reports"), HistoryMode.Push);
+        var start = StartWithAsync(host, "Building/b1/Menu");
+
+        var back = await host.Root.GoBackAsync(this);
+        slow.SetResult(new Building("b1", "Hall"));
+        await start;
+
+        Assert.IsTrue(back.Success, "Expected the previous page to be shown.");
+        Assert.AreEqual("Second", host.Root.ActualRoute.ToPath(), "Expected the page that the user went to to stay.");
+        Assert.AreEqual(0, host.Root.Journal.CurrentIndex, "Expected the history to be where the move went.");
+    }
+
+    [TestMethod]
+    public async Task A_link_that_the_user_went_back_from_must_not_be_logged_as_one_that_could_not_be_opened()
+    {
+        var slow = new TaskCompletionSource<Building>();
+        var server = new BuildingServer { Answer = id => id == "b2" ? slow.Task : Task.FromResult(new Building(id, "Hall")) };
+        using var host = TestRoutes.CreateHost(server, null, options => options with { DeepLinkScheme = "ecierge-console" });
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        await host.Root.NavigateRouteAsync(this, "Login");
+        var source = new RunningSource();
+        var log = new RecordingLogger();
+        new DeepLinkReceiver(source, log).Connect(host.Root, 1);
+        source.Receive("ecierge-console://Building/b2/Menu");
+
+        await host.Root.GoBackAsync(this);
+        slow.SetResult(new Building("b2", "Hall"));
+
+        Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page that the user went to to stay.");
+        Assert.IsEmpty(log.Messages, "Expected no warning about a link that the user left: it did not fail.");
     }
 
     [TestMethod]
