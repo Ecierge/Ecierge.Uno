@@ -882,6 +882,100 @@ public class NavigationDataMapTests
         Assert.AreSame(page.Route.Data[Name], dialog.Route.Data[Name], "Expected a page below the building not to make its handle unfit.");
     }
 
+    private const string ItemName = "ItemInfo";
+
+    [ImplicitKeys(IsEnabled = false)]
+    private sealed record ItemNote(Type ItemType, string ItemId);
+
+    /// <summary>A note is found inside an item, whose handle the loader takes from the data of the route.</summary>
+    private sealed class ItemNoteMap : NavigationDataMap<ItemNote>
+    {
+        public override Task<ItemNote> LoadEntityAsync(string primitive)
+         => throw new InvalidOperationException("A note is found inside an item, so its value alone is not enough.");
+
+        public override Task<ItemNote> LoadEntityAsync(string primitive, INavigationData data)
+        {
+            var item = (INavigationEntity)data[ItemName];
+            return Task.FromResult(new ItemNote(item.EntityType, item.Primitive));
+        }
+
+        protected override string ToPrimitive(ItemNote entity) => "n1";
+    }
+
+    /// <summary>
+    /// Creates a host with two pages of a building that use one name for their data, each with a map of its own, and a
+    /// dialog that edits the note of the item that it is opened over.
+    /// </summary>
+    private NavigationTestHost CreateItemHost()
+     => NavigationTestHost.Create(
+            (views, data, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                data.Register<BuildingMap>();
+                data.Register<RoomMap>();
+                data.Register<ItemNoteMap>();
+                routes.Register((v, d) => [
+                    new NameSegment(
+                        "Building",
+                        v[typeof(PageView)],
+                        new DataSegment(
+                            Name,
+                            d[typeof(Building)],
+                            true,
+                            new NameSegment("Annex", v[typeof(PageView)], new DataSegment(ItemName, d[typeof(Building)])),
+                            new NameSegment("Room", v[typeof(PageView)], new DataSegment(ItemName, d[typeof(Room)])))),
+                    new DialogSegment("EditNote", v[typeof(PageView)], new DataSegment("NoteInfo", d[typeof(ItemNote)]))
+                ]);
+            },
+            services =>
+            {
+                services.AddSingleton(server);
+                services.AddSingleton(new List<string>());
+            });
+
+    [TestMethod]
+    [DataRow("Building/b1/Room/r1", DisplayName = "over the page of a room")]
+    [DataRow("Building/b1/Annex/a1", DisplayName = "over the page of an item of another kind")]
+    [DataRow("Building/b1", DisplayName = "over a page without an item")]
+    public async Task A_dialog_that_is_given_an_item_must_get_its_handle_from_the_map_of_that_kind(string page)
+    {
+        using var host = CreateItemHost();
+        await host.Root.NavigateRouteAsync(this, page);
+        var given = NavigationData.Empty.Add(ItemName, new Room("b1", "r2")).Add("NoteInfo", "n1");
+
+        var response = await host.Root.NavigateDialogSegmentAsync(this, "EditNote", given);
+        var note = await ((NavigationEntity<ItemNote>)host.Root.ActualRoute.Data["NoteInfo"]).GetAsync();
+
+        Assert.IsTrue(response.Success, "Expected the dialog to open.");
+        Assert.AreEqual(new ItemNote(typeof(Room), "r2"), note, "Expected the loader to get the handle of the room that is given.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_is_given_the_value_of_an_item_must_use_the_map_of_the_page_that_the_route_has()
+    {
+        using var host = CreateItemHost();
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Room/r1");
+        var given = NavigationData.Empty.Add(ItemName, "r2").Add("NoteInfo", "n1");
+
+        var response = await host.Root.NavigateDialogSegmentAsync(this, "EditNote", given);
+        var note = await ((NavigationEntity<ItemNote>)host.Root.ActualRoute.Data["NoteInfo"]).GetAsync();
+
+        Assert.IsTrue(response.Success, "Expected the dialog to open.");
+        Assert.AreEqual(new ItemNote(typeof(Room), "r2"), note, "Expected the value to be a room, as the page shows one.");
+    }
+
+    [TestMethod]
+    public async Task A_handle_of_an_item_that_is_made_again_for_a_dialog_must_keep_its_kind()
+    {
+        using var host = CreateItemHost();
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/Room/r1", null, out var page, out _), "Expected the route to be read.");
+
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b2/!EditNote/n1", page.Route.Data, out var dialog, out _), "Expected the route to be read.");
+        var note = await ((NavigationEntity<ItemNote>)dialog.Route.Data["NoteInfo"]).GetAsync();
+
+        Assert.AreEqual(new ItemNote(typeof(Room), "r1"), note, "Expected the item of the other building to stay a room.");
+    }
+
     /// <summary>Counts how many times the map of the buildings is asked for, which is once before every look at a handle.</summary>
     private sealed class CountingServices(IServiceProvider services) : IServiceProvider
     {
