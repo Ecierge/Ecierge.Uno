@@ -142,6 +142,22 @@ public class NavigationDialogTests
     }
 
     [TestMethod]
+    public async Task Going_forward_must_open_a_dialog_without_a_data_segment_with_the_data_that_it_was_opened_with()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var layout = (FakeNavigator)host.Root.ChildNavigator!;
+        await layout.NavigateRouteAsync(this, "!AddAsset", NavigationData.Empty.SetItem("Note", "Boiler"));
+        await host.Root.GoBackAsync(this);
+
+        var response = await host.Root.GoForwardAsync(this);
+
+        Assert.IsTrue(response.Success, "Expected the dialog to open again.");
+        Assert.IsTrue(host.Root.ActualRoute.Data.TryGetValue("Note", out var note), "Expected the route of the dialog to have the data that the dialog was opened with.");
+        Assert.AreEqual("Boiler", note, "Expected the value that the dialog was opened with.");
+    }
+
+    [TestMethod]
     public async Task Closing_the_dialog_with_its_own_buttons_must_move_the_history_back()
     {
         var (host, _) = await OpenMenuWithDialog(true);
