@@ -9,11 +9,28 @@ using Microsoft.UI.Dispatching;
 /// </summary>
 internal sealed class ImmediateDispatcher : INavigationDispatcher
 {
-    public bool HasThreadAccess => true;
+    /// <summary>
+    /// Gets or sets whether the calling code runs on the thread of the dispatcher. A test sets it to
+    /// <see langword="false"/> to play code that runs on another thread.
+    /// </summary>
+    public bool HasThreadAccess { get; set; } = true;
+
+    /// <summary>
+    /// Gets the exceptions of the queued actions. On the thread of the user interface nobody catches them.
+    /// </summary>
+    public List<Exception> Unhandled { get; } = new();
 
     public bool TryEnqueue(DispatcherQueuePriority priority, Action action)
     {
-        action();
+        try
+        {
+            action();
+        }
+        catch (Exception ex)
+        {
+            Unhandled.Add(ex);
+        }
+
         return true;
     }
 

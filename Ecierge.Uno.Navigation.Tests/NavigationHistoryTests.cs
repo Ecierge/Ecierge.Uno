@@ -231,9 +231,12 @@ public class NavigationHistoryTests
     }
 
     [TestMethod]
-    public async Task A_listener_of_the_start_that_fails_must_not_leave_the_navigation_open()
+    [DataRow(false, DisplayName = "on the thread of the user interface")]
+    [DataRow(true, DisplayName = "off the thread of the user interface")]
+    public async Task A_listener_of_the_start_that_fails_must_not_leave_the_navigation_open(bool isCalledFromAnotherThread)
     {
         using var host = CreateHost();
+        host.Services.GetRequiredService<ImmediateDispatcher>().HasThreadAccess = !isCalledFromAnotherThread;
         EventHandler<Routing.Route> failing = (_, _) => throw new InvalidOperationException("The listener failed.");
         host.Root.NavigationStatus.NavigationStarted += failing;
 
@@ -250,9 +253,12 @@ public class NavigationHistoryTests
     }
 
     [TestMethod]
-    public async Task A_listener_of_the_end_that_fails_must_not_leave_the_navigation_open()
+    [DataRow(false, DisplayName = "on the thread of the user interface")]
+    [DataRow(true, DisplayName = "off the thread of the user interface")]
+    public async Task A_listener_of_the_end_that_fails_must_not_leave_the_navigation_open(bool isCalledFromAnotherThread)
     {
         using var host = CreateHost();
+        host.Services.GetRequiredService<ImmediateDispatcher>().HasThreadAccess = !isCalledFromAnotherThread;
         EventHandler<NavigationResponse> failing = (_, _) => throw new InvalidOperationException("The listener failed.");
         host.Root.NavigationStatus.NavigationFinished += failing;
 

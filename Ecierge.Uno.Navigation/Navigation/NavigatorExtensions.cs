@@ -465,7 +465,7 @@ public static class NavigatorExtensions
                     do
                     {
                         loading = entity.LoadAsync();
-                        navigator.RaiseEntityLoading(entity, loading);
+                        await navigator.RaiseEntityLoading(entity, loading);
                         // Not thrown here: a failure counts only when nothing replaced the attempt
                         await loading.ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
                     }
@@ -794,7 +794,7 @@ public static class NavigatorExtensions
         {
             // Inside the try, so that a listener that fails does not leave the navigation open: an open navigation
             // keeps the history and the announcements of every route after it waiting for it
-            if (announced is not null) navigator.RaiseNavigationStarted(announced);
+            if (announced is not null) await navigator.RaiseNavigationStarted(announced);
             response = await steps(navigation);
             return response;
         }
@@ -810,7 +810,7 @@ public static class NavigatorExtensions
             // creates are not what this one showed
             var shown = navigation.ReadShown();
             // The listeners hear of the end after what was shown waits to be recorded
-            Action? announceEnd = announced is null ? null : () => navigator.RaiseNavigationCompleted(response);
+            Func<ValueTask>? announceEnd = announced is null ? null : () => navigator.RaiseNavigationCompleted(response);
             await navigation.CompleteAsync(response, shown, announceEnd);
         }
     }
