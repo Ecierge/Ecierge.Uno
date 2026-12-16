@@ -71,4 +71,15 @@
     <!--<PackageReference Include="Uno.WinUI.Runtime.WebAssembly" VersionOverride="6.5.237" ExcludeAssets="all" PrivateAssets="all" />-->
   </ItemGroup>
 
+  <!--
+    Uno applies the XAML namespace ios to Mac Catalyst too, but Uno.Toolkit has no NativeFramePresenter for it, which a template of that namespace uses.
+    The items of the packages of Uno come after the body of the project, so only a target can change them.
+  -->
+  <Target Name="ExcludeIosXamlNamespaceOnMacCatalyst" BeforeTargets="_FillSourceGeneratorItemGroups" Condition="'$(TargetFramework)' == '$(DotNetVersion)-maccatalyst'">
+    <ItemGroup>
+      <IncludeXamlNamespaces Remove="ios" />
+      <ExcludeXamlNamespaces Include="ios" />
+    </ItemGroup>
+  </Target>
+
 </Project>
