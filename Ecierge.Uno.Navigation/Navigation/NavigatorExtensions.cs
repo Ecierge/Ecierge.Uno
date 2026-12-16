@@ -584,11 +584,14 @@ public static class NavigatorExtensions
             return isReplaced ? Superseded() : null;
         }
 
+        // The same for the request of a step, which asks it again after the rules and on the thread of the user interface
+        bool HasLeft() => Left() is not null;
+
         // Empties the region of a page, which shows pages that the route does not have. The response when nobody waits
         // for the rest of the route any more or the region cannot be emptied, or null
         async ValueTask<NavigationResponse?> EmptyRegionAsync(Navigator region, string action)
         {
-            switch (await TryEmptyAsync(region, () => Left() is not null))
+            switch (await TryEmptyAsync(region, HasLeft))
             {
                 case null:
                     return Left() ?? Superseded();
@@ -717,7 +720,6 @@ public static class NavigatorExtensions
                                 Superseded = navigation.Superseded,
                                 Order = navigation.Order,
                                 IsLeft = HasLeft,
-                                OpenedOver = OpenedOver,
                                 DataStep = stepIndex + 1 < route.Segments.Length ? route.Segments[stepIndex + 1] as DataSegmentInstance : null
                             }
                         );
