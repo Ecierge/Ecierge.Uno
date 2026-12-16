@@ -66,9 +66,14 @@ internal sealed class FakeBrowserHistory : IBrowserHistory
     /// <summary>Gets or sets a value that makes the browser leave the moves it is asked for unanswered.</summary>
     public bool IgnoresMoves { get; set; }
 
+    /// <summary>Gets or sets a value that makes the browser throw when it is asked to move.</summary>
+    public bool RefusesMoves { get; set; }
+
     /// <inheritdoc />
     public void Go(int delta)
     {
+        if (RefusesMoves) throw new InvalidOperationException("The browser refused to move");
+
         lock (gate)
         {
             if (!IgnoresMoves) pending.Enqueue(() => MoveBy(delta));

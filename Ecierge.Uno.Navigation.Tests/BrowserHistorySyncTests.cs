@@ -179,10 +179,13 @@ public class BrowserHistorySyncTests
         Assert.AreEqual("/A", browser.Paths[browser.Index], "Expected the browser to stay where the user moved it.");
     }
 
+    // The browser leaves the move unanswered, or throws when it is asked to make it
     [TestMethod]
-    public async Task A_move_that_the_browser_does_not_answer_must_not_hold_the_page_back_for_ever()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task A_move_that_the_browser_does_not_answer_must_not_hold_the_page_back_for_ever(bool isRefused)
     {
-        var browser = new FakeBrowserHistory { IgnoresMoves = true };
+        var browser = new FakeBrowserHistory { IgnoresMoves = !isRefused, RefusesMoves = isRefused };
         using var sync = new BrowserHistorySync(journal, browser, new NavigationOptions(), navigation, NullLogger.Instance)
         {
             MoveTimeout = TimeSpan.FromMilliseconds(20)
@@ -339,6 +342,20 @@ public class BrowserHistorySyncTests
         Assert.AreEqual(2, journal.CurrentIndex, "Expected the journal to stay at the page that is shown.");
         Assert.AreEqual(2, browser.Index, "Expected the browser to return to the page that is shown, as when the page is refused.");
         Assert.ContainsSingle(navigation.Shown, "Expected the return not to be taken for a new move.");
+    }
+
+    [TestMethod]
+    public async Task A_browser_that_refuses_to_return_must_not_keep_the_current_page_from_being_shown_again()
+    {
+        var browser = new FakeBrowserHistory { RefusesMoves = true };
+        using var sync = Start(browser);
+        Visit("A", "B", "C");
+        navigation.CanShowEntry = _ => false;
+
+        browser.UserGoes(-1);
+        await sync.HandlePopAsync(browser.TakeNextPop());
+
+        Assert.AreSequenceEqual(new[] { "C" }, navigation.Restored, "Expected the page that was left halfway to be shown again.");
     }
 
     [TestMethod]
