@@ -318,6 +318,42 @@ public sealed class GroupedComboBoxTests
     }
 
     [TestMethod]
+    public async Task Items_added_and_removed_while_open_must_be_reflected_in_the_drop_down()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync();
+        await page.SetDropDownOpenAsync(true);
+        var removed = page.Floors[0];
+        var added = new Floor("East", "E2");
+
+        page.Groups[1].Add(added);
+        page.Groups[0].Remove(removed);
+        await UIHelper.WaitForIdle();
+
+        Assert.IsTrue(page.Box.IsDropDownOpen, "Changing the items closed the drop-down.");
+        var texts = TextsOf(page);
+        Assert.Contains("E2", texts);
+        Assert.DoesNotContain("N1", texts);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Removing_the_selected_item_must_clear_the_selection_and_its_display(bool isEditable)
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable);
+        var selected = page.Floors[0];
+        page.Box.SelectedItem = selected;
+        await UIHelper.WaitForIdle();
+
+        page.Groups[0].Remove(selected);
+        await UIHelper.WaitForIdle();
+
+        Assert.IsNull(page.Box.SelectedItem, "The removed item is still selected.");
+        Assert.AreEqual(string.Empty, page.DisplayedText(), "The removed item's text is still displayed.");
+        Assert.IsTrue(page.IsPlaceholderShown(), "The placeholder did not return after removing the selection.");
+    }
+
+    [TestMethod]
     public async Task Clicking_the_field_of_a_box_that_is_not_editable_must_open_the_drop_down()
     {
         var pointer = TestInput.RequirePointer();
