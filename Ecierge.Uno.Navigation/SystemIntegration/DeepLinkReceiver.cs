@@ -127,7 +127,8 @@ internal sealed class DeepLinkReceiver
             var response = await root.Dispatcher.EnqueueAsync(async ValueTask<NavigationResponse?> () =>
                 IsConnected(root) ? await root.NavigateToLinkAsync(source, link).ConfigureAwait(true) : null
             ).ConfigureAwait(true);
-            if (response is not { Success: true }) logger.LogWarning("The link {Link} could not be opened", link);
+            // A link that going back or forward gave up has not failed
+            if (response is not ({ Success: true } or NavigationSupersededResponse)) logger.LogWarning("The link {Link} could not be opened", link);
         }
         catch (Exception ex)
         {
