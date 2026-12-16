@@ -255,7 +255,7 @@ public abstract class Navigator
             case DialogSegmentNavigationRequest dialogRequest:
                 route = dialogRequest.DataStep is { } value
                     ? parentRoute.Add(value.DataSegment, value.Primitive, value.Data, request.Route.Data)
-                    : parentRoute.Add(dialogRequest.Segment);
+                    : parentRoute.Add(dialogRequest.Segment, request.Route.Data);
                 break;
             default:
                 throw new NotSupportedException("Unsupported request type");
