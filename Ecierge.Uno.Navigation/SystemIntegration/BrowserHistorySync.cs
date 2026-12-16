@@ -263,7 +263,7 @@ internal sealed class BrowserHistorySync : IDisposable
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Failed to follow the browser to {Uri}", e.Uri);
+            logger.LogError(ex, "Failed to follow the browser to {Uri}", e.Uri.WithoutSecrets());
         }
 #pragma warning restore CA1031 // Do not catch general exception types
     }
@@ -332,7 +332,7 @@ internal sealed class BrowserHistorySync : IDisposable
         followed = journal.Current is { } left ? new(left, null) : null;
         if (DeepLinkMapper.ToRoutePath(e.Uri, options) is not { } routePath)
         {
-            logger.LogDebug("The address {Uri} is not a page of the application", e.Uri);
+            logger.LogDebug("The address {Uri} is not a page of the application", e.Uri.WithoutSecrets());
             await navigation.GiveUpAsync().ConfigureAwait(true);
             if (IsLatest()) await RestoreAsync(IsLatest).ConfigureAwait(true);
             return;

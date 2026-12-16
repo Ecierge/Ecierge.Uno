@@ -3,6 +3,7 @@ namespace Ecierge.Uno.Navigation.Tests;
 using Ecierge.Uno.Navigation;
 using Ecierge.Uno.Navigation.Tests.Doubles;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 /// <summary>
@@ -21,8 +22,8 @@ public class BrowserHistorySyncTests
 
     private static Routing.Route RouteOf(string name) => Routing.Route.Empty.Add(new NameSegment(name));
 
-    private BrowserHistorySync Start(FakeBrowserHistory browser, NavigationOptions? options = null)
-     => new(journal, browser, options ?? new NavigationOptions(), navigation, NullLogger.Instance);
+    private BrowserHistorySync Start(FakeBrowserHistory browser, NavigationOptions? options = null, ILogger? logger = null)
+     => new(journal, browser, options ?? new NavigationOptions(), navigation, logger ?? NullLogger.Instance);
 
     private void Visit(params string[] names)
     {
@@ -474,6 +475,25 @@ public class BrowserHistorySyncTests
         Assert.IsEmpty(navigation.Shown, "Expected the root of the site, which names no page, not to be opened.");
         Assert.AreEqual(0, journal.CurrentIndex, "Expected the journal not to move.");
         Assert.AreSequenceEqual(new[] { "/A" }, browser.Paths[^1..], "Expected the address bar to show the page that is shown again.");
+    }
+
+    [TestMethod]
+    public void A_received_address_must_be_logged_without_its_secrets()
+    {
+        var log = new RecordingLogger();
+        var browser = new FakeBrowserHistory(("/?code=secret#id_token=secret", null));
+        using var sync = Start(browser, logger: log);
+        Visit("A");
+        navigation.GivingUp = () => throw new InvalidOperationException("The navigations cannot be given up");
+
+        browser.UserGoes(-1);
+        browser.DeliverPops();
+
+        Assert.AreSequenceEqual(
+            new[] { "The address https://example.com/ is not a page of the application", "Failed to follow the browser to https://example.com/" },
+            log.Messages,
+            "Expected the address to be named without what can hold a secret."
+        );
     }
 
     [TestMethod]

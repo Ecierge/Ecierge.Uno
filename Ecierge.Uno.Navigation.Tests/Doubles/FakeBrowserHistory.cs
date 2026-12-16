@@ -230,9 +230,13 @@ internal sealed class FakeHistoryNavigation(NavigationJournal journal) : IHistor
         return ValueTask.FromResult(Restoring);
     }
 
+    /// <summary>Gets or sets what happens when the navigations under way are given up, to make that fail.</summary>
+    public Action? GivingUp { get; set; }
+
     /// <inheritdoc />
     public ValueTask GiveUpAsync()
     {
+        GivingUp?.Invoke();
         Supersede();
         return ValueTask.CompletedTask;
     }
