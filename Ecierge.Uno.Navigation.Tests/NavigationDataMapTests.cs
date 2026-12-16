@@ -994,6 +994,34 @@ public class NavigationDataMapTests
         Assert.AreEqual(new ItemNote(typeof(Room), "r1"), note, "Expected the item of the other building to stay a room.");
     }
 
+    [TestMethod]
+    [DataRow("Annex", "Room", typeof(Room), DisplayName = "a room after an item of another kind")]
+    [DataRow("Room", "Annex", typeof(Building), DisplayName = "an item of another kind after a room")]
+    public async Task A_handle_must_not_be_reused_under_a_parent_of_another_kind_with_the_same_value(string before, string now, Type kind)
+    {
+        using var host = CreateItemHost();
+        Assert.IsTrue(host.Root.TryResolveRoute($"Building/b1/{before}/x/!EditNote/n1", null, out var first, out _), "Expected the route to be read.");
+
+        Assert.IsTrue(host.Root.TryResolveRoute($"Building/b1/{now}/x/!EditNote/n1", first.Route.Data, out var second, out _), "Expected the route to be read.");
+        var note = await ((NavigationEntity<ItemNote>)second.Route.Data["NoteInfo"]).GetAsync();
+
+        Assert.AreEqual(new ItemNote(kind, "x"), note, "Expected the loader to get the handle of the item that the route names.");
+    }
+
+    [TestMethod]
+    public void A_step_that_carries_its_task_must_not_lose_it_to_a_handle_of_another_kind()
+    {
+        using var host = CreateItemHost();
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/Annex/x", null, out var annex, out _), "Expected the route to be read.");
+        var building = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["Building"].DataSegment!;
+        var task = Task.FromResult(new Room("b1", "x"));
+        var route = new Routing.Route().Add(building, "b1").Add(building["Room"].DataSegment!, "x", task, annex.Route.Data);
+
+        var handles = route.WithEntityHandles(host.Services);
+
+        Assert.AreSame(task, ((INavigationEntity)handles.Data[ItemName]).LoadTask, "Expected the room to be loaded by the task of the step.");
+    }
+
     /// <summary>Counts how many times the map of the buildings is asked for, which is once before every look at a handle.</summary>
     private sealed class CountingServices(IServiceProvider services) : IServiceProvider
     {
