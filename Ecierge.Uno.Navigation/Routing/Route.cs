@@ -113,6 +113,14 @@ public record Route
     public INavigationData Data { get; init; }
 
     /// <summary>
+    /// Gets the data that the caller gave when the route was read from a text or built from a segment; empty for any
+    /// other route. <see cref="Data"/> also holds what the route took from the pages above it, and a dialog replaces
+    /// that with what the pages that it is opened over hold. What the caller gave stays, also when it is the very value
+    /// that a page above holds.
+    /// </summary>
+    internal INavigationData Given { get; init; } = NavigationData.Empty;
+
+    /// <summary>
     /// Gets the step at the index.
     /// </summary>
     /// <param name="index">The index of the step.</param>
