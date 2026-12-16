@@ -433,12 +433,24 @@ internal sealed class BrowserHistorySync : IDisposable
     /// <summary>
     /// The browser stands at an entry whose address the application did not open, so the address bar would lie about
     /// the page, and the entries of the journal cannot be measured from there. The journal starts again with the page
-    /// that is shown, which takes the place of that entry.
+    /// that is shown, which takes the place of that entry. A listener of the journal that fails is logged here: the
+    /// timeout of a move has nobody to throw it to, and the page that is restored afterwards must still be shown.
     /// </summary>
     private void RestoreAddress()
     {
         _ = StopFollowing();
-        if (journal.Current is { } current) journal.RecordShown(current.Route, HistoryMode.Reset);
+        if (journal.Current is not { } current) return;
+
+#pragma warning disable CA1031 // Do not catch general exception types
+        try
+        {
+            journal.RecordShown(current.Route, HistoryMode.Reset);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to start the history anew at the page {Path}", current.Path);
+        }
+#pragma warning restore CA1031 // Do not catch general exception types
     }
 
     private bool TryFindEntry(string? token, out JournalEntry entry)

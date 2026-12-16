@@ -199,6 +199,50 @@ public class BrowserHistorySyncTests
         Assert.AreEqual("C", Assert.ContainsSingle(journal.Entries, "Expected the journal to start anew where the browser is.").Path, "Expected the page that is shown.");
     }
 
+    // A listener of the application that fails when the history starts anew, as it does when the address is restored
+    private void FailWhenTheHistoryStartsAnew()
+     => journal.Changed += (_, e) =>
+        {
+            if (e.Change == JournalChange.Cleared) throw new InvalidOperationException("The listener failed");
+        };
+
+    [TestMethod]
+    public void A_listener_that_throws_when_an_unanswered_move_is_given_up_must_not_fail_where_nobody_catches_it()
+    {
+        var browser = new FakeBrowserHistory { IgnoresMoves = true };
+        var thread = new QueuedSynchronizationContext();
+        using var sync = new BrowserHistorySync(journal, browser, new NavigationOptions(), navigation, NullLogger.Instance)
+        {
+            MoveTimeout = TimeSpan.FromMilliseconds(20)
+        };
+        Visit("A", "B");
+        FailWhenTheHistoryStartsAnew();
+
+        thread.Run(() => journal.Move(-1));
+        var isGivenUp = thread.TryRunNext(TimeSpan.FromSeconds(5), TestContext.CancellationToken);
+        while (thread.TryRunNext(TimeSpan.Zero, TestContext.CancellationToken)) { }
+
+        Assert.IsTrue(isGivenUp, "Expected the move to be given up.");
+        Assert.IsEmpty(thread.Unhandled, "Expected the failure of the listener not to leave the timeout, which nobody waits for.");
+        Assert.AreSequenceEqual(new[] { "/A", "/A" }, browser.Paths, "Expected the page to take the place of the entry where the browser stayed.");
+    }
+
+    [TestMethod]
+    public void A_listener_that_throws_while_the_address_is_restored_must_not_keep_the_page_from_being_shown_again()
+    {
+        var browser = new FakeBrowserHistory(("/Building/b1/Assets", null));
+        using var sync = Start(browser);
+        Visit("A");
+        navigation.CanShowPath = _ => false;
+        FailWhenTheHistoryStartsAnew();
+
+        browser.UserGoes(-1);
+        browser.DeliverPops();
+
+        Assert.AreSequenceEqual(new[] { "A" }, navigation.Restored, "Expected the page that was left halfway to be shown again.");
+        Assert.AreEqual("/A", browser.Paths[browser.Index], "Expected the address of the page that is shown.");
+    }
+
     [TestMethod]
     public void A_restored_address_must_start_the_journal_again_with_the_page_that_is_shown()
     {
