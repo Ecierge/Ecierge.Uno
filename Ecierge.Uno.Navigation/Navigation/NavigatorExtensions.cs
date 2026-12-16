@@ -781,6 +781,9 @@ public static class NavigatorExtensions
                     return Failed($"The page '{start.Route.ToPath()}' has no region to show '{tail[0].Segment.Name}'");
 
                 var data = changed == 0 ? target.Data : target.Data.SharedWith(chain[changed - 1].Route, tail);
+                // What the caller gave a dialog stays over what the pages that stay hold, as when the dialog was opened,
+                // so the handles that were made with it are kept. Pages that are shown again keep their own values
+                if (tail is [{ IsDialog: true }, ..]) data = data.Union(target.Given);
                 return await NavigateSegmentsAsync(navigation, start, initiator, new Routing.Route(tail, data) { Given = target.Given }, historyMode, mode);
             }
 

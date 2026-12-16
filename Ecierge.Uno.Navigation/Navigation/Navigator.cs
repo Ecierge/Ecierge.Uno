@@ -261,7 +261,10 @@ public abstract class Navigator
                 throw new NotSupportedException("Unsupported request type");
         }
 
-        this.Route = route;
+        // The history records this route, and opens a dialog of it again with what the caller gave for it. A page that
+        // is requested inside the dialog later has no say in what the dialog got
+        var isInDialog = parentRoute.Segments.Any(step => step.IsDialog);
+        this.Route = route with { Given = isInDialog ? parentRoute.Given : request.Route.Given };
     }
 
 
