@@ -374,11 +374,11 @@ public class DeepLinkNavigationTests
         await Assert.ThrowsExactlyAsync<ArgumentNullException>(async () => await host.Root.NavigateToLinkAsync(this, null!), "Expected a missing link to be refused.");
     }
 
-    [TestMethod]
-    public async Task A_link_to_a_dialog_of_the_entity_of_a_page_that_stays_must_share_its_handle()
-    {
-        var server = new BuildingServer();
-        using var host = NavigationTestHost.Create(
+    /// <summary>
+    /// Creates a host with a building that has the pages Menu and Assets, and the dialog that edits a building.
+    /// </summary>
+    private static NavigationTestHost CreateBuildingDialogHost(BuildingServer server, Action<IServiceCollection>? configureServices = null)
+     => NavigationTestHost.Create(
             (views, data, routes) =>
             {
                 views.Register(new ViewMap<PageView>());
@@ -387,12 +387,82 @@ public class DeepLinkNavigationTests
                     new NameSegment(
                         TestRoutes.Building,
                         v[typeof(PageView)],
-                        new DataSegment(TestRoutes.BuildingData, d[typeof(Building)], true, new NameSegment("Menu", v[typeof(PageView)]))),
+                        new DataSegment(
+                            TestRoutes.BuildingData,
+                            d[typeof(Building)],
+                            true,
+                            new NameSegment("Menu", v[typeof(PageView)]),
+                            new NameSegment("Assets", v[typeof(PageView)]))),
                     new DialogSegment("EditBuilding", v[typeof(PageView)], new DataSegment(TestRoutes.BuildingData, d[typeof(Building)]))
                 ]);
             },
-            services => services.AddSingleton(server),
+            services =>
+            {
+                services.AddSingleton(server);
+                configureServices?.Invoke(services);
+            },
             options => options with { DeepLinkScheme = "ecierge-console" });
+
+    [TestMethod]
+    public async Task A_link_from_a_dialog_of_another_building_must_ask_the_rules_about_the_building_of_the_page_that_stays()
+    {
+        var server = new BuildingServer();
+        // The user may see the pages of the building b1 only, and may open the dialog of any building
+        using var host = CreateBuildingDialogHost(server, services =>
+        {
+            services.RemoveAll<IAuthorizationService>();
+            services.AddSingleton<IAuthorizationService>(new PredicateAuthorizationService(route =>
+                route.Segments.Any(step => step.IsDialog)
+                || route.Data[TestRoutes.BuildingData] is INavigationEntity { Primitive: "b1" }
+            ));
+        });
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu/!EditBuilding/b2");
+        var held = host.Root.Route.Data[TestRoutes.BuildingData];
+
+        var response = await host.Root.NavigateToLinkAsync(this, new Uri("ecierge-console://Building/b1/Assets"));
+
+        Assert.IsTrue(response.Success, "Expected the rules to be asked about the building of the page that stays, not about the one of the dialog.");
+        Assert.AreEqual("Building/b1/Assets", host.Root.ActualRoute.ToPath(), "Expected the page of the link to take the place of the dialog and of the page below it.");
+        Assert.AreSame(held, host.Root.ActualRoute.Data[TestRoutes.BuildingData], "Expected the page of the link to share the handle of the building.");
+    }
+
+    [TestMethod]
+    public async Task A_link_to_a_dialog_of_another_value_must_ask_the_rules_about_that_value()
+    {
+        var asked = new List<object>();
+        using var host = NavigationTestHost.Create(
+            (views, _, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                routes.Register((v, _) => [
+                    new NameSegment("Item", v[typeof(PageView)], new DataSegment("ItemId", null, true, new NameSegment("Menu", v[typeof(PageView)]))),
+                    new DialogSegment("Edit", v[typeof(PageView)], new DataSegment("ItemId", null))
+                ]);
+            },
+            services =>
+            {
+                services.RemoveAll<IAuthorizationService>();
+                services.AddSingleton<IAuthorizationService>(new PredicateAuthorizationService(route =>
+                {
+                    asked.Add(route.Data["ItemId"]);
+                    return true;
+                }));
+            },
+            options => options with { DeepLinkScheme = "ecierge-console" });
+        await host.Root.NavigateRouteAsync(this, "Item/a/Menu/!Edit/c");
+        asked.Clear();
+
+        var response = await host.Root.NavigateToLinkAsync(this, new Uri("ecierge-console://Item/a/Menu/!Edit/b"));
+
+        Assert.IsTrue(response.Success, "Expected the dialog of the link to open.");
+        Assert.AreSequenceEqual(new object[] { "b" }, asked.Distinct(), "Expected the rules to be asked about the value of the dialog of the link only.");
+    }
+
+    [TestMethod]
+    public async Task A_link_to_a_dialog_of_the_entity_of_a_page_that_stays_must_share_its_handle()
+    {
+        var server = new BuildingServer();
+        using var host = CreateBuildingDialogHost(server);
         await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
         var held = (INavigationEntity)host.Root.ActualRoute.Data[TestRoutes.BuildingData];
         await held.LoadTask;
