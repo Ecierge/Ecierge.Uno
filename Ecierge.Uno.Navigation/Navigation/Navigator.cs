@@ -361,7 +361,7 @@ public abstract class Navigator
         try
         {
             var queued = request;
-            (result, page) = await Dispatcher.EnqueueAsync(() => ShowPageAsync(queued, attempt, restoreScopedInstances));
+            (result, page) = await Dispatcher.EnqueueAsync(() => ShowPageAsync(queued, attempt));
         }
         catch
         {
@@ -442,12 +442,10 @@ public abstract class Navigator
     /// </summary>
     /// <param name="request">The request to navigate.</param>
     /// <param name="attempt">The navigation of the request in this region.</param>
-    /// <param name="putBack">Puts back the state from before the page.</param>
     /// <returns>The result, and the navigation whose page the region shows then.</returns>
     private async ValueTask<(NavigationResult Result, NavigationAttempts.Attempt Page)> ShowPageAsync(
         NavigationRequest request,
-        NavigationAttempts.Attempt attempt,
-        Action putBack
+        NavigationAttempts.Attempt attempt
     )
     {
         if (request.Superseded.IsCancellationRequested || attempts.IsOvertaken(attempt)) return (SupersededResult(), attempts.Page);
@@ -469,7 +467,7 @@ public abstract class Navigator
         // nothing in the region
         if (request.Superseded.IsCancellationRequested && attempts.IsOvertaken(attempt)) return (SupersededResult(), attempts.Page);
 
-        attempts.Succeed(attempt, putBack, RemovesPage);
+        attempts.Succeed(attempt, RemovesPage);
         return (result, attempt);
     }
 
