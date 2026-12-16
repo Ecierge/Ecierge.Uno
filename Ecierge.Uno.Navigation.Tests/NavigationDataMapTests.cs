@@ -386,6 +386,59 @@ public class NavigationDataMapTests
     }
 
     [TestMethod]
+    [DataRow(false, DisplayName = "the dialog")]
+    [DataRow(true, DisplayName = "a page that was shown inside the dialog later")]
+    public async Task The_history_must_open_a_dialog_again_with_the_building_that_it_was_given(bool isPageInside)
+    {
+        using var host = CreateRoomHost([]);
+        await host.Root.NavigateRouteAsync(this, "Building/b1");
+        await host.Root.NavigateRouteAsync(this, "!EditRoom/r1", DataWith(Map.CreateEntity("b2")));
+        var room = (NavigationEntity<Room>)host.Root.ActualRoute.Data[RoomName];
+        await room.GetAsync();
+        if (isPageInside) await host.Root.LeafNavigator.NavigateRouteAsync(this, "Photos");
+        var steps = isPageInside ? 2 : 1;
+        await host.Root.GoBackAsync(this, steps);
+
+        var response = await host.Root.GoForwardAsync(this, steps);
+        var reopened = (NavigationEntity<Room>)host.Root.ActualRoute.Data[RoomName];
+
+        Assert.IsTrue(response.Success, "Expected the dialog to open again.");
+        Assert.AreEqual("b2", (await reopened.GetAsync()).BuildingId, "Expected the building that was given and not the one that is shown.");
+        Assert.AreSame(room, reopened, "Expected the history to keep the handle of the room, so that it is not requested again.");
+    }
+
+    [TestMethod]
+    public async Task The_history_must_give_a_dialog_its_given_building_also_when_it_shows_the_page_below_it_again()
+    {
+        using var host = CreateRoomHost([]);
+        await host.Root.NavigateRouteAsync(this, "Building/b1");
+        await host.Root.NavigateRouteAsync(this, "!EditRoom/r1", DataWith(Map.CreateEntity("b2")));
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Wing/w1"));
+
+        var response = await host.Root.GoBackAsync(this);
+        var room = await ((NavigationEntity<Room>)host.Root.ActualRoute.Data[RoomName]).GetAsync();
+
+        Assert.IsTrue(response.Success, "Expected the dialog to open again.");
+        Assert.AreEqual("b2", room.BuildingId, "Expected the building that was given and not the one that is shown.");
+    }
+
+    [TestMethod]
+    public async Task The_history_must_not_give_a_dialog_what_a_page_inside_it_was_given_later()
+    {
+        using var host = CreateRoomHost([]);
+        await host.Root.NavigateRouteAsync(this, "Building/b1");
+        await host.Root.NavigateRouteAsync(this, "!EditRoom/r1");
+        await host.Root.LeafNavigator.NavigateRouteAsync(this, "Photos", DataWith(Map.CreateEntity("b2")));
+        await host.Root.GoBackAsync(this, 2);
+
+        var response = await host.Root.GoForwardAsync(this, 2);
+        var room = await ((NavigationEntity<Room>)host.Root.ActualRoute.Data[RoomName]).GetAsync();
+
+        Assert.IsTrue(response.Success, "Expected the dialog to open again.");
+        Assert.AreEqual("b1", room.BuildingId, "Expected the building that the dialog was opened over.");
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task A_handle_made_outside_the_pages_must_be_made_again_inside_a_parent(bool asRouteData)
