@@ -134,6 +134,21 @@ public class DeepLinkMapperTests
     }
 
     [TestMethod]
+    [DataRow("ecierge-console://user:secret@Building/b1")]
+    [DataRow("ecierge-console://user@Building/b1")]
+    [DataRow("ecierge-console://:secret@Building/b1")]
+    public void A_link_of_the_custom_scheme_with_a_user_in_it_must_name_no_page(string link)
+    {
+        Assert.IsNull(Map(link), "Expected the user and the password not to be read as a part of the name of the first segment.");
+    }
+
+    [TestMethod]
+    public void An_at_sign_after_the_first_segment_must_stay_a_part_of_the_value()
+    {
+        Assert.AreEqual("Building/user@example.com", Map("ecierge-console://Building/user@example.com"), "Expected only what stands before a host to be taken for a user.");
+    }
+
+    [TestMethod]
     [DataRow("ecierge-console:Building/3f2a?code=secret#secret", "ecierge-console:Building/3f2a")]
     [DataRow("com.example.auth://user:secret@callback/signed?code=secret", "com.example.auth://callback/signed")]
     [DataRow("ftp://user:secret@example.com/a?code=secret", "ftp://example.com/a")]

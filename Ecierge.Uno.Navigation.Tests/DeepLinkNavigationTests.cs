@@ -600,6 +600,19 @@ public class DeepLinkNavigationTests
     }
 
     [TestMethod]
+    public async Task The_failure_of_a_link_with_a_password_in_it_must_not_hold_the_password()
+    {
+        using var host = CreateHost();
+
+        var response = await host.Root.NavigateToLinkAsync(this, new Uri("ecierge-console://user:secret@Building/b1"));
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected a failure.");
+        Assert.AreEqual("'ecierge-console://building/b1' is not a link to a page of the application", Assert.ContainsSingle(failed.Errors), "Expected the reason, which applications log, to name the link without its user and password.");
+        Assert.IsNull(failed.Error, "Expected the route of the link not to be read, because its exception would name the password.");
+        Assert.IsEmpty(host.Root.Requests, "Expected no navigation.");
+    }
+
+    [TestMethod]
     public void A_link_that_waits_for_the_thread_of_its_window_must_not_be_opened_by_a_navigator_that_was_removed()
     {
         var source = new RunningSource();
