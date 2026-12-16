@@ -256,10 +256,12 @@ public sealed class NavigationJournal
         if (mode == HistoryMode.Skip) return;
 
         page ??= route.WithoutDialog();
+        var hasDialog = page.Segments.Length < route.Segments.Length;
+        // The entry of the page can be dropped, so the entry of the dialog keeps the handles of the page too
+        if (hasDialog) route = route.WithHandlesOfPage(page);
         var changes = new List<JournalChangedEventArgs>();
         lock (gate)
         {
-            var hasDialog = page.Segments.Length < route.Segments.Length;
             if (hasDialog && !page.Segments.IsEmpty && (mode == HistoryMode.Reset || !HasPageBefore(page, route, mode)))
             {
                 RecordCore(page, mode, changes);

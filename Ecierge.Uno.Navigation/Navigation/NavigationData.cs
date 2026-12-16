@@ -220,6 +220,11 @@ internal static class RouteExtensions
 
             var map = (INavigationDataMap)serviceProvider.GetRequiredService(mapType);
             var name = step.DataSegment.Name;
+            // The data holds one value for a name that a page and a dialog can use for two. The handle of the other one
+            // is among the ones that the route came with, or the history kept it with the step
+            if (!HoldsHandleOf(data, name, step.Primitive)
+                && (HandleOf(route.Data, name, step.Primitive) ?? step.KeptHandle) is { } known)
+                data = data.SetItem(name, known);
             var entity = step.Data is { } task && GetTaskResultType(task) == map.EntityType && !HoldsHandleOf(data, name, step.Primitive)
                 ? map.CreateEntity(task, step.Primitive)
                 : map.GetOrCreateEntity(data, name, step.Primitive);
@@ -293,10 +298,36 @@ internal static class RouteExtensions
         return ((pages with { Data = data }).WithEntityHandles(serviceProvider).Data, dialog);
     }
 
-    private static bool HoldsHandleOf(INavigationData data, string name, string primitive)
+    /// <summary>
+    /// Keeps the handles of the page below a dialog with the steps of the route of the dialog, where its data holds
+    /// another value under the name, so that going to the route again shows the page with the entities that it had.
+    /// </summary>
+    /// <param name="route">The route of the dialog.</param>
+    /// <param name="page">The route of the page below the dialog, with the handles of the page.</param>
+    /// <returns>The route with the handles of the page.</returns>
+    internal static Routing.Route WithHandlesOfPage(this Routing.Route route, Routing.Route page)
+    {
+        var segments = route.Segments;
+        for (var index = 0; index < page.Segments.Length; index++)
+        {
+            if (segments[index] is DataSegmentInstance step
+                && !HoldsHandleOf(route.Data, step.DataSegment.Name, step.Primitive)
+                && HandleOf(page.Data, step.DataSegment.Name, step.Primitive) is { } handle)
+                segments = segments.SetItem(index, step with { KeptHandle = handle });
+        }
+
+        return segments == route.Segments ? route : route with { Segments = segments };
+    }
+
+    private static INavigationEntity? HandleOf(INavigationData data, string name, string primitive)
      => data.TryGetValue(name, out var value)
         && value is INavigationEntity entity
-        && string.Equals(entity.Primitive, primitive, StringComparison.OrdinalIgnoreCase);
+        && string.Equals(entity.Primitive, primitive, StringComparison.OrdinalIgnoreCase)
+            ? entity
+            : null;
+
+    private static bool HoldsHandleOf(INavigationData data, string name, string primitive)
+     => HandleOf(data, name, primitive) is not null;
 
     /// <summary>
     /// Finds the type of the result of a task. An async method returns a task of a private subclass of

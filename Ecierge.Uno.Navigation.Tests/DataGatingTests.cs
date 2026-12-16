@@ -470,6 +470,31 @@ public class DataGatingTests
     }
 
     [TestMethod]
+    [DataRow(false, DisplayName = "one navigation opens both")]
+    [DataRow(true, DisplayName = "the dialog opens over the page")]
+    public async Task Going_back_to_a_dialog_with_the_name_of_the_data_of_its_page_must_not_load_their_buildings_again(
+        bool isOpenedOverThePage
+    )
+    {
+        var server = new BuildingServer();
+        using var host = CreateHostWithEditDialog(server);
+        if (isOpenedOverThePage) await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Building/b1/Menu/!Edit/b2"));
+        var paged = host.Root.Route.Data[BuildingInfo];
+        var edited = (INavigationEntity)host.Root.ActualRoute.Data[BuildingInfo];
+        await edited.LoadAsync();
+        var dialogEntry = host.Root.Journal.CurrentIndex;
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Building/b3/Menu"));
+        server.IsDown = true;
+
+        var response = await host.Root.GoAsync(this, dialogEntry - host.Root.Journal.CurrentIndex);
+
+        Assert.IsTrue(response.Success, "Expected the page and its dialog to be shown with the buildings that they had.");
+        Assert.AreSame(paged, host.Root.Route.Data[BuildingInfo], "Expected the page to keep the handle of its building.");
+        Assert.AreSame(edited, host.Root.ActualRoute.Data[BuildingInfo], "Expected the dialog to keep the handle of its building.");
+    }
+
+    [TestMethod]
     [DataRow("b1", true, DisplayName = "the dialog has the building of the page")]
     [DataRow("b2", false, DisplayName = "the dialog has another building")]
     public async Task A_dialog_that_uses_the_name_of_the_data_of_the_page_must_get_its_own_value(string dialogBuilding, bool isShared)
