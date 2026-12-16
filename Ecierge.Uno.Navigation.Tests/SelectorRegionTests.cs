@@ -1,6 +1,7 @@
 namespace Ecierge.Uno.Navigation.Tests;
 
 using Ecierge.Uno.Navigation;
+using Ecierge.Uno.Navigation.Navigators;
 using Ecierge.Uno.Navigation.Tests.Doubles;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -986,5 +987,47 @@ public class SelectorRegionTests
         Assert.IsTrue(response.Success, "Expected the page of the value to be shown.");
         Assert.AreEqual("Form/Report/2/Details", host.Root.ActualRoute.ToPath(), "Expected the page below it for the value.");
         Assert.AreEqual(1, region.ClearCount, "Expected the page of the value before not to be taken for the page of the route.");
+    }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "a selection of the user")]
+    [DataRow(false, DisplayName = "a route")]
+    public async Task A_page_without_default_pages_that_another_item_replaces_while_it_loads_must_give_the_navigation_up(bool isSelectedByUser)
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical");
+        var loading = new TaskCompletionSource();
+        host.Plan.Loading = segment => segment.Name == "Mechanical" ? loading.Task : null;
+        var selector = SelectorOf(host);
+        var navigating = isSelectedByUser
+            ? selector.SelectByUserAsync("Mechanical").AsTask()
+            : selector.NavigateRouteAsync(this, "Mechanical").AsTask();
+        var newer = await selector.SelectByUserAsync("Digital");
+
+        loading.SetResult();
+        var response = await navigating;
+
+        Assert.IsTrue(newer.Success, "Expected the newer selection to show its page.");
+        var superseded = Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation whose page was replaced to be given up.");
+        Assert.AreEqual("Form/Mechanical", superseded.Route.ToPath(), "Expected the route that the navigation asked for.");
+        Assert.AreEqual("Form/Digital/Domain", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
+        Assert.AreEqual("Form/Digital/Domain", host.Root.Journal.Current!.Path, "Expected the history to have it.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_in_a_page_that_a_dialog_covers_must_show_all_of_its_route_in_the_page()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+        // The page attaches its region under the dialog, and its view model goes on there
+        var physical = SelectorOf(host).AttachRegion("Physical");
+
+        var response = await physical.NavigateRouteAsync(this, "Leased/Contract");
+
+        Assert.IsTrue(response.Success, "Expected a navigation that is started in a covered page to go on there.");
+        Assert.AreEqual("Form/Physical/Leased/Contract", physical.ActualRoute.ToPath(), "Expected the whole route in the page.");
     }
 }

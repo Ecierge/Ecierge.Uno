@@ -796,16 +796,24 @@ public abstract class Navigator
     /// </summary>
     /// <param name="route">The route from the root to the page of this region.</param>
     /// <returns><see langword="true"/> if the page of the route is shown.</returns>
-    internal bool IsShowing(Routing.Route route)
+    internal bool IsShowing(Routing.Route route) => route.IsPrefixOf(Route) && IsOnScreen;
+
+    /// <summary>
+    /// Gets a value that tells whether the region is on the screen: every region around it has the next one as its
+    /// child. It is not when a newer page has replaced a page around it, when a selector hides such a page or when a
+    /// dialog is over one.
+    /// </summary>
+    internal bool IsOnScreen
     {
-        if (Route.CommonPrefixLength(route) < route.Segments.Length) return false;
-
-        for (var current = this; current.Parent is { } parent; current = parent)
+        get
         {
-            if (!ReferenceEquals(parent.ChildNavigator, current)) return false;
-        }
+            for (var current = this; current.Parent is { } parent; current = parent)
+            {
+                if (!ReferenceEquals(parent.ChildNavigator, current)) return false;
+            }
 
-        return true;
+            return true;
+        }
     }
 
     /// <summary>
