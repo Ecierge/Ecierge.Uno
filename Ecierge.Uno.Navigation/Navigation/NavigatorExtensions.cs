@@ -479,16 +479,19 @@ public static class NavigatorExtensions
                 if (entity.IsLoaded) continue;
                 try
                 {
-                    Task loading;
-                    do
+                    // An attempt that failed before is loaded again here, and only here
+                    var loading = entity.LoadAsync();
+                    while (true)
                     {
-                        loading = entity.LoadAsync();
                         await navigator.RaiseEntityLoading(entity, loading);
                         // Not thrown here: a failure counts only when nothing replaced the attempt
                         await loading.ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+
+                        // A reload that started meanwhile replaced the attempt, and the pages read the new one, also
+                        // when it has failed already. LoadTask gives it without starting another
+                        if (Left() is not null || entity.IsLoaded || ReferenceEquals(entity.LoadTask, loading)) break;
+                        loading = entity.LoadTask;
                     }
-                    // A reload that started meanwhile replaced the attempt, and the pages read the new one
-                    while (Left() is null && !entity.IsLoaded && !ReferenceEquals(entity.LoadTask, loading));
 
                     if (!entity.IsLoaded) await loading;
                 }

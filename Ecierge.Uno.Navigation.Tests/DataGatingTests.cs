@@ -325,7 +325,9 @@ public class DataGatingTests
     }
 
     [TestMethod]
-    public async Task An_attempt_that_replaced_another_and_fails_must_fail_the_navigation()
+    [DataRow(false, DisplayName = "the replaced attempt fails first")]
+    [DataRow(true, DisplayName = "the new attempt fails first")]
+    public async Task An_attempt_that_replaced_another_and_fails_must_fail_the_navigation(bool isNewFailedFirst)
     {
         var attempts = new List<TaskCompletionSource<Building>>();
         var server = new BuildingServer
@@ -341,10 +343,12 @@ public class DataGatingTests
         var building = (INavigationEntity)host.Root.Requests[0].Route.Data[BuildingInfo];
 
         _ = building.ReloadAsync();
+        if (isNewFailedFirst) attempts[1].SetException(new HttpRequestException("The second attempt failed"));
         attempts[0].SetException(new HttpRequestException("The first attempt failed"));
-        attempts[1].SetException(new HttpRequestException("The second attempt failed"));
-        var response = await navigation;
+        if (!isNewFailedFirst) attempts[1].SetException(new HttpRequestException("The second attempt failed"));
 
+        Assert.HasCount(2, server.Requests, "Expected no attempt that nobody asked for.");
+        var response = await navigation;
         var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the failure of the attempt that the page would read.");
         Assert.IsNotNull(failed.Error, "Expected the failure of the load to be reported.");
         Assert.AreEqual("The second attempt failed", failed.Error.Message, "Expected the error of the last attempt.");
