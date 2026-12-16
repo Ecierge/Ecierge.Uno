@@ -19,7 +19,7 @@ A route can be written as text, and the same text is what the address bar of a b
 
 `Route.ToPath()` writes a route as this text and `NavigatorExtensions.TryParseRoute` reads it, so a route survives a round trip through an address or a link. In a value, `%`, `/`, `?` and a leading `!` are written as `%25`, `%2F`, `%3F` and `%21`, so a part of the text that starts with `!` is always a dialog.
 
-A segment that has a default nested segment is completed with it, and one whose data the route holds gets its value, also when a dialog follows it: `Building/!AddAsset` takes the building from the data. A text that lacks the value of a data segment that is mandatory is refused with `MissingRouteDataException`. A data segment without a data map has text as its value, and the pages find the text in the data of the route.
+A segment that has a default nested segment is completed with it, and one whose data the route holds gets its value, also when a dialog follows it: `Building/!AddAsset` takes the building from the data. A text that lacks the value of a data segment that is mandatory is refused with `MissingRouteDataException`. A data segment without a data map has text as its value, and the pages find the text in the data of the route. A value cannot be empty: the text of a route has no way to write it, so a route with an empty value is refused with `InvalidOperationException`.
 
 ## Data segments and the stale data problem
 
