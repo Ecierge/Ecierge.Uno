@@ -38,7 +38,7 @@ public static class DeepLinkExtensions
         var root = navigator.RootNavigator;
         var options = root.ServiceProvider.GetRequiredService<IOptions<NavigationOptions>>().Value;
         if (DeepLinkMapper.ToRoutePath(link, options) is not { } path)
-            return new NavigationFailedResponse(root.ActualRoute, root) { Errors = [$"'{link}' is not a link to a page of the application"] };
+            return new NavigationFailedResponse(root.ActualRoute, root) { Errors = [$"'{link.WithoutSecrets()}' is not a link to a page of the application"] };
 
         if (!root.TryResolveRoute(path, null, out var resolved, out var error))
             return new NavigationFailedResponse(root.ActualRoute, root) { Error = error, Errors = [error.Message] };
