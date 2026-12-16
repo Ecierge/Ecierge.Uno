@@ -96,6 +96,8 @@ public static class NavigationRegion
     {
         var element = (FrameworkElement)sender;
         // WinUI raises the event again for an element that is put back before its late Unloaded, which keeps its region
+        // unless it was put inside another region
+        if (HasRegionOfAnotherPlace(element)) element.DetachRegion();
         if (!HasOwnRegion(element)) AttachRequestedRegion(element);
     }
 
@@ -123,6 +125,18 @@ public static class NavigationRegion
     }
 
     private static bool HasOwnRegion(FrameworkElement element) => ReferenceEquals(element.GetNavigationRegion()?.Target, element);
+
+    /// <summary>
+    /// Tells whether the element has a region of its own that was attached inside another region than the one that is
+    /// around the element now.
+    /// </summary>
+    /// <param name="element">The element.</param>
+    private static bool HasRegionOfAnotherPlace(FrameworkElement element)
+     => element.GetNavigationRegion() is { } region
+        && ReferenceEquals(region.Target, element)
+        // The region marked ancestors of the element, which are not the region around it
+        && element.FindParentNavigationRegion(except: region) is { } around
+        && !ReferenceEquals(around, region.Parent);
 
     #endregion Loading
 
