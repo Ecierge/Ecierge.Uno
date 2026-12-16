@@ -14,10 +14,13 @@ using Windows.Foundation;
 public interface IDialogNavigator
 {
     /// <summary>
-    /// Closes the dialog and detaches the navigator of the dialog from the navigator it was requested through.
+    /// Closes the dialog and detaches the navigator of the dialog from the navigator it was requested through. A
+    /// dialog that refuses to close stays as it is.
     /// </summary>
-    /// <returns>A task that completes when the dialog is closed.</returns>
-    Task CloseNavigator();
+    /// <returns>
+    /// A task that completes when the dialog is closed or has refused to close, and tells whether it is closed.
+    /// </returns>
+    Task<bool> CloseNavigator();
 }
 
 /// <summary>
@@ -66,18 +69,32 @@ public abstract class DialogNavigator<TTarget, TResult> : FactoryNavigator<TTarg
         dialog?.Cancel();
     }
 
-    /// <summary>
-    /// Closes the dialog and detaches the navigator of the dialog from the navigator it was requested through.
-    /// </summary>
-    /// <returns>A completed task.</returns>
-    public Task CloseNavigator()
+    /// <inheritdoc/>
+    public async Task<bool> CloseNavigator()
     {
         // The history is moved by whoever closes the dialog like this, so the event of the closed dialog must not
         // move it again
         ClosedByNavigation = true;
-        CloseDialog();
+        if (!await TryCloseDialogAsync().ConfigureAwait(true))
+        {
+            // The dialog stays, and the user can close it
+            ClosedByNavigation = false;
+            return false;
+        }
+
         DetachFromParent();
-        return Task.CompletedTask;
+        return true;
+    }
+
+    /// <summary>
+    /// Closes the dialog for a navigation. A navigator whose dialog can refuse to close overrides it and waits until the
+    /// dialog is closed or has refused.
+    /// </summary>
+    /// <returns>A task that tells whether the dialog is closed.</returns>
+    protected virtual Task<bool> TryCloseDialogAsync()
+    {
+        CloseDialog();
+        return Task.FromResult(true);
     }
 
     /// <summary>
@@ -103,11 +120,41 @@ public abstract class DialogNavigator<TTarget, TResult> : FactoryNavigator<TTarg
 /// </summary>
 public class ContentDialogNavigator : DialogNavigator<ContentDialog, ContentDialogResult>
 {
+    // Completes when the dialog that was shown is closed
+    private Task closed = Task.CompletedTask;
+    // The last closing that the dialog announced, which a handler can refuse, also after a deferral
+    private ContentDialogClosingEventArgs? closing;
+
     /// <summary>
     /// Creates a navigator.
     /// </summary>
     /// <param name="serviceProvider">The services of the scope of the region.</param>
     public ContentDialogNavigator(IServiceProvider serviceProvider) : base(serviceProvider) { }
+
+    /// <summary>
+    /// Hides the dialog and waits until it is closed, or until a handler of its <see cref="ContentDialog.Closing"/>
+    /// event has refused that, also after a deferral.
+    /// </summary>
+    /// <returns>A task that tells whether the dialog is closed.</returns>
+    protected override async Task<bool> TryCloseDialogAsync()
+    {
+        if (showTask is { Status: AsyncStatus.Started })
+        {
+            Target.Hide();
+            while (!closed.IsCompleted)
+            {
+                // A dialog that is not on the screen announces no closing, and cancelling its operation is all that is left
+                if (closing is null) break;
+                if (closing.Cancel) return false;
+
+                // Nothing tells that a closing that was deferred is refused, so it is looked at again
+                await Task.WhenAny(closed, Task.Delay(TimeSpan.FromMilliseconds(50))).ConfigureAwait(true);
+            }
+        }
+
+        CloseDialog();
+        return true;
+    }
 
     /// <inheritdoc/>
     protected override async Task<NavigationResult<IAsyncOperation<ContentDialogResult>>> DisplayDialog(NavigationRequest request)
@@ -132,10 +179,15 @@ public class ContentDialogNavigator : DialogNavigator<ContentDialog, ContentDial
         // To support navigation inside the dialog
         dialog.SetNavigationRegion(Region);
 
+        var closedSource = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        closed = closedSource.Task;
+        dialog.Closing += (_, args) => closing = args;
+
         async void DialogClosed(ContentDialog s, ContentDialogClosedEventArgs e)
         {
             dialog.Closed -= DialogClosed;
             this.showTask = null;
+            closedSource.TrySetResult();
             DetachFromParent();
             if (!ClosedByNavigation)
             {

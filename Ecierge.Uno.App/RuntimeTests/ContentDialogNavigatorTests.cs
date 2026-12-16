@@ -1,0 +1,140 @@
+namespace Ecierge.Uno.App.RuntimeTests;
+
+using System;
+using System.Threading.Tasks;
+
+using Ecierge.Uno.Navigation;
+using Ecierge.Uno.Navigation.Navigators;
+
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using global::Uno.UI.RuntimeTests;
+
+using NavigationProperties = global::Ecierge.Uno.Navigation.Navigation;
+using Region = global::Ecierge.Uno.Navigation.Regions.NavigationRegion;
+
+/// <summary>
+/// A content dialog that a navigation closes. It can refuse to close, as a handler of its
+/// <see cref="ContentDialog.Closing"/> event does to keep changes that are not saved.
+/// </summary>
+[TestClass]
+[RunsOnUIThread]
+public sealed class ContentDialogNavigatorTests
+{
+    [TestMethod]
+    public Task Going_back_over_a_dialog_that_refuses_to_close_must_keep_the_dialog_and_its_entry()
+     => CheckRefusalAsync(isDeferred: false);
+
+    [TestMethod]
+    public Task Going_back_over_a_dialog_that_refuses_to_close_after_a_deferral_must_keep_the_dialog_and_its_entry()
+     => CheckRefusalAsync(isDeferred: true);
+
+    private async Task CheckRefusalAsync(bool isDeferred)
+    {
+        var (navigator, services) = await CreateRootAsync();
+        using var _ = services;
+        var opened = await navigator.NavigateRouteAsync(this, "Page/!Guarded");
+        var current = navigator;
+        while (current is not null and not IDialogNavigator) current = current.ChildNavigator;
+        var dialog = current?.Target as GuardedDialog;
+        Assert.IsTrue(opened.Success, "Expected the dialog to open.");
+        Assert.IsNotNull(dialog, "Expected the navigator of the dialog.");
+        dialog.IsDeferred = isDeferred;
+
+        try
+        {
+            var refused = await navigator.GoBackAsync(this).AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+            var routeAfterRefusal = navigator.ActualRoute.ToPath();
+            var entryAfterRefusal = navigator.Journal.Current?.Path;
+            var isShownAfterRefusal = dialog.IsLoaded;
+            dialog.Refuses = false;
+            var closed = await navigator.GoBackAsync(this).AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.IsFalse(refused.Success, "Expected no success while the dialog stays.");
+            Assert.AreEqual("Page/!Guarded", routeAfterRefusal, "Expected the dialog to stay in the route.");
+            Assert.AreEqual("Page/!Guarded", entryAfterRefusal, "Expected the entry of the dialog to stay the current one.");
+            Assert.IsTrue(isShownAfterRefusal, "Expected the dialog to stay on the screen.");
+            Assert.IsTrue(closed.Success, "Expected the dialog that agrees to close.");
+            Assert.AreEqual("Page", navigator.ActualRoute.ToPath(), "Expected the page below the dialog.");
+            Assert.AreEqual("Page", navigator.Journal.Current?.Path, "Expected the entry of the page.");
+        }
+        finally
+        {
+            dialog.Refuses = false;
+            dialog.Hide();
+        }
+    }
+
+    /// <summary>
+    /// Creates a root region with a page and the dialog Guarded, with services of its own.
+    /// </summary>
+    private static async Task<(Navigator Navigator, ServiceProvider Services)> CreateRootAsync()
+    {
+        var root = new ContentControl();
+        await UIHelper.Load(root);
+        var window = ((App)Application.Current).MainWindow ?? throw new InvalidOperationException("The app has no window.");
+
+        var collection = new ServiceCollection();
+        collection.AddLogging();
+        // Without a rule that allows them, all routes are refused
+        collection.AddSingleton<IAuthorizationService, DemoAuthorizationService>();
+        collection.AddNavigation(routeBuilder: (views, _, routes) =>
+        {
+            views.Register(new ViewMap<Page>(), new ViewMap<GuardedDialog>());
+            routes.Register((v, _) => [
+                new NameSegment("Page", v[typeof(Page)], isDefault: true),
+                new DialogSegment("Guarded", v[typeof(GuardedDialog)])
+            ]);
+        });
+        // A content dialog is shown in a XamlRoot, which the navigator does not give it on every platform
+        collection.AddTransient(_ => new GuardedDialog { XamlRoot = root.XamlRoot });
+        var services = collection.BuildServiceProvider();
+
+        root.AttachRootNavigationRegion(
+            new NavigationScope(services.CreateScope(), window, services.GetRequiredService<IRouteRegistry>().RootSegment, root)
+        );
+        var region = root.GetValue(NavigationProperties.InfoProperty) as Region
+            ?? throw new InvalidOperationException("The root region is not attached.");
+        return (region.Navigator, services);
+    }
+
+    /// <summary>
+    /// A dialog that refuses to close until it is told to agree.
+    /// </summary>
+    private sealed class GuardedDialog : ContentDialog
+    {
+        public GuardedDialog()
+        {
+            CloseButtonText = "Close";
+            Content = new TextBlock { Text = "Changes that are not saved" };
+            Closing += OnClosing;
+        }
+
+        /// <summary>
+        /// Gets or sets a value that makes the dialog refuse to close.
+        /// </summary>
+        public bool Refuses { get; set; } = true;
+
+        /// <summary>
+        /// Gets or sets a value that makes the dialog decide later, as after a question to the user.
+        /// </summary>
+        public bool IsDeferred { get; set; }
+
+        private async void OnClosing(ContentDialog sender, ContentDialogClosingEventArgs args)
+        {
+            if (!IsDeferred)
+            {
+                args.Cancel = Refuses;
+                return;
+            }
+
+            var deferral = args.GetDeferral();
+            await Task.Delay(300);
+            args.Cancel = Refuses;
+            deferral.Complete();
+        }
+    }
+}

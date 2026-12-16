@@ -741,7 +741,13 @@ public static class NavigatorExtensions
 
             foreach (var dialog in dialogs)
             {
-                await ((IDialogNavigator)dialog).CloseNavigator();
+                // A dialog that refuses to close stays over its page, and then nothing below it changes
+                if (!await ((IDialogNavigator)dialog).CloseNavigator())
+                {
+                    return navigation.IsSuperseded
+                        ? new NavigationSupersededResponse(target, root) { Mode = mode }
+                        : Failed($"The dialog '{dialog.Region.Segment.Name}' did not close");
+                }
             }
 
             async ValueTask<NavigationResponse> ShowRestAsync()

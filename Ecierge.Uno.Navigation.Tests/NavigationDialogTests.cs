@@ -101,6 +101,30 @@ public class NavigationDialogTests
     }
 
     [TestMethod]
+    [DataRow(false, DisplayName = "going back")]
+    [DataRow(true, DisplayName = "going to a route of another page")]
+    public async Task A_dialog_that_refuses_to_close_must_stay_with_its_page_and_its_entry(bool isToAnotherPage)
+    {
+        var (host, layout) = await OpenMenuWithDialog(true);
+        using var _ = host;
+        var dialog = Dialog(host);
+        dialog.RefusesToClose = true;
+        var paths = Paths(host);
+        var pagesBefore = layout.Requests.Count;
+
+        var response = isToAnotherPage
+            ? await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Building/b1/Assets"))
+            : await host.Root.GoBackAsync(this);
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the navigation not to happen.");
+        Assert.AreEqual("The dialog 'AddAsset' did not close", Assert.ContainsSingle(failed.Errors!), "Expected the reason.");
+        Assert.AreSame(dialog, host.Root.LeafNavigator, "Expected the dialog to stay over its page.");
+        Assert.HasCount(pagesBefore, layout.Requests, "Expected the page below the dialog to stay.");
+        Assert.AreSequenceEqual(paths, Paths(host), "Expected the history not to change.");
+        Assert.AreEqual(1, host.Root.Journal.CurrentIndex, "Expected the entry of the dialog to stay the current one.");
+    }
+
+    [TestMethod]
     public async Task Going_back_over_a_dialog_must_announce_the_change_once_with_the_position_already_moved()
     {
         var (host, layout) = await OpenMenuWithDialog(true);
