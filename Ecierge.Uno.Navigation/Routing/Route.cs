@@ -114,9 +114,11 @@ public record Route
 
     /// <summary>
     /// Gets the data that the caller gave when the route was read from a text or built from a segment, without what
-    /// the data segments of the route write; empty for any other route. <see cref="Data"/> also holds what the route
-    /// took from the pages above it, and a dialog replaces that with what the pages that it is opened over hold. A
-    /// dialog gets what the caller gave over both, also when the route holds another value under its name by then.
+    /// the data segments of the route write. The route that a navigator shows keeps it for the history, and the one
+    /// of a page inside a dialog keeps what the dialog got; it is empty for any other route. <see cref="Data"/> also
+    /// holds what the route took from the pages above it, and a dialog replaces that with what the pages that it is
+    /// opened over hold. A dialog gets what the caller gave over both, also when the route holds another value under
+    /// its name by then.
     /// </summary>
     internal INavigationData Given { get; init; } = NavigationData.Empty;
 
