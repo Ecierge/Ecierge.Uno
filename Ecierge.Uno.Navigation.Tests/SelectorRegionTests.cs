@@ -595,6 +595,85 @@ public class SelectorRegionTests
         Assert.AreSequenceEqual(new[] { "The region that shows 'Form/Physical/Owned' cannot be emptied to show 'Form/Physical'" }, failed.Errors, "Expected the reason.");
     }
 
+    /// <summary>
+    /// Opens the dialog Note over the page Physical, which then attaches its region under the dialog and shows its page
+    /// Owned there.
+    /// </summary>
+    private static async Task ShowPageUnderDialogAsync(NavigationTestHost host)
+    {
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(typeof(SelectorRegionTests), "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(typeof(SelectorRegionTests), "!Note");
+        var region = SelectorOf(host).AttachRegion("Physical");
+        await region.NavigateRouteAsync(typeof(SelectorRegionTests), "Owned");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_replaces_a_dialog_of_a_page_must_not_be_opened_over_what_the_page_showed_under_the_dialog_before()
+    {
+        using var host = CreateHost();
+        await ShowPageUnderDialogAsync(host);
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical/!Edit"));
+
+        Assert.IsTrue(response.Success, "Expected the dialog to be opened.");
+        Assert.AreEqual("Form/Physical/!Edit", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page, without what the page showed under the other dialog.");
+        Assert.AreEqual("Form/Physical/!Edit", host.Root.Journal.Current!.Path, "Expected the history to have it too.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_replaces_a_dialog_of_a_page_must_fail_when_what_the_page_showed_under_the_dialog_before_cannot_be_emptied()
+    {
+        using var host = CreateHost();
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Physical" => typeof(FakeNavigator),
+            _ => null
+        };
+        await ShowPageUnderDialogAsync(host);
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical/!Edit"));
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the move to fail.");
+        Assert.AreSequenceEqual(new[] { "The region that shows 'Form/Physical/Owned' cannot be emptied to show 'Form/Physical/!Edit'" }, failed.Errors, "Expected the reason.");
+        Assert.DoesNotContain(step => step.Request.NameSegment.Name == "Edit", host.Plan.Navigated, "Expected no dialog.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_replaces_a_dialog_of_a_page_that_is_replaced_while_the_page_waits_to_be_emptied_must_not_be_opened()
+    {
+        using var host = CreateHost();
+        await ShowPageUnderDialogAsync(host);
+        var queue = new TaskCompletionSource();
+        // The emptying of what the page showed under the dialog is the first work of the thread
+        host.Services.GetRequiredService<ImmediateDispatcher>().HoldNextAction = queue.Task;
+        var moving = host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical/!Edit")).AsTask();
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Mechanical"));
+
+        queue.SetResult();
+        var response = await moving;
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the move whose page was replaced to be given up.");
+        Assert.DoesNotContain(step => step.Request.NameSegment.Name == "Edit", host.Plan.Navigated, "Expected no dialog over the new page.");
+        Assert.AreEqual("Form/Mechanical", host.Root.ActualRoute.ToPath(), "Expected the newer page to stay.");
+    }
+
+    [TestMethod]
+    public async Task A_move_to_a_dialog_of_a_page_must_empty_what_the_selector_shows_again_below_the_page()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical/Leased");
+        await SelectorOf(host).NavigateRouteAsync(this, "Digital/Website");
+        await SelectorOf(host).SelectByUserAsync("Physical");
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical/!Edit"));
+
+        Assert.IsTrue(response.Success, "Expected the dialog to be opened.");
+        Assert.AreEqual("Form/Physical/!Edit", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page, without what the page showed when it was hidden.");
+    }
+
     [TestMethod]
     public async Task A_selected_item_whose_page_another_item_replaces_while_the_page_loads_must_not_get_its_default_pages_in_the_region_of_the_new_page()
     {
