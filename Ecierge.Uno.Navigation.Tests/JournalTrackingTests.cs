@@ -63,6 +63,8 @@ public class JournalTrackingTests
         Collect();
 
         Assert.IsFalse(tracking.TryGetTarget(out _), "Expected the history to keep no listener for a target that is gone, like a view that was dropped without its region detached.");
+        // An optimizing JIT could collect the history together with its listeners, which would pass the test by itself
+        GC.KeepAlive(journal);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
