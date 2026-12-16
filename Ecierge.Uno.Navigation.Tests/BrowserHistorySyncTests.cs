@@ -590,6 +590,58 @@ public class BrowserHistorySyncTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void A_browser_page_that_a_listener_of_the_journal_completes_must_not_move_the_browser_again(bool isToldBeforeTheSynchronization)
+    {
+        var browser = new FakeBrowserHistory();
+        var page = new TaskCompletionSource();
+        void CompletePage(object? sender, JournalChangedEventArgs e)
+        {
+            if (e.Change == JournalChange.Moved) page.TrySetResult();
+        }
+        if (isToldBeforeTheSynchronization) journal.Changed += CompletePage;
+        using var sync = Start(browser);
+        if (!isToldBeforeTheSynchronization) journal.Changed += CompletePage;
+        Visit("A", "B", "C");
+        navigation.Delay = () => page.Task;
+        browser.UserGoes(-2);
+        browser.DeliverPops();
+
+        journal.Move(-1);
+        browser.DeliverPops();
+
+        Assert.AreSequenceEqual(new[] { "replace /A", "push /B", "push /C" }, browser.Log, "Expected the move that follows the browser not to be written back to it.");
+        Assert.AreEqual(0, journal.CurrentIndex, "Expected the journal to follow the browser.");
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void A_page_recorded_by_the_time_a_listener_completes_the_browser_page_must_start_the_history_anew(bool isToldBeforeTheSynchronization)
+    {
+        var browser = new FakeBrowserHistory();
+        var page = new TaskCompletionSource();
+        void CompletePage(object? sender, JournalChangedEventArgs e)
+        {
+            if (e.Entry?.Path == "B2") page.TrySetResult();
+        }
+        if (isToldBeforeTheSynchronization) journal.Changed += CompletePage;
+        using var sync = Start(browser);
+        if (!isToldBeforeTheSynchronization) journal.Changed += CompletePage;
+        Visit("A", "B");
+        navigation.Delay = () => page.Task;
+        browser.UserGoes(-1);
+        browser.DeliverPops();
+
+        journal.Record(RouteOf("B2"), HistoryMode.Replace);
+        browser.DeliverPops();
+
+        Assert.AreSequenceEqual(new[] { "replace /A", "push /B", "replace /A" }, browser.Log, "Expected the history to start anew at the entry of the browser.");
+        Assert.AreEqual("A", Assert.ContainsSingle(journal.Entries, "Expected no entry that the browser does not have.").Path, "Expected the page of the browser.");
+    }
+
+    [TestMethod]
     public void A_page_that_a_listener_records_while_another_page_is_announced_must_be_written_after_that_page()
     {
         var browser = new FakeBrowserHistory();
