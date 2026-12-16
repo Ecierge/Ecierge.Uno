@@ -7,6 +7,7 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 
 using Ecierge.Uno.Navigation.Routing;
 
@@ -226,6 +227,7 @@ internal static class RouteExtensions
     {
         var data = route.Data;
         var steps = above.IsDefaultOrEmpty ? route.Segments : above.AddRange(route.Segments);
+        var looks = new Looks();
         foreach (var step in route.Segments.OfType<DataSegmentInstance>())
         {
             if (step.DataSegment.DataMap is not { } mapType)
@@ -241,7 +243,7 @@ internal static class RouteExtensions
             if (!HoldsHandleOf(data, name, step.Primitive)
                 && (HandleOf(route.Data, name, step.Primitive) ?? step.KeptHandle) is { } known)
                 data = data.SetItem(name, known);
-            var seen = data.AsSeenBy(step.DataSegment, serviceProvider, steps);
+            var seen = data.SeenOnceBy(step.DataSegment, serviceProvider, steps, looks);
             var entity = step.Data is { } task && GetTaskResultType(task) == map.EntityType && !HoldsHandleOf(seen, name, step.Primitive)
                 ? map.CreateEntity(task, step.Primitive, seen.Remove(name))
                 : map.GetOrCreateEntity(seen, name, step.Primitive);
@@ -393,6 +395,22 @@ internal static class RouteExtensions
     /// </param>
     /// <returns>The data. The entities above the segment are in it as handles, as the loaders expect them.</returns>
     public static INavigationData AsSeenBy(this INavigationData data, DataSegment segment, IServiceProvider serviceProvider, IEnumerable<RouteSegmentInstance>? steps = null)
+     => data.SeenOnceBy(segment, serviceProvider, steps, new Looks());
+
+    /// <summary>
+    /// Does what <see cref="AsSeenBy"/> does, and only once for a segment and the same data. The handle of a parent is
+    /// looked at for every handle below it, and again for the data that each of these was made with, so the number of
+    /// looks would grow exponentially with the depth of the route.
+    /// </summary>
+    private static INavigationData SeenOnceBy(this INavigationData data, DataSegment segment, IServiceProvider serviceProvider, IEnumerable<RouteSegmentInstance>? steps, Looks looks)
+    {
+        if (!looks.TryGetValue((segment, data), out var seen))
+            looks[(segment, data)] = seen = data.LookedAtBy(segment, serviceProvider, steps, looks);
+
+        return seen;
+    }
+
+    private static INavigationData LookedAtBy(this INavigationData data, DataSegment segment, IServiceProvider serviceProvider, IEnumerable<RouteSegmentInstance>? steps, Looks looks)
     {
         if (data.Count == 0) return data;
 
@@ -420,7 +438,7 @@ internal static class RouteExtensions
                 .Select(other => other.Name)
                 .Except(around.Select(other => other.Name).Append(segment.Name), nameComparer)
                 .ToList())
-            .WithHandlesOf(around, serviceProvider, steps);
+            .WithHandlesOf(around, serviceProvider, steps, looks);
 
         // A handle that was made without the data of a route loads by its value alone, so it fits anywhere
         if (!data.TryGetValue(segment.Name, out var value)
@@ -433,7 +451,7 @@ internal static class RouteExtensions
         var above = parents
             .Concat(samePages.Count > 0 ? samePages.SelectMany(DataSegmentsAbove) : pages)
             .Where(other => !nameComparer.Equals(other.Name, segment.Name));
-        var normalized = made.WithHandlesOf(around, serviceProvider, steps);
+        var normalized = made.WithHandlesOf(around, serviceProvider, steps, looks);
         var place = PlaceOf(normalized, data, above, around);
         // A parent that the handle holds as a task or an entity is the same parent as the handle that the data holds,
         // but the loader of the handle would not get the handle of the parent, which a loader expects. The handle is
@@ -458,8 +476,9 @@ internal static class RouteExtensions
     /// <param name="segments">The data segments of the entities, every one after the segments above it.</param>
     /// <param name="serviceProvider">The services that give the data maps.</param>
     /// <param name="steps">The steps of the route, as <see cref="AsSeenBy"/> takes them.</param>
+    /// <param name="looks">What was looked at already.</param>
     /// <returns>The data.</returns>
-    private static INavigationData WithHandlesOf(this INavigationData data, IReadOnlyList<DataSegment> segments, IServiceProvider serviceProvider, IEnumerable<RouteSegmentInstance>? steps)
+    private static INavigationData WithHandlesOf(this INavigationData data, IReadOnlyList<DataSegment> segments, IServiceProvider serviceProvider, IEnumerable<RouteSegmentInstance>? steps, Looks looks)
     {
         foreach (var segment in segments)
         {
@@ -471,7 +490,7 @@ internal static class RouteExtensions
             if (!isHandle && value is not string && !map.TryGetEntity(data, segment.Name, out _))
                 continue;
 
-            var seen = data.AsSeenBy(segment, serviceProvider, steps);
+            var seen = data.SeenOnceBy(segment, serviceProvider, steps, looks);
             // A handle that comes back is the one that fits the values above it
             if (isHandle && seen.TryGetValue(segment.Name, out var kept) && ReferenceEquals(kept, value))
                 continue;
@@ -480,6 +499,27 @@ internal static class RouteExtensions
         }
 
         return data;
+    }
+
+    /// <summary>
+    /// What segments may see of the data that was looked at, by the segment and the data.
+    /// </summary>
+    private sealed class Looks() : Dictionary<(DataSegment Segment, INavigationData Data), INavigationData>(new SameLook());
+
+    /// <summary>
+    /// Takes two looks for the same one when they are of one segment and of data that hold the very same values.
+    /// </summary>
+    private sealed class SameLook : IEqualityComparer<(DataSegment Segment, INavigationData Data)>
+    {
+        /// <inheritdoc/>
+        public bool Equals((DataSegment Segment, INavigationData Data) first, (DataSegment Segment, INavigationData Data) second)
+         => ReferenceEquals(first.Segment, second.Segment)
+            && first.Data.Count == second.Data.Count
+            && first.Data.All(pair => second.Data.TryGetValue(pair.Key, out var value) && ReferenceEquals(value, pair.Value));
+
+        /// <inheritdoc/>
+        public int GetHashCode((DataSegment Segment, INavigationData Data) look)
+         => look.Data.Aggregate(RuntimeHelpers.GetHashCode(look.Segment), (hash, pair) => hash ^ RuntimeHelpers.GetHashCode(pair.Value));
     }
 
     /// <summary>
