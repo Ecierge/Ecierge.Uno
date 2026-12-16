@@ -14,6 +14,17 @@ public abstract partial record NavigationRequest(object Sender, Routing.Route Ro
     internal CancellationToken Superseded { get; init; }
 
     /// <summary>
+    /// Gets what tells whether the navigation that the request is a step of has left what the step goes on from, for
+    /// example because another page has replaced it. The default is that it has not.
+    /// </summary>
+    internal Func<bool>? IsLeft { get; init; }
+
+    /// <summary>
+    /// Gets a value that tells whether nobody waits for the page of the request any more, so that it is not created.
+    /// </summary>
+    internal bool IsGivenUp => Superseded.IsCancellationRequested || IsLeft?.Invoke() == true;
+
+    /// <summary>
     /// Gets the named segment that the request navigates to. For a data segment it is the segment that owns the data.
     /// </summary>
     public abstract NameSegment NameSegment { get; }
@@ -56,7 +67,7 @@ public record PrimitiveDataSegmentNavigationRequest(
     public TaskDataSegmentNavigationRequest WithDataEntity(Task routeDataTask, INavigationData navigationData)
     {
         var route = Route with { Data = navigationData };
-        return new TaskDataSegmentNavigationRequest(Sender, Segment, RouteDataPrimitive, routeDataTask, route) { Superseded = Superseded };
+        return new TaskDataSegmentNavigationRequest(Sender, Segment, RouteDataPrimitive, routeDataTask, route) { Superseded = Superseded, IsLeft = IsLeft };
     }
 }
 

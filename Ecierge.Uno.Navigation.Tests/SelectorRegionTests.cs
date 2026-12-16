@@ -1030,4 +1030,98 @@ public class SelectorRegionTests
         Assert.IsTrue(response.Success, "Expected a navigation that is started in a covered page to go on there.");
         Assert.AreEqual("Form/Physical/Leased/Contract", physical.ActualRoute.ToPath(), "Expected the whole route in the page.");
     }
+
+    [TestMethod]
+    [DataRow("Physical/!Edit", "!Edit", DisplayName = "a dialog")]
+    [DataRow("Physical/Leased", "Leased", DisplayName = "a page")]
+    public async Task A_step_below_a_page_that_another_item_replaces_while_the_rules_of_the_step_are_asked_must_be_given_up(string route, string last)
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var isHeld = false;
+        using var host = CreateHost(rules: new GatedAuthorizationService(asked => isHeld && asked.ToPath().EndsWith(last) ? rules.Task : null));
+        await host.Root.NavigateRouteAsync(this, "Form/Mechanical");
+        // The rules of the page are asked before it is shown, and those of the step below it after it has loaded
+        host.Plan.Loading = segment =>
+        {
+            isHeld |= segment.Name == "Physical";
+            return null;
+        };
+        var failures = new List<NavigationFailedResponse>();
+        host.Status.NavigationFailed += (_, failed) => failures.Add(failed);
+        var navigating = SelectorOf(host).NavigateRouteAsync(this, route).AsTask();
+        var physical = (FakeSelectorNavigator)SelectorOf(host).ChildNavigator!;
+        var newer = await SelectorOf(host).SelectByUserAsync("Digital");
+
+        rules.SetResult(true);
+        var response = await navigating;
+
+        Assert.IsTrue(newer.Success, "Expected the newer selection to show its page.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the step below the page that was replaced to be given up.");
+        Assert.IsEmpty(failures, "Expected no error about a page that was left.");
+        Assert.AreEqual(string.Empty, physical.Selected, "Expected the page that was left to show nothing new.");
+        Assert.IsNotInstanceOfType<IDialogNavigator>(physical.LeafNavigator, "Expected no dialog over the new page.");
+        Assert.AreEqual("Form/Digital/Domain", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
+    }
+
+    [TestMethod]
+    [DataRow("!Edit", DisplayName = "a dialog")]
+    [DataRow("Leased", DisplayName = "a page")]
+    public async Task A_navigation_in_a_page_that_another_item_replaces_while_its_rules_are_asked_must_be_given_up(string route)
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var isHeld = false;
+        using var host = CreateHost(rules: new GatedAuthorizationService(asked => isHeld && asked.ToPath().EndsWith(route) ? rules.Task : null));
+        await host.Root.NavigateRouteAsync(this, "Form/Physical");
+        var physical = (FakeSelectorNavigator)SelectorOf(host).ChildNavigator!;
+        isHeld = true;
+        var navigating = physical.NavigateRouteAsync(this, route).AsTask();
+        var newer = await SelectorOf(host).SelectByUserAsync("Digital");
+
+        rules.SetResult(true);
+        var response = await navigating;
+
+        Assert.IsTrue(newer.Success, "Expected the newer selection to show its page.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation in the page that was replaced to be given up.");
+        Assert.AreEqual("Owned", physical.Selected, "Expected the page that was left to keep what it showed.");
+        Assert.IsNotInstanceOfType<IDialogNavigator>(physical.LeafNavigator, "Expected no dialog over the new page.");
+        Assert.AreEqual("Form/Digital/Domain", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_another_item_replaces_while_the_step_below_it_waits_for_the_thread_must_not_get_the_step()
+    {
+        var queue = new TaskCompletionSource();
+        var isHeld = false;
+        ImmediateDispatcher? dispatcher = null;
+        // The rules allow the step at once, and the creation of its page then waits for the thread of the user interface
+        using var host = CreateHost(rules: new GatedAuthorizationService(asked =>
+        {
+            if (isHeld && asked.ToPath().EndsWith("Leased"))
+            {
+                isHeld = false;
+                dispatcher!.HasThreadAccess = false;
+                dispatcher.HoldNextAction = queue.Task;
+            }
+
+            return null;
+        }));
+        dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        await host.Root.NavigateRouteAsync(this, "Form/Mechanical");
+        host.Plan.Loading = segment =>
+        {
+            isHeld |= segment.Name == "Physical";
+            return null;
+        };
+        var navigating = SelectorOf(host).NavigateRouteAsync(this, "Physical/Leased").AsTask();
+        var physical = (FakeSelectorNavigator)SelectorOf(host).ChildNavigator!;
+        await SelectorOf(host).SelectByUserAsync("Digital");
+
+        dispatcher.HasThreadAccess = true;
+        queue.SetResult();
+        var response = await navigating;
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the step below the page that was replaced to be given up.");
+        Assert.AreEqual(string.Empty, physical.Selected, "Expected the page that was left to show nothing new.");
+        Assert.AreEqual("Form/Digital/Domain", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
+    }
 }

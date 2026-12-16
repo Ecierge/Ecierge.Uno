@@ -368,8 +368,9 @@ public abstract class Navigator
             return NavigationResult.Denied(navigationRuleResult.Reasons);
         }
 
-        // The user can go back or forward while the rules are asked; no page of the navigation that was left is created
-        if (request.Superseded.IsCancellationRequested) return SupersededResult();
+        // The user can go back or forward, or on to another page, while the rules are asked; no page of the navigation
+        // that was left is created
+        if (request.IsGivenUp) return SupersededResult();
 
         if (request is DialogSegmentNavigationRequest dialogRequest && !dialogRequest.Handle)
             return await NavigateDialogAsync(dialogRequest);
@@ -507,7 +508,7 @@ public abstract class Navigator
         NavigationAttempts.Attempt attempt
     )
     {
-        if (request.Superseded.IsCancellationRequested || attempts.IsOvertaken(attempt)) return (SupersededResult(), attempts.Page);
+        if (request.IsGivenUp || attempts.IsOvertaken(attempt)) return (SupersededResult(), attempts.Page);
 
         NavigationResult result;
         attempts.Open(attempt);
