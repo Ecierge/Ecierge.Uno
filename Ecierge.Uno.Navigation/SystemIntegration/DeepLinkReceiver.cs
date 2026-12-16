@@ -106,17 +106,28 @@ internal sealed class DeepLinkReceiver
         }
     }
 
+    private bool IsConnected(Navigator root)
+    {
+        lock (gate)
+        {
+            return windows.ContainsValue(root);
+        }
+    }
+
     /// <summary>
     /// Opens the link in one window, on the thread of that window: the source raises the link on any thread, and the
     /// navigation closes dialogs and uses the controls of the pages. Its failure does not keep the other windows from
-    /// opening the link.
+    /// opening the link. A window that is closed or gets another root navigator while the link waits for the thread
+    /// does not open it, as the navigator that was chosen drives pages that are gone.
     /// </summary>
     private async Task OpenAsync(Navigator root, Uri link)
     {
         try
         {
-            var response = await root.Dispatcher.EnqueueAsync(() => root.NavigateToLinkAsync(source, link)).ConfigureAwait(true);
-            if (!response.Success) logger.LogWarning("The link {Link} could not be opened", link);
+            var response = await root.Dispatcher.EnqueueAsync(async ValueTask<NavigationResponse?> () =>
+                IsConnected(root) ? await root.NavigateToLinkAsync(source, link).ConfigureAwait(true) : null
+            ).ConfigureAwait(true);
+            if (response is not { Success: true }) logger.LogWarning("The link {Link} could not be opened", link);
         }
         catch (Exception ex)
         {
