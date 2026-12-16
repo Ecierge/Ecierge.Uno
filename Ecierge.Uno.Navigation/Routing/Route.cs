@@ -113,12 +113,23 @@ public record Route
     public INavigationData Data { get; init; }
 
     /// <summary>
-    /// Gets the data that the caller gave when the route was read from a text or built from a segment; empty for any
-    /// other route. <see cref="Data"/> also holds what the route took from the pages above it, and a dialog replaces
-    /// that with what the pages that it is opened over hold. What the caller gave stays, also when it is the very value
-    /// that a page above holds.
+    /// Gets the data that the caller gave when the route was read from a text or built from a segment, without what
+    /// the data segments of the route write; empty for any other route. <see cref="Data"/> also holds what the route
+    /// took from the pages above it, and a dialog replaces that with what the pages that it is opened over hold. A
+    /// dialog gets what the caller gave over both, also when the route holds another value under its name by then.
     /// </summary>
     internal INavigationData Given { get; init; } = NavigationData.Empty;
+
+    /// <summary>
+    /// Gives the route with what the caller gave for it. A name that a data segment of the route writes is left out: the
+    /// value that is written in the route counts there.
+    /// </summary>
+    /// <param name="given">The data that the caller gave, or <see langword="null"/> if none was given.</param>
+    /// <returns>The route that remembers what was given.</returns>
+    internal Route WithGiven(INavigationData? given)
+     => given is null
+        ? this
+        : this with { Given = given.RemoveRange(Segments.OfType<DataSegmentInstance>().Select(step => step.DataSegment.Name)) };
 
     /// <summary>
     /// Gets the step at the index.

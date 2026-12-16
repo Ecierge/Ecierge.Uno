@@ -154,7 +154,7 @@ namespace Ecierge.Uno.Navigation
                     throw new ArgumentException($"The data holds no value for the mandatory data segment '{missing.DataSegment!.Name}' of the default segment '{missing.Name}'.", nameof(data));
                 navigationData = withDefaults;
             }
-            return new Routing.Route(list.ToImmutableArray(), navigationData) { Given = data as INavigationData ?? NavigationData.Empty };
+            return new Routing.Route(list.ToImmutableArray(), navigationData).WithGiven(data as INavigationData);
         }
 
         /// <summary>

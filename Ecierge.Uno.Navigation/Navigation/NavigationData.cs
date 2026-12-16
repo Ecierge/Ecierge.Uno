@@ -366,14 +366,10 @@ internal static class RouteExtensions
     )
     {
         // What the routes above hold can be older than what the pages that are shown hold, so these win over it. What
-        // the route got besides it wins over both, and so does what the caller gave, also when it is the very value that
-        // the routes above hold
-        var own = route.Data.Where(
-            pair => route.Given.ContainsKey(pair.Key)
-                || !above.TryGetValue(pair.Key, out var held)
-                || !ReferenceEquals(held, pair.Value)
-        );
-        var data = above.Union(shown.Data).Union(new NavigationData(own)).Union(dialog);
+        // the route got besides it wins over both. What the caller gave wins over all of these, and is taken as it was
+        // given: a retry goes through the pages again, which write their own values under the same names
+        var own = route.Data.Where(pair => !above.TryGetValue(pair.Key, out var held) || !ReferenceEquals(held, pair.Value));
+        var data = above.Union(shown.Data).Union(new NavigationData(own)).Union(route.Given).Union(dialog);
         var steps = new Routing.Route(route.Segments[dialogStep..], data);
         return route with { Data = steps.WithEntityHandles(serviceProvider, shown.Segments).Data };
     }

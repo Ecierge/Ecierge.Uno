@@ -418,23 +418,28 @@ public class NavigationDataMapTests
     }
 
     [TestMethod]
-    public async Task A_retry_of_a_dialog_of_a_page_must_keep_the_building_that_is_given_to_it()
+    [DataRow(true, false, DisplayName = "a given building, over the page that is still shown")]
+    [DataRow(true, true, DisplayName = "a given building, after the user left the page")]
+    [DataRow(false, false, DisplayName = "no building given, over the page that is still shown")]
+    [DataRow(false, true, DisplayName = "no building given, after the user left the page")]
+    public async Task A_retry_of_a_dialog_must_use_a_given_building_else_the_one_of_the_page(bool isGiven, bool isPageLeft)
     {
         var requests = new List<string>();
         using var host = CreateRoomHost(requests, inShell: true);
         var shell = await OpenShellWithAnotherBuildingAsync(host);
         var given = isGiven ? DataWith(host.Root.Route.Data[Name]) : null;
         server.IsDown = true;
-        var failed = (NavigationFailedResponse)await shell.NavigateRouteAsync(this, "!EditShownRoom/r1/Photos", DataWith(host.Root.Route.Data[Name]));
+        var failed = (NavigationFailedResponse)await shell.NavigateRouteAsync(this, "!EditShownRoom/r1/Photos", given);
         server.IsDown = false;
         var dialog = shell.LeafNavigator;
         while (dialog is not FakeDialogNavigator) dialog = dialog.Parent!;
         ((FakeDialogNavigator)dialog).CloseByUser();
+        if (isPageLeft) await shell.NavigateRouteAsync(this, "Wing/w1");
 
         var response = await failed.Retry!();
 
         Assert.IsTrue(response.Success, "Expected the retry to succeed once the server is back.");
-        Assert.AreSequenceEqual(new[] { "b1/r1" }, requests, "Expected the retry to look for the room in the building that was given.");
+        Assert.AreSequenceEqual(new[] { isGiven ? "b1/r1" : "b2/r1" }, requests, "Expected the given building, else the one of the page below the dialog.");
     }
 
     [TestMethod]
