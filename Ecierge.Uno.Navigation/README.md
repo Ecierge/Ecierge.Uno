@@ -30,7 +30,7 @@ A data segment stands for an entity that the pages below it need, such as a buil
 - `ReloadAsync()` loads the entity again and raises `Changed`, so pages that show the entity can read it again.
 - A constructor parameter of type `T` is resolved only while the entity is loaded. A parameter of type `NavigationEntity<T>` or `INavigationEntity` gets the handle.
 
-The pages below a data segment are created after the entity has loaded. The page that owns the segment is created at once, so it can show progress, and `INavigationStatus.EntityLoading` tells which load is awaited. If the load fails, the navigation ends with a `NavigationFailedResponse` that carries the exception in `Error`, the requested route and a `Retry` function. A retry shows only what is not shown yet, and the entity loads again.
+The pages below a data segment are created after the entity has loaded. The page that owns the segment is created at once, so it can show progress, and `INavigationStatus.EntityLoading` tells which load is awaited. If the load fails, the navigation ends with a `NavigationFailedResponse` that carries the exception in `Error`, the requested route and a `Retry` function. A retry shows only what is not shown yet, and the entity loads again. A `ReloadAsync()` while a navigation waits for the entity replaces the awaited attempt: the navigation goes on with the new one, and does not wait for the old one, which may never end.
 
 `INavigationStatus.NavigationFailed` is raised for every failure after `NavigationFinished`. A refusal by the navigation rules is a `NavigationDeniedResponse`, so that the application can send the user to sign in instead of offering a retry.
 
