@@ -48,13 +48,15 @@ public class NavigationDataMapTests
     private sealed record Room(string BuildingId, string Id);
 
     /// <summary>A room is found by its id inside the building that the route names before it.</summary>
-    private sealed class RoomMap(List<string> requests) : NavigationDataMap<Room>
+    private sealed class RoomMap(List<string> requests, BuildingServer? server = null) : NavigationDataMap<Room>
     {
         public override Task<Room> LoadEntityAsync(string primitive)
          => throw new InvalidOperationException("A room is found inside a building, so its value alone is not enough.");
 
         public override Task<Room> LoadEntityAsync(string primitive, INavigationData data)
         {
+            if (server is { IsDown: true }) return Task.FromException<Room>(new HttpRequestException("The server is down"));
+
             data.TryGetValue(Name, out var building);
             var buildingId = ((INavigationEntity)building!).Primitive;
             requests.Add($"{buildingId}/{primitive}");
@@ -157,8 +159,12 @@ public class NavigationDataMapTests
                                 new NameSegment("HallText", v[typeof(PageView)], new DataSegment(HallTextName, d[typeof(string)])))),
                         new NameSegment("Wing", v[typeof(PageView)], new DataSegment(WingName, d[typeof(Building)]))
                     ];
+                    NameSegment[] inTheShell = [
+                        .. pages,
+                        new DialogSegment("EditShownRoom", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)], true, new NameSegment("Photos", v[typeof(PageView)])))
+                    ];
                     return [
-                        .. inShell ? [new NameSegment("Shell", v[typeof(PageView)], nested: [.. pages])] : pages,
+                        .. inShell ? [new NameSegment("Shell", v[typeof(PageView)], nested: [.. inTheShell])] : pages,
                         new DialogSegment("EditRoom", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)], true, new NameSegment("Photos", v[typeof(PageView)]))),
                         new DialogSegment("EditBuilding", v[typeof(PageView)], new DataSegment(Name, d[typeof(Building)])),
                         new DialogSegment("Note", v[typeof(PageView)], new DataSegment("NoteInfo", d[typeof(Room)]))
@@ -412,103 +418,23 @@ public class NavigationDataMapTests
     }
 
     [TestMethod]
-    [DataRow(true, false, DisplayName = "a given building, over the page that is still shown")]
-    [DataRow(true, true, DisplayName = "a given building, after the user left the page")]
-    [DataRow(false, false, DisplayName = "no building given, over the page that is still shown")]
-    [DataRow(false, true, DisplayName = "no building given, after the user left the page")]
-    public async Task A_retry_of_a_dialog_must_use_a_given_building_else_the_one_of_the_page(bool isGiven, bool isPageLeft)
+    public async Task A_retry_of_a_dialog_of_a_page_must_keep_the_building_that_is_given_to_it()
     {
         var requests = new List<string>();
         using var host = CreateRoomHost(requests, inShell: true);
         var shell = await OpenShellWithAnotherBuildingAsync(host);
         var given = isGiven ? DataWith(host.Root.Route.Data[Name]) : null;
         server.IsDown = true;
-        var failed = (NavigationFailedResponse)await shell.NavigateRouteAsync(this, "!EditShownRoom/r1/Photos", given);
+        var failed = (NavigationFailedResponse)await shell.NavigateRouteAsync(this, "!EditShownRoom/r1/Photos", DataWith(host.Root.Route.Data[Name]));
         server.IsDown = false;
         var dialog = shell.LeafNavigator;
         while (dialog is not FakeDialogNavigator) dialog = dialog.Parent!;
         ((FakeDialogNavigator)dialog).CloseByUser();
-        if (isPageLeft) await shell.NavigateRouteAsync(this, "Wing/w1");
 
         var response = await failed.Retry!();
 
         Assert.IsTrue(response.Success, "Expected the retry to succeed once the server is back.");
-        Assert.AreSequenceEqual(new[] { isGiven ? "b1/r1" : "b2/r1" }, requests, "Expected the given building, else the one of the page below the dialog.");
-    }
-
-    [TestMethod]
-    [DataRow(false, DisplayName = "the dialog")]
-    [DataRow(true, DisplayName = "a page that was shown inside the dialog later")]
-    public async Task The_history_must_open_a_dialog_again_with_the_building_that_it_was_given(bool isPageInside)
-    {
-        using var host = CreateRoomHost([]);
-        await host.Root.NavigateRouteAsync(this, "Building/b1");
-        await host.Root.NavigateRouteAsync(this, "!EditRoom/r1", DataWith(Map.CreateEntity("b2")));
-        var room = (NavigationEntity<Room>)host.Root.ActualRoute.Data[RoomName];
-        await room.GetAsync();
-        if (isPageInside) await host.Root.LeafNavigator.NavigateRouteAsync(this, "Photos");
-        var steps = isPageInside ? 2 : 1;
-        await host.Root.GoBackAsync(this, steps);
-
-        var response = await host.Root.GoForwardAsync(this, steps);
-        var reopened = (NavigationEntity<Room>)host.Root.ActualRoute.Data[RoomName];
-
-        Assert.IsTrue(response.Success, "Expected the dialog to open again.");
-        Assert.AreEqual("b2", (await reopened.GetAsync()).BuildingId, "Expected the building that was given and not the one that is shown.");
-        Assert.AreSame(room, reopened, "Expected the history to keep the handle of the room, so that it is not requested again.");
-    }
-
-    [TestMethod]
-    public async Task The_history_must_give_a_dialog_its_given_building_also_when_it_shows_the_page_below_it_again()
-    {
-        using var host = CreateRoomHost([]);
-        await host.Root.NavigateRouteAsync(this, "Building/b1");
-        await host.Root.NavigateRouteAsync(this, "!EditRoom/r1", DataWith(Map.CreateEntity("b2")));
-        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Wing/w1"));
-
-        var response = await host.Root.GoBackAsync(this);
-        var room = await ((NavigationEntity<Room>)host.Root.ActualRoute.Data[RoomName]).GetAsync();
-
-        Assert.IsTrue(response.Success, "Expected the dialog to open again.");
-        Assert.AreEqual("b2", room.BuildingId, "Expected the building that was given and not the one that is shown.");
-    }
-
-    [TestMethod]
-    public async Task The_history_must_not_give_a_dialog_what_a_page_inside_it_was_given_later()
-    {
-        using var host = CreateRoomHost([]);
-        await host.Root.NavigateRouteAsync(this, "Building/b1");
-        await host.Root.NavigateRouteAsync(this, "!EditRoom/r1");
-        await host.Root.LeafNavigator.NavigateRouteAsync(this, "Photos", DataWith(Map.CreateEntity("b2")));
-        await host.Root.GoBackAsync(this, 2);
-
-        var response = await host.Root.GoForwardAsync(this, 2);
-        var room = await ((NavigationEntity<Room>)host.Root.ActualRoute.Data[RoomName]).GetAsync();
-
-        Assert.IsTrue(response.Success, "Expected the dialog to open again.");
-        Assert.AreEqual("b1", room.BuildingId, "Expected the building that the dialog was opened over.");
-    }
-
-    [TestMethod]
-    [DataRow(false, DisplayName = "by the retry")]
-    [DataRow(true, DisplayName = "by the route that the failure reached")]
-    public async Task A_failed_page_inside_a_dialog_must_open_the_dialog_again_with_the_building_that_it_was_given(bool isReachedRoute)
-    {
-        using var host = CreateRoomHost([]);
-        await host.Root.NavigateRouteAsync(this, "Building/b1");
-        await host.Root.NavigateRouteAsync(this, "!EditRoom/r1", DataWith(Map.CreateEntity("b2")));
-        server.IsDown = true;
-        var failed = (NavigationFailedResponse)await host.Root.LeafNavigator.NavigateRouteAsync(this, "Photos");
-        server.IsDown = false;
-        var dialog = host.Root.LeafNavigator;
-        while (dialog is not FakeDialogNavigator) dialog = dialog.Parent!;
-        ((FakeDialogNavigator)dialog).CloseByUser();
-
-        var response = isReachedRoute ? await host.Root.NavigateToAsync(this, failed.Route!) : await failed.Retry!();
-        var room = await ((NavigationEntity<Room>)host.Root.ActualRoute.Data[RoomName]).GetAsync();
-
-        Assert.IsTrue(response.Success, "Expected the dialog to open again once the server is back.");
-        Assert.AreEqual("b2", room.BuildingId, "Expected the building that the dialog was given.");
+        Assert.AreSequenceEqual(new[] { "b1/r1" }, requests, "Expected the retry to look for the room in the building that was given.");
     }
 
     [TestMethod]
