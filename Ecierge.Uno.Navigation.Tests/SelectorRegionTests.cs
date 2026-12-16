@@ -648,6 +648,29 @@ public class SelectorRegionTests
         Assert.AreEqual("Form/Mechanical", host.Root.ActualRoute.ToPath(), "Expected the page that is shown to stay the one of the route.");
     }
 
+    [TestMethod]
+    public async Task A_selected_item_whose_region_shows_a_page_when_it_is_attached_late_must_answer_with_that_page()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form/Mechanical");
+        // Subscribed before the selection waits, so the region shows its page before the selection goes on
+        SelectorOf(host).ChildNavigatorChanged += (_, e) =>
+        {
+            if (e.NewNavigator is { } region) RestoreShown(region, "Leased");
+        };
+        var finished = new List<NavigationResponse>();
+        host.Status.NavigationFinished += (_, response) => finished.Add(response);
+        var pending = SelectorOf(host).SelectByUserAsync("Physical").AsTask();
+
+        SelectorOf(host).AttachRegion("Physical");
+        var response = await pending;
+
+        Assert.IsTrue(response.Success, "Expected the item to be selected.");
+        Assert.AreEqual("Form/Physical/Leased", response.Route.ToPath(), "Expected the page that the region shows.");
+        Assert.AreEqual("Form/Physical/Leased", finished.Single().Route.ToPath(), "Expected the announced route to have it too.");
+    }
+
     /// <summary>
     /// Opens the dialog Note over the page Physical, which then attaches its region under the dialog and shows its page
     /// Owned there.
