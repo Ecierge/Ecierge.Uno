@@ -427,16 +427,12 @@ internal static class RouteExtensions
             .ToList();
         // The pages below a page that shows the entity of a dialog are not around the entity, as the ones below the
         // segment are not
-        var pages = allPages
-            .ExceptBy(
-                DataSegmentsBelow(segment.Nested)
-                    .Concat(samePages.SelectMany(page => DataSegmentsBelow(page.Nested)))
-                    .Select(below => below.Name)
-                    .Append(segment.Name),
-                page => page.Name,
-                nameComparer
-            )
-            .ToList();
+        var notAround = DataSegmentsBelow(segment.Nested)
+            .Concat(samePages.SelectMany(page => DataSegmentsBelow(page.Nested)))
+            .Select(below => below.Name)
+            .Append(segment.Name)
+            .ToHashSet(nameComparer);
+        var pages = OnePerName(allPages.Where(page => !notAround.Contains(page.Name)).ToList(), data, steps, serviceProvider);
         List<DataSegment> around = [.. parents, .. pages];
         data = data
             .RemoveRange(DataSegmentsBelow(RootOf(segment).Nested)
@@ -610,6 +606,42 @@ internal static class RouteExtensions
         string text => text,
         _ => null
     };
+
+    /// <summary>
+    /// Leaves one page of every name that the data of the pages has, in the order of the pages. Alternative pages can use
+    /// one name, each for entities of a map of its own: the page whose map takes the entity that the data holds is left,
+    /// else the page that the route has, else the first one.
+    /// </summary>
+    private static List<DataSegment> OnePerName(List<DataSegment> pages, INavigationData data, IEnumerable<RouteSegmentInstance>? steps, IServiceProvider serviceProvider)
+    {
+        var applicable = pages
+            .GroupBy(page => page.Name, nameComparer)
+            .Select(
+                named => named
+                    .OrderByDescending(page => HoldsEntityOf(page, data, serviceProvider))
+                    .ThenByDescending(page => HasPage(page, data, steps))
+                    .First()
+            )
+            .ToHashSet<DataSegment>(ReferenceEqualityComparer.Instance);
+        return pages.FindAll(applicable.Contains);
+    }
+
+    /// <summary>
+    /// Tells that the data holds, under the name of the page, an entity of the map of the page, a task of one or its
+    /// handle. A text does not tell: it can be the value of the entity of any of the pages.
+    /// </summary>
+    private static bool HoldsEntityOf(DataSegment page, INavigationData data, IServiceProvider serviceProvider)
+    {
+        if (page.DataMap is not { } mapType || !data.TryGetValue(page.Name, out var value) || value is string) return false;
+
+        var entityType = ((INavigationDataMap)serviceProvider.GetRequiredService(mapType)).EntityType;
+        return value switch
+        {
+            INavigationEntity handle => handle.EntityType == entityType,
+            Task task => GetTaskResultType(task) == entityType,
+            _ => entityType.IsInstanceOfType(value)
+        };
+    }
 
     /// <summary>
     /// Tells that a route has a page: its steps hold the step of the data of the page. Where the steps are not known,
