@@ -743,9 +743,17 @@ public partial class GroupedComboBox : ListViewBase
         stopObservingGroups = null;
     }
 
-    private void OnGroupsChanged(IObservableVector<object> sender, IVectorChangedEventArgs e) => ObserveGroups();
+    private void OnGroupsChanged(IObservableVector<object> sender, IVectorChangedEventArgs e)
+    {
+        itemsByText = null;
+        ObserveGroups();
+    }
 
-    private void OnGroupItemsChanged(IObservableVector<object> sender, IVectorChangedEventArgs e) => RebuildGroupedContainers();
+    private void OnGroupItemsChanged(IObservableVector<object> sender, IVectorChangedEventArgs e)
+    {
+        itemsByText = null;
+        RebuildGroupedContainers();
+    }
 
     /// <summary>
     /// Builds the containers of the items anew after a change of a grouped source.
