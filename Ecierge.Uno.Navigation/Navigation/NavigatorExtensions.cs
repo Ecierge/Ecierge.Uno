@@ -419,6 +419,28 @@ public static class NavigatorExtensions
         }
     }
 
+    // Waits until the attempt ends or a reload replaces it: an attempt that was replaced may never end. A failure of
+    // the attempt is not thrown here
+    private static async Task WaitForAttemptAsync(INavigationEntity entity, Task attempt)
+    {
+        var replaced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnChanged(object? sender, EventArgs args)
+        {
+            if (!ReferenceEquals(entity.LoadTask, attempt)) replaced.TrySetResult();
+        }
+
+        entity.Changed += OnChanged;
+        try
+        {
+            // A reload can have replaced the attempt before anybody listened
+            if (ReferenceEquals(entity.LoadTask, attempt)) await Task.WhenAny(attempt, replaced.Task).ConfigureAwait(true);
+        }
+        finally
+        {
+            entity.Changed -= OnChanged;
+        }
+    }
+
     private static async ValueTask<NavigationResponse> NavigateSegmentsAsync(
         RouteNavigation navigation,
         Navigator navigator,
@@ -488,8 +510,7 @@ public static class NavigatorExtensions
                     while (true)
                     {
                         await navigator.RaiseEntityLoading(entity, loading);
-                        // Not thrown here: a failure counts only when nothing replaced the attempt
-                        await loading.ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+                        await WaitForAttemptAsync(entity, loading);
 
                         // A reload that started meanwhile replaced the attempt, and the pages read the new one, also
                         // when it has failed already. LoadTask gives it without starting another
@@ -497,7 +518,8 @@ public static class NavigatorExtensions
                         loading = entity.LoadTask;
                     }
 
-                    if (!entity.IsLoaded) await loading;
+                    // An attempt that a reload replaced may never end, and then nobody waits for it
+                    if (!entity.IsLoaded && loading.IsCompleted) await loading;
                 }
 #pragma warning disable CA1031 // Do not catch general exception types
                 catch (Exception ex)
