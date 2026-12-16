@@ -259,6 +259,46 @@ public sealed class NavigationRegionTests
         Assert.AreSame(tree.RootRegion, RegionOf(element)?.Parent, "Expected the element to have a region under the region above the host.");
     }
 
+    // WinUI raises Loaded for an element that is moved at once before its late Unloaded, so the element still has the
+    // region of the old place then. Uno raises Unloaded first, so these tests give an element its region themselves,
+    // before it is loaded.
+    [TestMethod]
+    public async Task An_element_that_is_loaded_under_another_region_with_its_old_one_must_attach_a_region_under_the_new_one()
+    {
+        var tree = await CreateTreeAsync();
+        var (first, second) = await ShowTwoRegionsAsync(tree);
+        var element = new ContentControl();
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(element, "Tab1");
+        first.Panel.Children.Add(element);
+        element.AttachRegion("Tab1");
+
+        first.Panel.Children.Remove(element);
+        second.Panel.Children.Add(element);
+        await UIHelper.WaitForLoaded(element);
+        await UIHelper.WaitForIdle();
+
+        Assert.AreSame(RegionOf(second.Control), RegionOf(element)?.Parent, "Expected the region of the element to be under the region around the element.");
+        Assert.IsNull(RegionOf(first.Panel), "Expected the place that the element has left to keep no mark of its region.");
+    }
+
+    [TestMethod]
+    public async Task An_element_that_is_loaded_with_the_region_of_its_place_must_keep_that_region()
+    {
+        var tree = await CreateTreeAsync();
+        var (first, _) = await ShowTwoRegionsAsync(tree);
+        var element = new ContentControl();
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(element, "Tab1");
+        first.Panel.Children.Add(element);
+        element.AttachRegion("Tab1");
+        var attached = RegionOf(element);
+
+        await UIHelper.WaitForLoaded(element);
+        await UIHelper.WaitForIdle();
+
+        Assert.IsNotNull(attached, "Expected the element to have a region before it is loaded.");
+        Assert.AreSame(attached, RegionOf(element), "Expected the element to keep the region that is under the region around it.");
+    }
+
     [TestMethod]
     public async Task A_selector_bar_that_is_loaded_again_must_report_the_route_of_the_item_that_it_still_shows()
     {
@@ -400,6 +440,35 @@ public sealed class NavigationRegionTests
         var scope = new NavigationScope(services.CreateScope(), app.MainWindow ?? throw new InvalidOperationException("The app has no window."), rootSegment, root);
         root.AttachRootNavigationRegion(scope);
         return new TestTree(root, RegionOf(root) ?? throw new InvalidOperationException("The root region is not attached."), panel, host);
+    }
+
+    private sealed record RegionHost(ContentControl Control, StackPanel Panel);
+
+    /// <summary>
+    /// Shows two regions of the <c>Main</c> segment side by side in the host, each with a panel for the content of the
+    /// test.
+    /// </summary>
+    private static async Task<(RegionHost First, RegionHost Second)> ShowTwoRegionsAsync(TestTree tree)
+    {
+        var panel = new StackPanel();
+        RegionHost AddHost()
+        {
+            var content = new StackPanel();
+            var control = new ContentControl { Content = content };
+            // Without the boundary the second region would find the marks of the first one and nest under it
+            var boundary = new Border { Child = control };
+            global::Ecierge.Uno.Navigation.NavigationRegion.SetIsBoundary(boundary, true);
+            panel.Children.Add(boundary);
+            return new RegionHost(control, content);
+        }
+
+        var first = AddHost();
+        var second = AddHost();
+        await ShowInHostAsync(tree, panel);
+        await UIHelper.WaitForIdle();
+        first.Control.AttachRegion(MainSegment);
+        second.Control.AttachRegion(MainSegment);
+        return (first, second);
     }
 
     private static async Task<T> ShowInHostAsync<T>(TestTree tree, T content)
