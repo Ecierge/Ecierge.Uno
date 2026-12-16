@@ -37,6 +37,14 @@
       "compatibleTargetFramework": "windows",
       "nativeDebugging": true
     },
+    "Ecierge.Uno.App (Runtime tests, WinAppSDK Unpackaged)": {
+      "commandName": "Project",
+      "compatibleTargetFramework": "windows",
+      "environmentVariables": {
+        "ECIERGE_RUNTIME_TESTS": "1",
+        "ECIERGE_RUNTIME_TESTS_OUTPUT_PATH": "$(ProjectDir)nunit-runtime-tests-windows.xml"
+      }
+    },
     "Ecierge.Uno.App (WinAppSDK Packaged)": {
       "commandName": "MsixPackage",
       "compatibleTargetFramework": "windows"
@@ -49,6 +57,14 @@
     "Ecierge.Uno.App (Desktop)": {
       "commandName": "Project",
       "compatibleTargetFramework": "desktop"
+    },
+    "Ecierge.Uno.App (Runtime tests, Desktop)": {
+      "commandName": "Project",
+      "compatibleTargetFramework": "desktop",
+      "environmentVariables": {
+        "UNO_RUNTIME_TESTS_RUN_TESTS": "true",
+        "UNO_RUNTIME_TESTS_OUTPUT_PATH": "$(ProjectDir)nunit-runtime-tests-desktop.xml"
+      }
     },
     "Ecierge.Uno.App (Desktop WSL2)": {
       "commandName": "WSL2",
