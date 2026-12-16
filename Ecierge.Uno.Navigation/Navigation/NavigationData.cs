@@ -227,11 +227,11 @@ internal static class RouteExtensions
             var name = step.DataSegment.Name;
             // The data holds one value for a name that a page and a dialog can use for two. The handle of the other one
             // is among the ones that the route came with, or the history kept it with the step
-            if (!HoldsHandleOf(data, name, step.Primitive)
-                && (HandleOf(route.Data, name, step.Primitive) ?? step.KeptHandle) is { } known)
+            if (!HoldsHandleOf(data, name, map.EntityType, step.Primitive)
+                && (HandleOf(route.Data, name, map.EntityType, step.Primitive) ?? step.KeptHandle) is { } known)
                 data = data.SetItem(name, known);
             var seen = data.SeenOnceBy(step.DataSegment, serviceProvider, steps, looks);
-            var entity = step.Data is { } task && GetTaskResultType(task) == map.EntityType && !HoldsHandleOf(seen, name, step.Primitive)
+            var entity = step.Data is { } task && GetTaskResultType(task) == map.EntityType && !HoldsHandleOf(seen, name, map.EntityType, step.Primitive)
                 ? map.CreateEntity(task, step.Primitive, seen.Remove(name))
                 : map.GetOrCreateEntity(seen, name, step.Primitive);
             data = data.SetItem(name, entity);
@@ -323,8 +323,10 @@ internal static class RouteExtensions
         for (var index = 0; index < page.Segments.Length; index++)
         {
             if (segments[index] is DataSegmentInstance step
-                && !HoldsHandleOf(route.Data, step.DataSegment.Name, step.Primitive)
-                && HandleOf(page.Data, step.DataSegment.Name, step.Primitive) is { } handle)
+                && page.Data.TryGetValue(step.DataSegment.Name, out var shown)
+                && shown is INavigationEntity handle
+                && string.Equals(handle.Primitive, step.Primitive, StringComparison.OrdinalIgnoreCase)
+                && !HoldsHandleOf(route.Data, step.DataSegment.Name, handle.EntityType, step.Primitive))
                 segments = segments.SetItem(index, step with { KeptHandle = handle });
         }
 
@@ -579,9 +581,13 @@ internal static class RouteExtensions
         return data;
     }
 
+    // One value can name entities of two types, where alternative pages use one name for their data
     private static bool IsSameValue(object before, object now)
      => Equals(before, now)
-        || (ValueOf(before) is { } was && ValueOf(now) is { } becomes && string.Equals(was, becomes, StringComparison.OrdinalIgnoreCase));
+        || (ValueOf(before) is { } was
+            && ValueOf(now) is { } becomes
+            && string.Equals(was, becomes, StringComparison.OrdinalIgnoreCase)
+            && !(before is INavigationEntity one && now is INavigationEntity other && one.EntityType != other.EntityType));
 
     private static string? ValueOf(object value) => value switch
     {
@@ -679,15 +685,16 @@ internal static class RouteExtensions
         }
     }
 
-    private static INavigationEntity? HandleOf(INavigationData data, string name, string primitive)
+    private static INavigationEntity? HandleOf(INavigationData data, string name, Type entityType, string primitive)
      => data.TryGetValue(name, out var value)
         && value is INavigationEntity entity
+        && entity.EntityType == entityType
         && string.Equals(entity.Primitive, primitive, StringComparison.OrdinalIgnoreCase)
             ? entity
             : null;
 
-    private static bool HoldsHandleOf(INavigationData data, string name, string primitive)
-     => HandleOf(data, name, primitive) is not null;
+    private static bool HoldsHandleOf(INavigationData data, string name, Type entityType, string primitive)
+     => HandleOf(data, name, entityType, primitive) is not null;
 
     /// <summary>
     /// Finds the type of the result of a task. An async method returns a task of a private subclass of
