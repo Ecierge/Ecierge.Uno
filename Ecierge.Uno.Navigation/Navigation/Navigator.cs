@@ -360,8 +360,9 @@ public abstract class Navigator
             return NavigationResult.Denied(navigationRuleResult.Reasons);
         }
 
-        // The user can go back or forward while the rules are asked; no page of the navigation that was left is created
-        if (request.Superseded.IsCancellationRequested) return SupersededResult();
+        // The user can go back or forward, or on to another page, while the rules are asked; no page of the navigation
+        // that was left is created
+        if (request.IsGivenUp) return SupersededResult();
 
         if (request is DialogSegmentNavigationRequest dialogRequest && !dialogRequest.Handle)
             return await NavigateDialogAsync(dialogRequest);
@@ -405,7 +406,7 @@ public abstract class Navigator
         {
             // Asked again on the thread of the user interface, which the creation of the page may have waited for
             var queued = request;
-            result = await Dispatcher.EnqueueAsync(() => queued.Superseded.IsCancellationRequested
+            result = await Dispatcher.EnqueueAsync(() => queued.IsGivenUp
                 ? new ValueTask<NavigationResult>(SupersededResult())
                 : NavigateCoreAsync(queued));
         }
