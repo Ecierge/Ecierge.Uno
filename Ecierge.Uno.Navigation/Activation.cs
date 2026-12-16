@@ -116,6 +116,22 @@ internal static class Activation
     }
 
     /// <summary>
+    /// Resolves the protocol activation of the application: on Windows with the Windows Runtime APIs, and from the
+    /// command line when they give none, as for an application that is not packaged. Elsewhere from the command line.
+    /// </summary>
+    /// <returns>
+    /// The <see cref="Uri"/> if the application instance was activated
+    /// via a protocol activation, <see langword="null"/> otherwise.
+    /// </returns>
+    internal static Uri? GetProtocolActivationUri()
+    {
+#if WINDOWS10_0_17763_0_OR_GREATER
+        if (IsAppInstanceActivationSupported() && GetProtocolActivationUriWithWindowsRuntime() is { } activation) return activation;
+#endif
+        return GetProtocolActivationUriFromCommandLineArguments(Environment.GetCommandLineArgs());
+    }
+
+    /// <summary>
     /// Resolves the protocol activation using the Windows Runtime APIs, if applicable.
     /// </summary>
     /// <returns>

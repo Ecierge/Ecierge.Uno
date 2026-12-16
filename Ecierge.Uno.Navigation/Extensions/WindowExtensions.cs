@@ -29,11 +29,8 @@ public static partial class WindowExtensions
 
         bool requiresDelayedActivation = false;
         // TODO: Implement schema activation check
-#if WINDOWS10_0_17763_0_OR_GREATER
-        requiresDelayedActivation = Activation.IsAppInstanceActivationSupported() && Activation.GetProtocolActivationUriWithWindowsRuntime() is Uri;
-#elif DESKTOP
-        requiresDelayedActivation = Activation.GetProtocolActivationUriFromCommandLineArguments(Environment.GetCommandLineArgs()) is Uri;
-#else
+#if WINDOWS10_0_17763_0_OR_GREATER || DESKTOP
+        requiresDelayedActivation = Activation.GetProtocolActivationUri() is Uri;
 #endif
         var hostLifetime = serviceProvider.GetRequiredService<IHostApplicationLifetime>();
         if (!requiresDelayedActivation) window.Activate();
