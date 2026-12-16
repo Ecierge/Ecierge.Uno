@@ -446,4 +446,40 @@ public class DeepLinkNavigationTests
 
         Assert.AreSequenceEqual(new[] { "Home" }, host.Root.Journal.Entries.Select(e => e.Path), "Expected the application to show a page whatever reading the link does.");
     }
+
+    [TestMethod]
+    [DataRow("Home/!Wizard/Step")]
+    [DataRow("Second/!Wizard/Step")]
+    public async Task A_launch_link_that_fails_inside_its_dialog_must_not_leave_the_dialog_over_the_default_page(string path)
+    {
+        using var host = CreateLaunchHost();
+        FakeDialogNavigator? dialog = null;
+        host.Plan.Hold = (navigator, request) =>
+        {
+            if (request.NameSegment.Name != "Step") return null;
+
+            dialog = (FakeDialogNavigator?)navigator.Parent;
+            return Task.FromException(new InvalidOperationException("The view cannot be created"));
+        };
+
+        await StartWithAsync(host, path);
+
+        Assert.IsNotNull(dialog, "Expected the link to open its dialog before it failed.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog of the link to be closed.");
+        Assert.AreEqual("Home", host.Root.ActualRoute.ToPath(), "Expected the default page to be the only one shown.");
+        Assert.AreSequenceEqual(new[] { "Home" }, host.Root.Journal.Entries.Select(e => e.Path), "Expected the history to have the default page.");
+    }
+
+    [TestMethod]
+    public async Task A_launch_link_that_fails_below_the_default_page_must_record_the_default_page()
+    {
+        using var host = CreateLaunchHost();
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == "Reports"
+            ? Task.FromException(new InvalidOperationException("The view cannot be created"))
+            : null;
+
+        await StartWithAsync(host, "Home/Reports");
+
+        Assert.AreSequenceEqual(new[] { "Home" }, host.Root.Journal.Entries.Select(e => e.Path), "Expected the history to have the page that the application starts with.");
+    }
 }
