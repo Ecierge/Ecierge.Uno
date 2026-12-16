@@ -220,9 +220,27 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
         var segmentName = navigator.Region.Segment.Name;
         childNavigators[segmentName] = new(navigator);
         // A hidden page can attach its region too, and so can the page under a dialog: the region is found when the item
-        // is selected or the dialog is closed
+        // is selected or the dialog is closed. It gets the route of its page now, so that what its control shows
+        // already follows that route
         if (Route.LastNamedSegment?.NameSegment.Name == segmentName && ChildNavigator is not IDialogNavigator)
             base.AttachChildNavigator(navigator);
+        else
+            navigator.StartAt(RouteOfPage(navigator.Region.Segment));
+    }
+
+    /// <summary>
+    /// Gets the route from the root to the page of an item. The selector has it for the selected item; for another one
+    /// it is the route of the page around the selector followed by the item.
+    /// </summary>
+    private Routing.Route RouteOfPage(NameSegment item)
+    {
+        if (Route.LastNamedSegment?.NameSegment.Name == item.Name) return Route;
+
+        // The segment of the region of the selector ends the route of the page around it. A selector at the root has no
+        // step of its own in the route
+        var own = (RouteSegment?)Region.Segment.DataSegment ?? Region.Segment;
+        var around = Route.Segments.Any(step => step.Segment == own) ? Route.TrimTill(own) : Route.Take(0);
+        return around.CanAdd(item) ? around.Add(item) : around;
     }
 
     /// <inheritdoc/>
