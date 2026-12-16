@@ -2,9 +2,11 @@
 
 The tests in this folder run inside the app itself, on the real UI of a head, with the `Uno.UI.RuntimeTests.Engine` package. They are MSTest classes, so Test Explorer lists them once for every target framework of the app, but they are meant to be started with the settings below, which make the app run them after start-up.
 
+Run the commands below from the root of the repository. The launch profiles put the result files next to the project with `$(ProjectDir)`, which `dotnet run` expands only with the .NET 11 SDK. The .NET 10 SDK takes it as a part of the file name.
+
 ## Windows head
 
-The embedded runner of the engine does not work in an unpackaged Windows app, so [WindowsRuntimeTestsRunner](WindowsRuntimeTestsRunner.cs) runs every `[TestMethod]` of the `[TestClass]` types, once for each `[DataRow]`, after the app has started.
+The embedded runner of the engine does not work in an unpackaged Windows app, so [WindowsRuntimeTestsRunner](WindowsRuntimeTestsRunner.cs) runs every `[TestMethod]` of the `[TestClass]` types after the app has started.
 
 The launch profile `Ecierge.Uno.App (Runtime tests, WinAppSDK Unpackaged)` sets `ECIERGE_RUNTIME_TESTS` and `ECIERGE_RUNTIME_TESTS_OUTPUT_PATH`:
 
@@ -34,7 +36,7 @@ $env:UNO_RUNTIME_TESTS_OUTPUT_PATH = "$PWD\runtime-tests.xml"
 dotnet run --project Ecierge.Uno.App -f net10.0-desktop --no-launch-profile
 ```
 
-A browser cannot write a file, so on WebAssembly the results go to a URL that you serve. Pass the settings in the address of the page, for example `http://localhost:5000/?UNO_RUNTIME_TESTS_RUN_TESTS=true&UNO_RUNTIME_TESTS_OUTPUT_URL=<url>`, or set `UNO_RUNTIME_TESTS_OUTPUT_URL` as an environment variable of the head.
+A browser cannot write a file, so on WebAssembly the results go to a URL that you serve. It must accept a `POST` request and store its body. Pass the settings in the address of the page, for example `http://localhost:5000/?UNO_RUNTIME_TESTS_RUN_TESTS=true&UNO_RUNTIME_TESTS_OUTPUT_URL=<url>`, where `<url>` is URL-encoded, or set `UNO_RUNTIME_TESTS_OUTPUT_URL` as an environment variable of the head.
 
 ## Skipped tests
 
