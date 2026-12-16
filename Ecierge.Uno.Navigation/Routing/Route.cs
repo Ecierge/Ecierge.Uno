@@ -72,6 +72,12 @@ public record DataSegmentInstance(DataSegment DataSegment, string Primitive, Tas
     /// <inheritdoc/>
     public override RouteSegment Segment => DataSegment;
 
+    /// <summary>
+    /// Gets the handle of the entity that the history keeps with the step, when the data of the route holds another
+    /// value under the name of the segment, as with a dialog that uses the name of the data of its page.
+    /// </summary>
+    internal INavigationEntity? KeptHandle { get; init; }
+
     // An empty value leaves an empty segment in the text of a route, which is read back as a mistake or as no value
     private static string Written(DataSegment segment, string value)
      => string.IsNullOrEmpty(value)
