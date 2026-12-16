@@ -148,6 +148,9 @@ internal sealed class FakeSelectorNavigator : SelectorNavigator<Microsoft.UI.Xam
 
     protected override NavigationResult SelectItem(NavigationRequest request)
     {
+        // The item is selected already, so the region keeps what is shown below it, as the selectors of the library do
+        if (Selected == request.NameSegment.Name) return new NavigationResult(request, isSkipped: true);
+
         Selected = request.NameSegment.Name;
         return new NavigationResult(request);
     }

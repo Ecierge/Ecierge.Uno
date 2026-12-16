@@ -22,6 +22,7 @@ public class SelectorNavigationTests
         {
             views.Register(new ViewMap<PageView>());
             routes.Register((v, _) => [
+                new DialogSegment("Help", v[typeof(PageView)]),
                 new NameSegment(
                     "Shell",
                     v[typeof(PageView)],
@@ -106,6 +107,23 @@ public class SelectorNavigationTests
 
         Assert.IsTrue(response.Success, "Expected the item to be selected without its default page.");
         Assert.AreEqual("Shell/Orders", host.Root.ActualRoute.ToPath(), "Expected no page without the value that it needs.");
+    }
+
+    [TestMethod]
+    [DataRow("Home", true, DisplayName = "the item that is selected already")]
+    [DataRow("Reports", false, DisplayName = "another item")]
+    public async Task A_route_of_a_selector_must_close_a_dialog_only_when_it_selects_another_item(string item, bool isOpen)
+    {
+        var (host, selector) = await OpenSelector();
+        using var _ = host;
+        await selector.SelectByUserAsync("Home");
+        await host.Root.NavigateRouteAsync(this, "!Help");
+        var dialog = (FakeDialogNavigator)host.Root.LeafNavigator;
+
+        var response = await selector.NavigateRouteAsync(this, item);
+
+        Assert.IsTrue(response.Success, "Expected the item to be shown.");
+        Assert.AreEqual(isOpen, dialog.IsOpen, "Expected the dialog to stay only over the page that stays.");
     }
 
     [TestMethod]

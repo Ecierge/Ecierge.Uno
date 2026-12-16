@@ -293,6 +293,16 @@ public abstract class Navigator
         if (request is DialogSegmentNavigationRequest dialogRequest && !dialogRequest.Handle)
             return await NavigateDialogAsync(dialogRequest);
 
+        // A dialog that is open must not stay over a page that is replaced
+        if (!KeepsContent(request) && DialogsBelow() is { Count: > 0 } dialogs)
+        {
+            var reason = Dispatcher.HasThreadAccess
+                ? await CloseDialogsAsync(dialogs)
+                : await Dispatcher.EnqueueAsync(() => CloseDialogsAsync(dialogs));
+            if (reason is not null) return new NavigationResult(reason);
+            if (request.Superseded.IsCancellationRequested) return SupersededResult();
+        }
+
         var oldChildNavigator = ChildNavigator;
         var oldRequestedRoute = RequestedRoute;
         // When the same level navigation happened, the child navigator should be null
@@ -359,6 +369,46 @@ public abstract class Navigator
     }
 
     private static NavigationResult SupersededResult() => new("The navigation was superseded");
+
+    /// <summary>
+    /// Tells whether a navigation to the request leaves what the region shows as it is, as a selector does with the item
+    /// that is selected already, so that a dialog over it can stay.
+    /// </summary>
+    /// <param name="request">The request of the navigation.</param>
+    /// <returns><see langword="false"/> by default: the content of the region is replaced.</returns>
+    internal virtual bool KeepsContent(NavigationRequest request) => false;
+
+    /// <summary>
+    /// Gets the navigators of the dialogs over the region of the navigator and the regions inside it, the innermost
+    /// first.
+    /// </summary>
+    /// <returns>The navigators of the dialogs.</returns>
+    internal IReadOnlyList<Navigator> DialogsBelow()
+    {
+        var dialogs = new List<Navigator>();
+        for (var region = ChildNavigator; region is not null; region = region.ChildNavigator)
+        {
+            if (region is IDialogNavigator) dialogs.Insert(0, region);
+        }
+
+        return dialogs;
+    }
+
+    /// <summary>
+    /// Closes the dialogs in their order, and stops at one that refuses to close.
+    /// </summary>
+    /// <param name="dialogs">The navigators of the dialogs.</param>
+    /// <returns>Why a dialog stays open, or <see langword="null"/> if all of them are closed.</returns>
+    internal static async ValueTask<string?> CloseDialogsAsync(IEnumerable<Navigator> dialogs)
+    {
+        foreach (var dialog in dialogs)
+        {
+            if (!await ((IDialogNavigator)dialog).CloseNavigator())
+                return $"The dialog '{dialog.Region.Segment.Name}' did not close";
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// Sets the route and the name of the segment on the control together, to the page of the request, unless the
