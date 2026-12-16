@@ -364,6 +364,28 @@ public class NavigationJournalTests
     }
 
     [TestMethod]
+    public void A_listener_that_throws_must_not_keep_any_listener_from_the_changes_that_were_made()
+    {
+        var journal = new NavigationJournal();
+        journal.Changed += (_, e) =>
+        {
+            if (e.Entry?.Path == "B") journal.Record(RouteOf("C"), HistoryMode.Push);
+        };
+        journal.Changed += (_, e) =>
+        {
+            if (e.Entry?.Path is "B" or "C") throw new InvalidOperationException("The listener failed at " + e.Entry.Path);
+        };
+        var changes = Listen(journal);
+        journal.Record(RouteOf("A"), HistoryMode.Push);
+
+        var failure = Assert.ThrowsExactly<InvalidOperationException>(() => journal.Record(RouteOf("B"), HistoryMode.Push));
+        journal.Record(RouteOf("D"), HistoryMode.Push);
+
+        Assert.AreSequenceEqual(new[] { "A", "B", "C", "D" }, changes.Select(change => change.Entry!.Path), "Expected the listener behind the one that throws to hear of every change.");
+        Assert.AreEqual("The listener failed at B", failure.Message, "Expected the first failure to reach whoever made the change.");
+    }
+
+    [TestMethod]
     public async Task A_change_that_another_thread_makes_while_a_listener_is_busy_must_be_announced_on_that_thread()
     {
         var journal = new NavigationJournal();
