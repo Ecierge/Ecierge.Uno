@@ -102,7 +102,7 @@ internal sealed class DeepLinkReceiver
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Failed to choose the window for the link {Link}", link);
+            logger.LogError(ex, "Failed to choose the window for the link {Link}", link.WithoutSecrets());
         }
     }
 
@@ -128,11 +128,11 @@ internal sealed class DeepLinkReceiver
                 IsConnected(root) ? await root.NavigateToLinkAsync(source, link).ConfigureAwait(true) : null
             ).ConfigureAwait(true);
             // A link that going back or forward gave up has not failed
-            if (response is not ({ Success: true } or NavigationSupersededResponse)) logger.LogWarning("The link {Link} could not be opened", link);
+            if (response is not ({ Success: true } or NavigationSupersededResponse)) logger.LogWarning("The link {Link} could not be opened", link.WithoutSecrets());
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Failed to open the link {Link}", link);
+            logger.LogError(ex, "Failed to open the link {Link}", link.WithoutSecrets());
         }
     }
 #pragma warning restore CA1031 // Do not catch general exception types

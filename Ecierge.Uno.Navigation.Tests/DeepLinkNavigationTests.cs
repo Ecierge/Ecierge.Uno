@@ -542,6 +542,64 @@ public class DeepLinkNavigationTests
     }
 
     [TestMethod]
+    [DataRow("com.example.auth://callback?code=secret", "com.example.auth://callback/")]
+    [DataRow("com.example.auth:/callback#id_token=secret", "com.example.auth:/callback")]
+    [DataRow("https://user:secret@console.example.com/Nope?code=secret#secret", "https://console.example.com/Nope")]
+    public void A_link_that_cannot_be_opened_must_be_logged_without_its_secrets(string link, string named)
+    {
+        using var host = CreateHost();
+        var source = new RunningSource();
+        var log = new RecordingLogger();
+        new DeepLinkReceiver(source, log).Connect(host.Root, 1);
+
+        source.Receive(link);
+
+        Assert.AreEqual($"The link {named} could not be opened", Assert.ContainsSingle(log.Messages), "Expected the link to be named without what can hold a secret.");
+    }
+
+    private sealed class NoWindow : IDeepLinkTargetSelector
+    {
+        public IEnumerable<Navigator> Select(Uri link, IReadOnlyList<Navigator> roots) => throw new InvalidOperationException("No window");
+    }
+
+    [TestMethod]
+    [DataRow(true, "Failed to choose the window for the link https://console.example.com/Building/b1", DisplayName = "no window can be chosen")]
+    [DataRow(false, "Failed to open the link https://console.example.com/Building/b1", DisplayName = "opening throws")]
+    public void A_link_that_throws_must_be_logged_without_its_secrets(bool isSelectorFailing, string message)
+    {
+        using var host = CreateHost(services =>
+        {
+            if (isSelectorFailing)
+            {
+                services.AddSingleton<IDeepLinkTargetSelector>(new NoWindow());
+            }
+            else
+            {
+                services.RemoveAll<BuildingMap>();
+                services.AddSingleton<BuildingMap>(_ => throw new InvalidOperationException("The data map cannot be created"));
+            }
+        });
+        var source = new RunningSource();
+        var log = new RecordingLogger();
+        new DeepLinkReceiver(source, log).Connect(host.Root, 1);
+
+        source.Receive("https://user:secret@console.example.com/Building/b1?code=secret#secret");
+
+        Assert.AreEqual(message, Assert.ContainsSingle(log.Messages), "Expected the link to be named without what can hold a secret.");
+    }
+
+    [TestMethod]
+    public async Task The_reason_of_a_link_that_is_not_of_the_application_must_not_hold_its_secrets()
+    {
+        using var host = CreateHost();
+
+        var response = await host.Root.NavigateToLinkAsync(this, new Uri("com.example.auth://callback?code=secret"));
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected a failure.");
+        Assert.AreEqual("'com.example.auth://callback/' is not a link to a page of the application", Assert.ContainsSingle(failed.Errors), "Expected the reason, which applications log, to name the link without its secret.");
+    }
+
+    [TestMethod]
     public void A_link_that_waits_for_the_thread_of_its_window_must_not_be_opened_by_a_navigator_that_was_removed()
     {
         var source = new RunningSource();

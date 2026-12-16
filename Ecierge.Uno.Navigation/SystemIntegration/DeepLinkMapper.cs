@@ -97,6 +97,24 @@ public static class DeepLinkMapper
             : null;
     }
 
+    /// <summary>
+    /// Gives the text of a link without the parts that can hold a secret, such as the code of a sign-in: the user, the
+    /// query and the fragment. A log and the reason of a failure name a link this way.
+    /// </summary>
+    /// <param name="uri">The link.</param>
+    /// <returns>The scheme, the host and the path of the link.</returns>
+    internal static string WithoutSecrets(this Uri uri)
+    {
+        // The query and the fragment are cut off the text, as Uri takes a query for a part of the path in some schemes
+        var text = uri.OriginalString;
+        var end = text.AsSpan().IndexOfAny(QueryOrFragment);
+        if (end >= 0) text = text[..end];
+        // Uri gives these components without the user. A relative link has none and stays as it is
+        return Uri.TryCreate(text, UriKind.Absolute, out var bare)
+            ? bare.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped)
+            : text;
+    }
+
     private static string ReadCustomSchemePath(Uri uri)
     {
         // The name of the first segment is read as a host and Uri writes a host in lower case, so the text of the link

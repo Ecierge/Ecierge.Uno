@@ -134,6 +134,16 @@ public class DeepLinkMapperTests
     }
 
     [TestMethod]
+    [DataRow("ecierge-console:Building/3f2a?code=secret#secret", "ecierge-console:Building/3f2a")]
+    [DataRow("com.example.auth://user:secret@callback/signed?code=secret", "com.example.auth://callback/signed")]
+    [DataRow("ftp://user:secret@example.com/a?code=secret", "ftp://example.com/a")]
+    [DataRow("callback#id_token=secret", "callback")]
+    public void A_link_without_its_secrets_must_still_tell_which_link_it_was(string link, string named)
+    {
+        Assert.AreEqual(named, new Uri(link, UriKind.RelativeOrAbsolute).WithoutSecrets(), "Expected the user, the query and the fragment to be left out.");
+    }
+
+    [TestMethod]
     public void A_missing_argument_must_be_refused()
     {
         Assert.ThrowsExactly<ArgumentNullException>(() => DeepLinkMapper.ToRoutePath(null!, Options), "Expected a missing link to be refused.");
