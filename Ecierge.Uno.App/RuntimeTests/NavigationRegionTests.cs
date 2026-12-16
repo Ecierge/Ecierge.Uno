@@ -300,6 +300,67 @@ public sealed class NavigationRegionTests
     }
 
     [TestMethod]
+    public async Task Regions_inside_an_element_that_is_loaded_under_another_region_must_be_attached_under_its_new_region()
+    {
+        var tree = await CreateTreeAsync();
+        var (first, second) = await ShowTwoRegionsAsync(tree);
+        var inner = new ContentControl();
+        var element = new ContentControl { Content = inner };
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(element, "Dialog");
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(inner, "Tab1");
+        first.Panel.Children.Add(element);
+        // The inner element is in the tree only after the template of the outer one is applied
+        element.ApplyTemplate();
+        element.Measure(new global::Windows.Foundation.Size(100, 100));
+        element.AttachRegion("Dialog");
+        inner.AttachRegion("Tab1");
+
+        first.Panel.Children.Remove(element);
+        second.Panel.Children.Add(element);
+        await UIHelper.WaitForLoaded(inner);
+        await UIHelper.WaitForIdle();
+
+        Assert.AreSame(RegionOf(second.Control), RegionOf(element)?.Parent, "Expected the region of the outer element to be under the region around it.");
+        Assert.AreSame(RegionOf(element), RegionOf(inner)?.Parent, "Expected the region of the inner element to be under the region of the outer one.");
+    }
+
+    // Uno raises Loaded for the elements of a tree that is loaded again from the inside out
+    [TestMethod]
+    public async Task Nested_elements_that_are_loaded_again_must_attach_their_regions_one_inside_the_other_again()
+    {
+        var tree = await CreateTreeAsync();
+        var inner = new ContentControl();
+        var element = new ContentControl { Content = inner };
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(element, MainSegment);
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(inner, "Tab1");
+        await ShowInHostAsync(tree, element);
+        await UIHelper.WaitForIdle();
+        await RemoveFromHostAsync(tree, element);
+        var errors = new List<Exception>();
+        void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
+        {
+            errors.Add(e.Exception);
+            e.Handled = true;
+        }
+
+        Application.Current.UnhandledException += OnUnhandledException;
+        try
+        {
+            await ShowInHostAsync(tree, element);
+            await Task.Delay(200);
+            await UIHelper.WaitForIdle();
+        }
+        finally
+        {
+            Application.Current.UnhandledException -= OnUnhandledException;
+        }
+
+        Assert.IsEmpty(errors, $"Errors: {string.Join(" | ", errors)}");
+        Assert.AreSame(tree.RootRegion, RegionOf(element)?.Parent, "Expected the region of the outer element to be under the region above the host.");
+        Assert.AreSame(RegionOf(element), RegionOf(inner)?.Parent, "Expected the region of the inner element to be under the region of the outer one.");
+    }
+
+    [TestMethod]
     public async Task A_selector_bar_that_is_loaded_again_must_report_the_route_of_the_item_that_it_still_shows()
     {
         var tree = await CreateTreeAsync();
