@@ -111,10 +111,17 @@ public class Given_GroupedComboBox : TestBase
     /// <summary>
     /// Sets the check box in front of the box and leaves the focus on it. The page starts with the box not editable, and the check box shows no state in the DOM, so the clicks that lead to the wanted state are counted.
     /// </summary>
+    /// <remarks>
+    /// The app handles a click after Playwright is done with it, and a key pressed before the box built its editable text box gets lost, so this waits for that text box.
+    /// </remarks>
     private async Task SetEditableAsync(bool isEditable)
     {
         await CheckBox.ClickAsync();
-        if (!isEditable)
+        if (isEditable)
+        {
+            await Expect(Box.Locator("[xamlautomationid='EditableText'] textarea"), "The box did not become editable.").ToBeVisibleAsync();
+        }
+        else
         {
             await CheckBox.ClickAsync();
         }
