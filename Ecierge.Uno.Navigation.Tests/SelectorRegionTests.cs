@@ -596,6 +596,59 @@ public class SelectorRegionTests
     }
 
     /// <summary>
+    /// Does what a region does when its control has a selection already: it takes the page of the selection as shown.
+    /// </summary>
+    private static void RestoreShown(Navigator region, string name)
+     => region.TryRestoreShown(region.Region.Segment.Nested.Single(s => s.Name == name));
+
+    [TestMethod]
+    public async Task A_region_that_is_attached_under_a_dialog_must_keep_the_page_that_its_control_shows_in_the_route_of_its_page()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+        var dialog = (FakeDialogNavigator)SelectorOf(host).ChildNavigator!;
+        var region = SelectorOf(host).AttachRegion("Physical");
+        RestoreShown(region, "Leased");
+
+        dialog.CloseByUser();
+
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected the page that the region shows below the page around it.");
+    }
+
+    [TestMethod]
+    public async Task A_region_that_is_attached_while_its_page_is_hidden_must_keep_the_page_that_its_control_shows_when_the_page_is_selected()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Digital";
+        await host.Root.NavigateRouteAsync(this, "Form/Physical");
+        RestoreShown(SelectorOf(host).AttachRegion("Digital"), "Website");
+
+        var response = await SelectorOf(host).SelectByUserAsync("Digital");
+
+        Assert.IsTrue(response.Success, "Expected the item to be selected.");
+        Assert.AreEqual("Form/Digital/Website", host.Root.ActualRoute.ToPath(), "Expected the page that the region shows, and no default page over it.");
+        Assert.AreEqual("Form/Digital/Website", host.Root.Journal.Current!.Path, "Expected the history to have it too.");
+    }
+
+    [TestMethod]
+    public async Task A_region_that_is_attached_inside_a_hidden_page_must_get_the_route_of_its_own_page()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Form/Mechanical");
+        var hidden = (FakeSelectorNavigator)SelectorOf(host).AttachRegion("Physical");
+
+        var inner = hidden.AttachRegion("Leased");
+        RestoreShown(inner, "Contract");
+
+        Assert.AreEqual("Form/Physical/Leased/Contract", inner.Route.ToPath(), "Expected the route through the hidden page, not through the page that is shown.");
+        Assert.AreEqual("Form/Mechanical", host.Root.ActualRoute.ToPath(), "Expected the page that is shown to stay the one of the route.");
+    }
+
+    /// <summary>
     /// Opens the dialog Note over the page Physical, which then attaches its region under the dialog and shows its page
     /// Owned there.
     /// </summary>
