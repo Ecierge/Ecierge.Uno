@@ -1491,9 +1491,10 @@ public static class NavigatorExtensions
                     };
             }
 
-            // The region of an item that was selected before keeps the pages that the user left there
+            // The region of an item that was selected before keeps the pages that the user left there. A region that the
+            // page attached only now was not there when the response of the item was made, so the route is read again
             if (selector.Route.IsPrefixOf(content.Route) && content.Route.Segments.Length > selector.Route.Segments.Length)
-                return response;
+                return response with { Route = selector.ActualRoute };
 
             return await NavigateSegmentsAsync(navigation, content, initiator, defaultPages, historyMode, mode);
         }, announced: item);
