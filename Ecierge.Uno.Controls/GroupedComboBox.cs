@@ -173,6 +173,10 @@ public partial class GroupedComboBox : ListView
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        // WinUI raises the event late: a control that was taken out of the tree and put back is loaded already, and
+        // listens to the window again
+        if (IsLoaded) return;
+
         FocusManager.GotFocus -= FocusManager_GotFocus;
         StopListeningToPointer();
 
