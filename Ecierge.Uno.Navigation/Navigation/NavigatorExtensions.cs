@@ -238,7 +238,7 @@ public static class NavigatorExtensions
                 return false;
             }
 
-            route = new Routing.Route(instances.ToImmutableArray(), withDefaults) { Given = navigationData ?? NavigationData.Empty };
+            route = new Routing.Route(instances.ToImmutableArray(), withDefaults).WithGiven(navigationData);
             return true;
         }
         catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException)
@@ -397,7 +397,7 @@ public static class NavigatorExtensions
         if (route.Segments is [{ IsDialog: true }, ..])
         {
             var pages = navigator.RootNavigator.ActualRoute.WithoutDialog();
-            return new(pages.Segments.AddRange(route.Segments), pages.Data.Union(route.Data));
+            return new(pages.Segments.AddRange(route.Segments), pages.Data.Union(route.Data)) { Given = route.Given };
         }
 
         if (navigator.Parent is not { } parent) return route;
