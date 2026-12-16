@@ -152,6 +152,13 @@ public abstract class Navigator
     internal virtual void AttachChildNavigator(Navigator navigator) => ChildNavigator = navigator;
 
     /// <summary>
+    /// Gives the navigator of a region that does not become a <see cref="ChildNavigator"/> yet the route of its page,
+    /// as becoming one does.
+    /// </summary>
+    /// <param name="page">The route from the root to the page that the region is in.</param>
+    internal void StartAt(Routing.Route page) => Route = page;
+
+    /// <summary>
     /// Lets go of the navigator of a dialog that was shown over the content of this region, so that the content is the
     /// last thing that the region shows again.
     /// </summary>
