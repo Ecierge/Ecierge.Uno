@@ -307,6 +307,42 @@ public class NavigationDialogTests
     }
 
     [TestMethod]
+    [DataRow(0, DisplayName = "requested through the root")]
+    [DataRow(1, DisplayName = "requested through the region of the layout")]
+    [DataRow(2, DisplayName = "requested through the region of the page")]
+    public async Task Retry_of_a_dialog_that_is_declared_above_its_page_must_show_the_page_below_it_again(int depth)
+    {
+        using var host = NavigationTestHost.Create((views, _, routes) =>
+        {
+            views.Register(new ViewMap<PageView>());
+            routes.Register((v, _) => [
+                new NameSegment(
+                    "Layout",
+                    v[typeof(PageView)],
+                    nested: [
+                        new NameSegment("Home", v[typeof(PageView)], nested: [new NameSegment("Tab", v[typeof(PageView)])]),
+                        new NameSegment("Other", v[typeof(PageView)]),
+                        new DialogSegment("Edit", v[typeof(PageView)], nested: [new NameSegment("Name", v[typeof(PageView)])])
+                    ])
+            ]);
+        });
+        await host.Root.NavigateRouteAsync(this, "Layout/Home/Tab");
+        Navigator requester = host.Root;
+        for (var i = 0; i < depth; i++) requester = requester.RequireChildNavigator();
+        host.Plan.Intercept = (_, request) => request.NameSegment.Name == "Name" ? new NavigationResult("The page cannot be shown") : null;
+        var opened = await requester.NavigateRouteAsync(this, "!Edit/Name");
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(opened, "Expected the page inside the dialog to fail.");
+        host.Plan.Intercept = null;
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Layout/Other"));
+
+        var response = await failed.Retry!();
+
+        Assert.AreEqual("Layout/Home/Tab/!Edit/Name", failed.RequestedRoute!.ToPath(), "Expected the requested route to start with the page below the dialog.");
+        Assert.IsTrue(response.Success, "Expected the retry to open the page and the dialog.");
+        Assert.AreEqual("Layout/Home/Tab/!Edit/Name", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page that it was requested over.");
+    }
+
+    [TestMethod]
     [DataRow(false, DisplayName = "and is shown")]
     [DataRow(true, DisplayName = "and fails")]
     public async Task Closing_a_dialog_while_the_page_inside_it_loads_must_leave_the_page_below_it(bool fails)

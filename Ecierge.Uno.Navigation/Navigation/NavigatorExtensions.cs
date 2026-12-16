@@ -387,6 +387,14 @@ public static class NavigatorExtensions
 
     private static Routing.Route RequestedRouteFromRoot(Navigator navigator, Routing.Route route)
     {
+        // A route that starts with a dialog names no page: the dialog goes over the pages that are shown. It can be
+        // declared on a segment above the last of them, so it is not joined to them as a nested segment is
+        if (route.Segments is [{ IsDialog: true }, ..])
+        {
+            var pages = navigator.RootNavigator.ActualRoute.WithoutDialog();
+            return new(pages.Segments.AddRange(route.Segments), pages.Data.Union(route.Data));
+        }
+
         if (navigator.Parent is not { } parent) return route;
         try
         {
