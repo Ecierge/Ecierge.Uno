@@ -19,6 +19,18 @@
         "ASPNETCORE_ENVIRONMENT": "Development"
       }
     },
+    "Ecierge.Uno.App (Runtime tests, WebAssembly)": {
+      "commandName": "Project",
+      "dotnetRunMessages": true,
+      "launchBrowser": true,
+      "applicationUrl": "http://localhost:5000",
+      // The tests run in the browser, which gets no environment variables, so the settings go in the address
+      "launchUrl": "http://localhost:5000/?UNO_RUNTIME_TESTS_RUN_TESTS=true&UNO_RUNTIME_TESTS_OUTPUT_PATH=runtime-tests.xml",
+      "inspectUri": "{wsProtocol}://{url.hostname}:{url.port}/_framework/debug/ws-proxy?browser={browserInspectUri}",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      }
+    },
     "Ecierge.Uno.App (WebAssembly IIS Express)": {
       "commandName": "IISExpress",
       "launchBrowser": true,

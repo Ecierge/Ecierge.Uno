@@ -36,7 +36,9 @@ $env:UNO_RUNTIME_TESTS_OUTPUT_PATH = "$PWD\runtime-tests.xml"
 dotnet run --project Ecierge.Uno.App -f net10.0-desktop --no-launch-profile
 ```
 
-A browser cannot write a file, so on WebAssembly the results go to a URL that you serve. It must accept a `POST` request and store its body. Pass the settings in the address of the page, for example `http://localhost:5000/?UNO_RUNTIME_TESTS_RUN_TESTS=true&UNO_RUNTIME_TESTS_OUTPUT_URL=<url>`, where `<url>` is URL-encoded, or set `UNO_RUNTIME_TESTS_OUTPUT_URL` as an environment variable of the head.
+The launch profile `Ecierge.Uno.App (Runtime tests, WebAssembly)` opens the browser at an address that runs every test, and the results stay on the page. `dotnet run` does not open a browser, so start this profile from the IDE or open its `launchUrl` yourself.
+
+A browser cannot write a file for you, so to keep the results of the WebAssembly head send them to a URL that you serve. It must accept a `POST` request and store its body. Pass the settings in the address of the page, for example `http://localhost:5000/?UNO_RUNTIME_TESTS_RUN_TESTS=true&UNO_RUNTIME_TESTS_OUTPUT_URL=<url>`, where `<url>` is URL-encoded, or set `UNO_RUNTIME_TESTS_OUTPUT_URL` as an environment variable of the head.
 
 ## Skipped tests
 
