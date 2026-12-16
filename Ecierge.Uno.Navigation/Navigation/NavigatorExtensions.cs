@@ -383,7 +383,9 @@ public static class NavigatorExtensions
     /// </para>
     /// <para>
     /// Going back or forward before the navigation ends gives it up: it creates no more pages, and the response is a
-    /// <see cref="NavigationSupersededResponse"/>.
+    /// <see cref="NavigationSupersededResponse"/>. So does a newer navigation that replaces the page that the route
+    /// has reached, or, for a navigation that is started on the screen, takes the region that it has reached off the
+    /// screen.
     /// </para>
     /// </remarks>
     /// <param name="navigator">The navigator that navigates the first segment.</param>
@@ -516,6 +518,12 @@ public static class NavigatorExtensions
                 : new NavigationFailedResponse(routeSoFar, navigator) { Mode = mode, Errors = reasons, Error = error, RequestedRoute = requested, Retry = Retry };
         }
 
+        var currentNavigator = navigator;
+        // The navigator that showed the page of the step before, and the route of that page
+        (Navigator Navigator, Routing.Route Route)? before = null;
+        // A navigation that is started in a page that is hidden or covered by a dialog goes on there. One that is
+        // started on the screen is left when the region that it has reached is not on the screen any more
+        var isStartedOnScreen = navigator.IsOnScreen;
         // The navigator of the dialog that this navigation opened
         Navigator? dialog = null;
         // The user closed the dialog before the page inside it was shown. Nothing failed: the page below it is shown
@@ -524,29 +532,31 @@ public static class NavigatorExtensions
         NavigationResponse? Left()
         {
             if (navigation.IsSuperseded) return Superseded();
-            return dialog is not null && !ReferenceEquals(dialog.Parent?.ChildNavigator, dialog) ? DialogClosed() : null;
+            if (dialog is not null && !ReferenceEquals(dialog.Parent?.ChildNavigator, dialog)) return DialogClosed();
+
+            // A newer navigation can have replaced the page of the step before, or the region that this one goes on in
+            var isReplaced = (before is { } step && !step.Route.IsPrefixOf(step.Navigator.Route))
+                || (isStartedOnScreen && !currentNavigator.IsOnScreen);
+            return isReplaced ? Superseded() : null;
         }
 
         // Empties the region of a page, which shows pages that the route does not have. The response when nobody waits
         // for the rest of the route any more or the region cannot be emptied, or null
-        async ValueTask<NavigationResponse?> EmptyRegionAsync(Navigator page, Routing.Route shown, Navigator region, string action)
+        async ValueTask<NavigationResponse?> EmptyRegionAsync(Navigator region, string action)
         {
-            switch (await TryEmptyAsync(region, () => navigation.IsSuperseded || !page.IsShowing(shown)))
+            switch (await TryEmptyAsync(region, () => Left() is not null))
             {
                 case null:
-                    return Superseded();
+                    return Left() ?? Superseded();
                 case false:
-                    return Failed(page.ActualRoute, [$"The region that shows '{region.Route.ToPath()}' cannot be emptied to {action}"]);
+                    return Failed(currentNavigator.ActualRoute, [$"The region that shows '{region.Route.ToPath()}' cannot be emptied to {action}"]);
                 default:
                     return null;
             }
         }
 
         var navigatableSegments = route.GetNavigatableSegments();
-        var currentNavigator = navigator;
         NavigationResult result = default;
-        // The navigator that showed the page of the step before, and the route of that page
-        (Navigator Navigator, Routing.Route Route)? before = null;
         for (int i = 0; i < navigatableSegments.Length; i++)
         {
             var segment = navigatableSegments[i];
@@ -585,7 +595,8 @@ public static class NavigatorExtensions
                 }
             }
 
-            // The user went back or forward or closed the dialog meanwhile, so no more pages are created
+            // The user went back or forward, closed the dialog or went on to another page meanwhile, so no more pages
+            // are created and no dialog is opened
             if (Left() is { } leftBefore) return leftBefore;
 
             // The route of the page of this step, as the navigator will have it. It is taken before the page is shown:
@@ -610,10 +621,6 @@ public static class NavigatorExtensions
                             route = route with { Data = result.Request.Route.Data };
                         break;
                     case DialogSegmentInstance dialogSegmentInstance:
-                        // A newer navigation can have replaced the page of the step before while this one waited, and
-                        // the dialog of this route is not opened over the newer page
-                        if (before is { } step && !step.Navigator.IsShowing(step.Route)) return Superseded();
-
                         // The dialog and the pages inside it get the values of the dialog and of the pages under it
                         route = route.OpenedOver(stepIndex, currentNavigator.LeafNavigator.Route, above, dialogData, navigator.ServiceProvider);
                         var parentSegment =
@@ -679,7 +686,7 @@ public static class NavigatorExtensions
                     var action = isDialogNext
                         ? $"open '{navigatableSegments[i + 1].Segment.Name}'"
                         : $"show '{currentNavigator.Route.ToPath()}'";
-                    if (await EmptyRegionAsync(currentNavigator, shown, child, action) is { } notEmptied) return notEmptied;
+                    if (await EmptyRegionAsync(child, action) is { } notEmptied) return notEmptied;
                 }
 
                 currentNavigator = child ?? currentNavigator;
@@ -689,7 +696,7 @@ public static class NavigatorExtensions
                 // The page below replaces what the region shows, unless the region has it already, as the item of a selector
                 // does, and then everything below the item stays
                 if (ShowsOtherValue(childNavigator, currentNavigator)
-                    && await EmptyRegionAsync(currentNavigator, shown, childNavigator, $"show '{currentNavigator.Route.ToPath()}'") is { } notEmptied)
+                    && await EmptyRegionAsync(childNavigator, $"show '{currentNavigator.Route.ToPath()}'") is { } notEmptied)
                     return notEmptied;
 
                 currentNavigator = childNavigator;
