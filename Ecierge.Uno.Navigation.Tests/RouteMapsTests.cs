@@ -137,6 +137,23 @@ public class RouteMapsTests
     }
 
     [TestMethod]
+    [DataRow("Order", "OrderNumber", DisplayName = "of a segment without a data map")]
+    [DataRow(TestRoutes.Building, TestRoutes.BuildingData, DisplayName = "of a segment with a data map")]
+    public void An_empty_value_must_be_refused_because_the_text_of_a_route_cannot_write_it(string segment, string name)
+    {
+        using var host = CreateHostWithPlainValues();
+        var owner = Segment(host, segment);
+        var data = NavigationData.Empty.SetItem(name, string.Empty);
+
+        var isRead = host.Root.TryParseRoute(segment, data, out _);
+
+        Assert.IsFalse(isRead, "Expected a text that takes an empty value from the data to be refused.");
+        Assert.ThrowsExactly<InvalidOperationException>(
+            () => owner.BuildDefaultRoute(host.Services, string.Empty),
+            "Expected an empty value to be refused rather than written as an empty segment.");
+    }
+
+    [TestMethod]
     public void A_text_that_lacks_mandatory_data_must_be_refused()
     {
         using var host = CreateHostWithOptionalData();

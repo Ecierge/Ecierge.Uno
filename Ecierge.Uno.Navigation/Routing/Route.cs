@@ -53,11 +53,30 @@ public record NameSegmentInstance(NameSegment NameSegment) : RouteSegmentInstanc
 /// <param name="DataSegment">The segment.</param>
 /// <param name="Primitive">The value of the segment as it is written in a route, for example the id of an entity.</param>
 /// <param name="Data">The task that loads the entity of the value, when it is known at this step.</param>
+/// <exception cref="InvalidOperationException">The value is empty.</exception>
 [DebuggerDisplay("<{Segment.Name}>")]
 public record DataSegmentInstance(DataSegment DataSegment, string Primitive, Task? Data) : RouteSegmentInstance
 {
+    private readonly string primitive = Written(DataSegment, Primitive);
+
+    /// <summary>
+    /// Gets the value of the segment as it is written in a route. It is never empty.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The value is empty.</exception>
+    public string Primitive
+    {
+        get => primitive;
+        init => primitive = Written(DataSegment, value);
+    }
+
     /// <inheritdoc/>
     public override RouteSegment Segment => DataSegment;
+
+    // An empty value leaves an empty segment in the text of a route, which is read back as a mistake or as no value
+    private static string Written(DataSegment segment, string value)
+     => string.IsNullOrEmpty(value)
+        ? throw new InvalidOperationException($"The data segment '{segment.Name}' cannot have an empty value, which the text of a route cannot write.")
+        : value;
 }
 
 /// <summary>
