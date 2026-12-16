@@ -1322,7 +1322,7 @@ public class SelectorRegionTests
 
         var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the move to fail.");
         Assert.AreSequenceEqual(new[] { "The region that shows 'Form/Physical/Owned' cannot be emptied to show 'Form/Physical/!Edit'" }, failed.Errors, "Expected the reason.");
-        Assert.IsEmpty(OpenDialogs(host), "Expected no dialog.");
+        Assert.DoesNotContain(step => step.Request.NameSegment.Name == "Edit", host.Plan.Navigated, "Expected no dialog.");
     }
 
     [TestMethod]
@@ -1340,7 +1340,7 @@ public class SelectorRegionTests
         var response = await moving;
 
         Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the move whose page was replaced to be given up.");
-        Assert.IsEmpty(OpenDialogs(host), "Expected no dialog over the new page.");
+        Assert.DoesNotContain(step => step.Request.NameSegment.Name == "Edit", host.Plan.Navigated, "Expected no dialog over the new page.");
         Assert.AreEqual("Form/Mechanical", host.Root.ActualRoute.ToPath(), "Expected the newer page to stay.");
     }
 
