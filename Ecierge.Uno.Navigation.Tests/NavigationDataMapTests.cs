@@ -159,7 +159,7 @@ public class NavigationDataMapTests
                     ];
                     return [
                         .. inShell ? [new NameSegment("Shell", v[typeof(PageView)], nested: [.. pages])] : pages,
-                        new DialogSegment("EditRoom", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])),
+                        new DialogSegment("EditRoom", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)], true, new NameSegment("Photos", v[typeof(PageView)]))),
                         new DialogSegment("EditBuilding", v[typeof(PageView)], new DataSegment(Name, d[typeof(Building)])),
                         new DialogSegment("Note", v[typeof(PageView)], new DataSegment("NoteInfo", d[typeof(Room)]))
                     ];

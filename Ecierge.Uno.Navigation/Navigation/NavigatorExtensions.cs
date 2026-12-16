@@ -617,8 +617,8 @@ public static class NavigatorExtensions
                         break;
 
                     case DialogSegmentInstance dialogSegmentInstance:
-                        // The dialog and the pages inside it get the values of the dialog
-                        route = route with { Data = route.Data.Union(dialogData) };
+                        // The dialog and the pages inside it get the values of the dialog and of the pages under it
+                        route = route.OpenedOver(stepIndex, currentNavigator.LeafNavigator.Route, above, dialogData, navigator.ServiceProvider);
                         var parentSegment =
                             i > 0 ?
                             navigatableSegments[i - 1].Segment :
