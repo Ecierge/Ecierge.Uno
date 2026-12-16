@@ -55,8 +55,8 @@ internal sealed class BrowserHistorySync : IDisposable
     private bool replaceNext = true;
 
     /// <summary>
-    /// The move of the journal that follows the browser while it is announced, so that it is not written back to the
-    /// browser. A change that a listener makes meanwhile is written.
+    /// The move of the journal that follows the browser, until the synchronization is told of it, so that it is not
+    /// written back to the browser. A change that a listener makes meanwhile is written.
     /// </summary>
     private JournalChangedEventArgs? mirrored;
 
@@ -142,7 +142,12 @@ internal sealed class BrowserHistorySync : IDisposable
 
     private void OnJournalChanged(object? sender, JournalChangedEventArgs e)
     {
-        if (ReferenceEquals(e, mirrored)) return;
+        if (ReferenceEquals(e, mirrored))
+        {
+            mirrored = null;
+            FinishFollowing();
+            return;
+        }
 
         switch (e.Change)
         {
@@ -456,30 +461,39 @@ internal sealed class BrowserHistorySync : IDisposable
 
     /// <summary>
     /// Announces that the journal has moved to the entry that the browser moved to, which must not move the browser
-    /// again.
+    /// again. When a listener of the journal let the page be shown while it was told of a change, the announcement waits
+    /// until every listener has been told of that change. The browser therefore counts as followed only when the
+    /// synchronization is told of the move: what was changed before the move was changed while the browser was ahead.
     /// </summary>
     private void Arrive(JournalEntry entry, JournalChangedEventArgs? moved)
     {
-        var isAhead = StopFollowing();
         if (journal.IndexOf(entry.Id) < 0)
         {
             // The journal dropped the entry while its page was shown. The page is recorded as a new one after this, and
             // takes the place where the browser is
+            _ = StopFollowing();
             journal.Clear();
             return;
         }
 
-        mirrored = moved;
-        try
+        if (moved is null)
         {
-            journal.Announce(moved);
-        }
-        finally
-        {
-            mirrored = null;
+            // The journal was at the entry already, so there is no move to be told of
+            FinishFollowing();
+            return;
         }
 
-        if (isAhead) RestoreAddress();
+        mirrored = moved;
+        journal.Announce(moved);
+    }
+
+    /// <summary>
+    /// The browser and the journal are at the same entry. The journal starts anew when it has entries that the browser
+    /// does not have.
+    /// </summary>
+    private void FinishFollowing()
+    {
+        if (StopFollowing()) RestoreAddress();
     }
 }
 
