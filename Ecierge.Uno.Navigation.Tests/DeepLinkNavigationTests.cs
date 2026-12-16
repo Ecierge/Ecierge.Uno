@@ -504,4 +504,24 @@ public class DeepLinkNavigationTests
         Assert.IsEmpty(host.Root.Requests, "Expected the navigator that the window no longer has to open nothing.");
         Assert.IsEmpty(host.Root.Journal.Entries, "Expected the history of the removed navigator to stay as it was.");
     }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task A_building_that_cannot_be_loaded_must_leave_the_same_page_for_a_link_as_for_a_route(bool isLink)
+    {
+        var server = new BuildingServer();
+        using var host = TestRoutes.CreateHost(server, null, options => options with { DeepLinkScheme = "ecierge-console" });
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        server.IsDown = true;
+
+        var response = isLink
+            ? await host.Root.NavigateToLinkAsync(this, new Uri("ecierge-console://Building/b2/Assets"))
+            : await host.Root.NavigateRouteAsync(this, "Building/b2/Assets");
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the navigation to fail.");
+        Assert.IsNotNull(failed.Retry, "Expected the page to be opened again from where it stopped.");
+        Assert.AreEqual("Building/b2", host.Root.ActualRoute.ToPath(), "Expected the page of the building that could not be loaded to stay.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu" }, host.Root.Journal.Entries.Select(e => e.Path), "Expected the history not to get a page that was not shown.");
+    }
 }
