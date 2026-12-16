@@ -183,7 +183,8 @@ public class NavigationDataMapTests
                         .. inShell ? [new NameSegment("Shell", v[typeof(PageView)], nested: [.. inTheShell])] : pages,
                         new DialogSegment("EditRoom", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)], true, new NameSegment("Photos", v[typeof(PageView)]))),
                         new DialogSegment("EditBuilding", v[typeof(PageView)], new DataSegment(Name, d[typeof(Building)])),
-                        new DialogSegment("Note", v[typeof(PageView)], new DataSegment("NoteInfo", d[typeof(Room)], true, new NameSegment("Line", v[typeof(PageView)], new DataSegment("LineInfo", d[typeof(Room)]))))
+                        new DialogSegment("Note", v[typeof(PageView)], new DataSegment("NoteInfo", d[typeof(Room)], true, new NameSegment("Line", v[typeof(PageView)], new DataSegment("LineInfo", d[typeof(Room)])))),
+                        new DialogSegment("BrowseRoom", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)], true, new NameSegment("Documents", v[typeof(PageView)]), new NameSegment("Photos", v[typeof(PageView)])))
                     ];
                 });
             },
@@ -530,6 +531,69 @@ public class NavigationDataMapTests
 
         Assert.IsTrue(response.Success, "Expected the dialog to open again.");
         Assert.AreEqual("b1", room.BuildingId, "Expected the building that the dialog was opened over.");
+    }
+
+    /// <summary>
+    /// Makes the region inside the dialog BrowseRoom a selector of its pages, and lets a test act when the region is
+    /// attached, which is before the navigation that opens the dialog ends.
+    /// </summary>
+    private static void UseSelectorInDialog(NavigationTestHost host, Action<FakeSelectorNavigator> attached)
+    {
+        var childNavigatorType = host.Plan.ChildNavigatorType;
+        host.Plan.ChildNavigatorType = segment =>
+        {
+            if (segment.Name != "BrowseRoom") return childNavigatorType(segment);
+
+            host.Plan.Alive.OfType<FakeDialogNavigator>().Last().ChildNavigatorChanged += (_, e) =>
+            {
+                if (e.NewNavigator is FakeSelectorNavigator selector) attached(selector);
+            };
+            return typeof(FakeSelectorNavigator);
+        };
+    }
+
+    private static NameSegment PageInDialog(Navigator selector, string name)
+     => selector.Region.Segment.DataSegment!.Nested.Single(page => page.Name == name);
+
+    [TestMethod]
+    public async Task The_history_must_give_a_dialog_its_given_building_also_after_its_region_takes_what_its_control_shows()
+    {
+        using var host = CreateRoomHost([]);
+        UseSelectorInDialog(host, selector => selector.TryRestoreShown(PageInDialog(selector, "Documents")));
+        await host.Root.NavigateRouteAsync(this, "Building/b1");
+        await host.Root.NavigateRouteAsync(this, "!BrowseRoom/r1", DataWith(Map.CreateEntity("b2")));
+        var recorded = host.Root.Journal.Current!.Path;
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Wing/w1"));
+
+        var response = await host.Root.GoBackAsync(this);
+        var room = await ((NavigationEntity<Room>)host.Root.ActualRoute.Data[RoomName]).GetAsync();
+
+        Assert.AreEqual("Building/b1/!BrowseRoom/r1/Documents", recorded, "Expected the history to have the page that the control shows.");
+        Assert.IsTrue(response.Success, "Expected the dialog to open again.");
+        Assert.AreEqual("b2", room.BuildingId, "Expected the building that was given and not the one that is shown.");
+    }
+
+    [TestMethod]
+    public async Task The_history_must_give_a_dialog_its_given_building_also_after_a_page_whose_region_came_while_it_was_hidden()
+    {
+        using var host = CreateRoomHost([]);
+        FakeSelectorNavigator? selector = null;
+        UseSelectorInDialog(host, attached => selector = attached);
+        await host.Root.NavigateRouteAsync(this, "Building/b1");
+        await host.Root.NavigateRouteAsync(this, "!BrowseRoom/r1/Documents", DataWith(Map.CreateEntity("b2")));
+        var photos = PageInDialog(selector!, "Photos");
+        // The page is laid out only now, when the selector shows another page
+        host.RootScope.CreateScope(selector!, photos, typeof(FakeNavigator));
+        await selector!.NavigateSelectedAsync(this, photos);
+        var recorded = host.Root.Journal.Current!.Path;
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Wing/w1"));
+
+        var response = await host.Root.GoBackAsync(this);
+        var room = await ((NavigationEntity<Room>)host.Root.ActualRoute.Data[RoomName]).GetAsync();
+
+        Assert.AreEqual("Building/b1/!BrowseRoom/r1/Photos", recorded, "Expected the history to have the selected page.");
+        Assert.IsTrue(response.Success, "Expected the dialog to open again.");
+        Assert.AreEqual("b2", room.BuildingId, "Expected the building that was given and not the one that is shown.");
     }
 
     [TestMethod]
