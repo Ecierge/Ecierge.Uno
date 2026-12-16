@@ -43,18 +43,21 @@ public static class DeepLinkExtensions
         if (!root.TryResolveRoute(path, null, out var resolved, out var error))
             return new NavigationFailedResponse(root.ActualRoute, root) { Error = error, Errors = [error.Message] };
 
-        var route = WithShownHandles(resolved.Route, root.ActualRoute, root.ServiceProvider);
+        var route = WithShownHandles(resolved.Route, root);
         return await root.NavigateToAsync(initiator, route, historyMode);
     }
 
     /// <summary>
     /// The pages that the link has in common with what is shown stay as they are, so the pages below them get the
     /// handles that those pages hold: a handle of its own would load the entity again, and could fail without a
-    /// network.
+    /// network. A handle is taken from the navigator of its page, because a dialog that is open can use the name of the
+    /// data of a page for another value.
     /// </summary>
-    private static Routing.Route WithShownHandles(Routing.Route route, Routing.Route shown, IServiceProvider serviceProvider)
+    private static Routing.Route WithShownHandles(Routing.Route route, Navigator root)
     {
-        var shared = route.CommonPrefixLength(shown);
+        var shared = route.CommonPrefixLength(root.ActualRoute);
+        var serviceProvider = root.ServiceProvider;
+        var owner = root;
         var data = route.Data;
         for (var index = 0; index < route.Segments.Length; index++)
         {
@@ -62,7 +65,9 @@ public static class DeepLinkExtensions
 
             if (index < shared)
             {
-                if (shown.Data.TryGetValue(segment.Name, out var held)) data = data.SetItem(segment.Name, held);
+                // The first navigator whose route reaches the step shows the page of the step
+                while (owner.Route.Segments.Length <= index && owner.ChildNavigator is { } child) owner = child;
+                if (owner.Route.Data.TryGetValue(segment.Name, out var held)) data = data.SetItem(segment.Name, held);
             }
             else if (segment.DataMap is { } mapType)
             {
@@ -74,6 +79,11 @@ public static class DeepLinkExtensions
                     && ReferenceEquals(held, read);
                 var seen = (isRead ? data.Remove(segment.Name) : data).AsSeenBy(segment, serviceProvider);
                 data = data.SetItem(segment.Name, map.GetOrCreateEntity(seen, segment.Name, step.Primitive));
+            }
+            else
+            {
+                // A page that stays may have put its value under the name just now, and the link names another one
+                data = data.SetItem(segment.Name, step.Primitive);
             }
         }
 
