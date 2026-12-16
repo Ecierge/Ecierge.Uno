@@ -403,4 +403,47 @@ public class DeepLinkNavigationTests
         Assert.AreSame(held, host.Root.LeafNavigator.Route.Data[TestRoutes.BuildingData], "Expected the dialog to share the handle of the page.");
         Assert.AreSequenceEqual(new[] { "b1" }, server.Requests, "Expected the building not to be loaded again.");
     }
+
+    /// <summary>
+    /// Creates a host with the routes of a start from a link: the default page Home with the page Reports inside it, the
+    /// page Second, a building, and the dialog Wizard with the page Step inside it.
+    /// </summary>
+    private static NavigationTestHost CreateLaunchHost(Action<IServiceCollection>? configureServices = null)
+     => NavigationTestHost.Create(
+            (views, data, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                data.Register<BuildingMap>();
+                routes.Register((v, d) => [
+                    new NameSegment("Home", v[typeof(PageView)], isDefault: true, nested: [new NameSegment("Reports", v[typeof(PageView)])]),
+                    new NameSegment("Second", v[typeof(PageView)]),
+                    new NameSegment(TestRoutes.Building, v[typeof(PageView)], new DataSegment(TestRoutes.BuildingData, d[typeof(Building)])),
+                    new DialogSegment("Wizard", v[typeof(PageView)], nested: [new NameSegment("Step", v[typeof(PageView)])])
+                ]);
+            },
+            services =>
+            {
+                services.AddSingleton(new BuildingServer());
+                configureServices?.Invoke(services);
+            });
+
+    private async Task StartWithAsync(NavigationTestHost host, string path)
+    {
+        host.Services.GetRequiredService<IPendingNavigation>().Set(path);
+        await WindowExtensions.OpenFirstPageAsync(host.Root, host.Services.GetRequiredService<IRouteRegistry>().RootSegment, this);
+    }
+
+    [TestMethod]
+    public async Task A_launch_link_whose_route_cannot_be_read_must_give_way_to_the_default_page()
+    {
+        using var host = CreateLaunchHost(services =>
+        {
+            services.RemoveAll<BuildingMap>();
+            services.AddSingleton<BuildingMap>(_ => throw new InvalidOperationException("The data map cannot be created"));
+        });
+
+        await StartWithAsync(host, "Building/b1");
+
+        Assert.AreSequenceEqual(new[] { "Home" }, host.Root.Journal.Entries.Select(e => e.Path), "Expected the application to show a page whatever reading the link does.");
+    }
 }
