@@ -6,8 +6,14 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+#if HAS_UNO
+using Microsoft.UI.Xaml.Data;
+#endif
 using Microsoft.UI.Xaml.Input;
 using Windows.Foundation;
+#if HAS_UNO
+using Windows.Foundation.Collections;
+#endif
 using Windows.System;
 using Windows.UI.Core;
 
@@ -62,6 +68,18 @@ public partial class GroupedComboBox : GridView
     /// Whether the box used the key that is down.
     /// </summary>
     private bool isKeyUsed;
+
+#if HAS_UNO
+    /// <summary>
+    /// Whether the containers of the items are going to be built anew.
+    /// </summary>
+    private bool isRebuildPending;
+
+    /// <summary>
+    /// Stops observing the groups of the source, or <see langword="null"/> when the box observes none.
+    /// </summary>
+    private Action? stopObservingGroups;
+#endif
 
     #region IsDropDownOpen
 
@@ -260,6 +278,12 @@ public partial class GroupedComboBox : GridView
             if (!IsEnabled) IsDropDownOpen = false;
         };
         Unloaded += (_, _) => IsDropDownOpen = false;
+#if HAS_UNO
+        // Uno reports no change of Items when the items of a group change, so the box observes the groups itself
+        RegisterPropertyChangedCallback(ItemsSourceProperty, (_, _) => ObserveGroups());
+        Loaded += (_, _) => ObserveGroups();
+        Unloaded += (_, _) => StopObservingGroups();
+#endif
     }
 
     /// <summary>
@@ -535,6 +559,72 @@ public partial class GroupedComboBox : GridView
         return focusedIndex >= 0 && Equals(Items[focusedIndex], item) ? focusedIndex : Items.IndexOf(item);
     }
 
+#if HAS_UNO
+    /// <summary>
+    /// Observes the groups of a grouped source while the box is loaded, so that a source that lives longer does not keep the box alive.
+    /// </summary>
+    private void ObserveGroups()
+    {
+        StopObservingGroups();
+        if (!IsLoaded || ItemsSource is not ICollectionView { CollectionGroups: { } groups }) return;
+
+        var observed = groups.OfType<ICollectionViewGroup>().Select(group => group.GroupItems).ToList();
+        groups.VectorChanged += OnGroupsChanged;
+        foreach (var items in observed) items.VectorChanged += OnGroupItemsChanged;
+        stopObservingGroups = () =>
+        {
+            groups.VectorChanged -= OnGroupsChanged;
+            foreach (var items in observed) items.VectorChanged -= OnGroupItemsChanged;
+        };
+
+        // Uno applied the changes made while nothing observed the groups in the same wrong way
+        RebuildGroupedContainers();
+    }
+
+    private void StopObservingGroups()
+    {
+        stopObservingGroups?.Invoke();
+        stopObservingGroups = null;
+    }
+
+    private void OnGroupsChanged(IObservableVector<object> sender, IVectorChangedEventArgs e) => ObserveGroups();
+
+    private void OnGroupItemsChanged(IObservableVector<object> sender, IVectorChangedEventArgs e) => RebuildGroupedContainers();
+
+    /// <summary>
+    /// Builds the containers of the items anew after a change of a grouped source.
+    /// </summary>
+    /// <remarks>
+    /// In a panel that does not virtualize, Uno applies a change of a group at its index within that group instead of its index among all the items, so a change of any group but the first one shows wrong items.
+    /// A new <see cref="ItemsControl.ItemTemplateSelector"/> makes Uno build all the containers again, and so does the return of the old one.
+    /// </remarks>
+    private void RebuildGroupedContainers()
+    {
+        if (isRebuildPending) return;
+
+        // One rebuild is enough for all the changes of one turn of the UI thread
+        isRebuildPending = DispatcherQueue.TryEnqueue(() =>
+        {
+            isRebuildPending = false;
+
+            var focused = IsDropDownOpen ? GetFocusedElement() as SelectorItem : null;
+            var focusedItem = focused?.Content;
+
+            var selector = ReadLocalValue(ItemTemplateSelectorProperty);
+            ItemTemplateSelector = new DataTemplateSelector();
+            if (selector == DependencyProperty.UnsetValue) ClearValue(ItemTemplateSelectorProperty);
+            else SetValue(ItemTemplateSelectorProperty, selector);
+
+            // The focus was on a container that is gone, and an open drop-down has the focus on an item
+            if (!IsDropDownOpen || IsFocusWithin(this)) return;
+
+            dropDown?.UpdateLayout();
+            var index = focusedItem is null ? -1 : Items.IndexOf(focusedItem);
+            FocusItem(index >= 0 ? index : FindStartItem(), focused?.FocusState ?? FocusState.Programmatic);
+        });
+    }
+
+#endif
     #endregion Drop-down
 
     #region Keyboard
