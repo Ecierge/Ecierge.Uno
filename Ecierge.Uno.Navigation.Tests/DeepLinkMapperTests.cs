@@ -107,6 +107,14 @@ public class DeepLinkMapperTests
     }
 
     [TestMethod]
+    [DataRow("ecierge-console://index.html")]
+    [DataRow("ecierge-console:index.html")]
+    public void A_link_of_the_custom_scheme_must_name_a_page_that_is_called_as_the_entry_page_of_a_web_host(string link)
+    {
+        Assert.AreEqual("index.html", Map(link), "Expected a link that no web host serves to keep the name of its page.");
+    }
+
+    [TestMethod]
     [DataRow("ecierge-console://-")]
     [DataRow("ecierge-console://-/Login")]
     [DataRow("ecierge-console://../Login")]
