@@ -13,7 +13,8 @@ using Ecierge.Uno.Navigation.Routing;
 /// <para>
 /// Two kinds of links open a page: the links of the custom scheme of the application, such as
 /// <c>ecierge-console://Building/3f2a/Assets</c>, whose first segment stands where a host would be, and the links of the
-/// web, such as <c>https://console.example.com/Building/3f2a/Assets</c>, whose path is the route.
+/// web, such as <c>https://console.example.com/Building/3f2a/Assets</c>, whose path is the route. A link of the custom
+/// scheme with a user before its first segment, as in <c>ecierge-console://user:password@Building</c>, names no page.
 /// </para>
 /// <para>
 /// A link names pages. It cannot give the commands of the text of a route, such as going back (<c>-</c>), clearing
@@ -50,6 +51,9 @@ public static class DeepLinkMapper
         }
         else if (options.DeepLinkScheme is { Length: > 0 } scheme && string.Equals(uri.Scheme, scheme, StringComparison.OrdinalIgnoreCase))
         {
+            // The first segment stands where a host would be, so a user and a password before it would be read as a
+            // part of its name, and the reason of the failure would hold them
+            if (uri.UserInfo.Length > 0) return null;
             rawPath = ReadCustomSchemePath(uri);
         }
         else
