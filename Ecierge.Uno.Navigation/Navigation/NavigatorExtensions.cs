@@ -238,7 +238,7 @@ public static class NavigatorExtensions
                 return false;
             }
 
-            route = new Routing.Route(instances.ToImmutableArray(), withDefaults);
+            route = new Routing.Route(instances.ToImmutableArray(), withDefaults) { Given = navigationData ?? NavigationData.Empty };
             return true;
         }
         catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException)
@@ -403,7 +403,8 @@ public static class NavigatorExtensions
         if (navigator.Parent is not { } parent) return route;
         try
         {
-            return parent.Route.Join(route);
+            // The retry goes to this route, so it keeps what the caller gave
+            return parent.Route.Join(route) with { Given = route.Given };
         }
         catch (InvalidOperationException)
         {
@@ -837,7 +838,7 @@ public static class NavigatorExtensions
                     return Failed($"The page '{start.Route.ToPath()}' has no region to show '{tail[0].Segment.Name}'");
 
                 var data = changed == 0 ? target.Data : target.Data.SharedWith(chain[changed - 1].Route, tail);
-                return await NavigateSegmentsAsync(navigation, start, initiator, new Routing.Route(tail, data), historyMode, mode);
+                return await NavigateSegmentsAsync(navigation, start, initiator, new Routing.Route(tail, data) { Given = target.Given }, historyMode, mode);
             }
 
             return await ShowRestAsync();
