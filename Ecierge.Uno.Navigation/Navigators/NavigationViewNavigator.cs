@@ -119,11 +119,14 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
     }
 
     /// <inheritdoc/>
+    internal override bool KeepsContent(NavigationRequest request)
+     => base.KeepsContent(request) && Target.SelectedItem == navigatedItem;
+
+    /// <inheritdoc/>
     protected override NavigationResult SelectItem(NavigationRequest request)
     {
         // The item of the segment is selected already, so the region keeps what is shown below it
-        if (navigatedName == request.NameSegment.Name && Target.SelectedItem == navigatedItem)
-            return new NavigationResult(request, isSkipped: true);
+        if (KeepsContent(request)) return new NavigationResult(request, isSkipped: true);
 
         NavigationResult result;
         isSelecting = true;
@@ -233,11 +236,14 @@ public class NavigationViewContentNavigator : ContentControlNavigatorBase<Naviga
         return base.TryClearContent();
     }
 
+    /// <inheritdoc/>
+    internal override bool KeepsContent(NavigationRequest request) => navigatedName == request.NameSegment.Name;
+
 #pragma warning disable CS1998 // Async method lacks 'await' operators and will run synchronously
     /// <inheritdoc/>
     protected override async ValueTask<NavigationResult> NavigateCoreAsync(NavigationRequest request)
     {
-        if (navigatedName == request.NameSegment.Name) return new NavigationResult(request, isSkipped: true);
+        if (KeepsContent(request)) return new NavigationResult(request, isSkipped: true);
 
         var result = CreateView(request);
         if (!result.Success) return result;

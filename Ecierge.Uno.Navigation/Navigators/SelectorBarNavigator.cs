@@ -47,7 +47,7 @@ internal class SelectorBarNavigator : SelectorNavigator<SelectorBar>
 
     protected override NavigationResult SelectItem(NavigationRequest request)
     {
-        if (navigatedName == request.NameSegment.Name) return new NavigationResult(request, isSkipped: true);
+        if (KeepsContent(request)) return new NavigationResult(request, isSkipped: true);
 
         var selectorBar = Target;
         var item =

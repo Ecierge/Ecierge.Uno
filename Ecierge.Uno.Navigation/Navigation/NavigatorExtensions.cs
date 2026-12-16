@@ -739,15 +739,12 @@ public static class NavigatorExtensions
                     Retry = Retry
                 };
 
-            foreach (var dialog in dialogs)
+            // A dialog that refuses to close stays over its page, and then nothing below it changes
+            if (await Navigator.CloseDialogsAsync(dialogs) is { } reason)
             {
-                // A dialog that refuses to close stays over its page, and then nothing below it changes
-                if (!await ((IDialogNavigator)dialog).CloseNavigator())
-                {
-                    return navigation.IsSuperseded
-                        ? new NavigationSupersededResponse(target, root) { Mode = mode }
-                        : Failed($"The dialog '{dialog.Region.Segment.Name}' did not close");
-                }
+                return navigation.IsSuperseded
+                    ? new NavigationSupersededResponse(target, root) { Mode = mode }
+                    : Failed(reason);
             }
 
             async ValueTask<NavigationResponse> ShowRestAsync()
@@ -778,25 +775,38 @@ public static class NavigatorExtensions
                 return await NavigateSegmentsAsync(navigation, start, initiator, new Routing.Route(tail, data), historyMode, mode);
             }
 
-            NavigationResponse? response = null;
-            try
-            {
-                return response = await ShowRestAsync();
-            }
-            finally
-            {
-                // A navigation that failed after a dialog was closed must not leave the history at the dialog, whose
-                // opening may still wait to be recorded
-                if (response is not { Success: true } && dialogs.Count > 0)
-                {
-                    await root.ServiceProvider.GetRequiredService<IRouteUpdater>().PublishPendingAsync(root);
-                    if (!navigation.IsSuperseded)
-                    {
-                        foreach (var dialog in dialogs) DialogHistory.UpdateHistory(dialog);
-                    }
-                }
-            }
+            return await ShowRestAsync();
         }, announced: isAnnounced ? target : null);
+    }
+
+    // Runs the steps, which can close the dialogs over the navigator and the regions inside it. When they fail after
+    // that, the history must not stay at the entry of a dialog that is closed
+    private static async ValueTask<NavigationResponse> LeavingClosedDialogsAsync(
+        Navigator navigator,
+        RouteNavigation navigation,
+        Func<RouteNavigation, ValueTask<NavigationResponse>> steps
+    )
+    {
+        var dialogs = navigator.DialogsBelow();
+        NavigationResponse? response = null;
+        try
+        {
+            return response = await steps(navigation);
+        }
+        finally
+        {
+            // A dialog that refused to close stays, and so does its entry
+            var closed = response is { Success: true }
+                ? []
+                : dialogs.Where(dialog => !ReferenceEquals(dialog.Parent?.ChildNavigator, dialog)).ToList();
+            if (closed.Count > 0)
+            {
+                // The opening of a dialog may still wait to be recorded
+                var root = navigator.RootNavigator;
+                await root.ServiceProvider.GetRequiredService<IRouteUpdater>().PublishPendingAsync(root);
+                if (!navigation.IsSuperseded) closed.ForEach(DialogHistory.UpdateHistory);
+            }
+        }
     }
 
     /// <summary>
@@ -831,7 +841,7 @@ public static class NavigatorExtensions
             // Inside the try, so that a listener that fails does not leave the navigation open: an open navigation
             // keeps the history and the announcements of every route after it waiting for it
             if (announced is not null) await navigator.RaiseNavigationStarted(announced);
-            response = await steps(navigation);
+            response = await LeavingClosedDialogsAsync(navigator, navigation, steps);
             return response;
         }
         catch (Exception ex)

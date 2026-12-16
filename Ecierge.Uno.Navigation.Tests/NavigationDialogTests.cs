@@ -125,6 +125,57 @@ public class NavigationDialogTests
     }
 
     [TestMethod]
+    [DataRow(true, "/Login", "Login", DisplayName = "a text route from the root")]
+    [DataRow(false, "Assets", "Building/b1/Assets", DisplayName = "a text route of the region of the page")]
+    public async Task A_route_to_another_page_must_close_the_dialog_over_the_page(bool fromRoot, string route, string shown)
+    {
+        var (host, layout) = await OpenMenuWithDialog(true);
+        using var _ = host;
+        var dialog = Dialog(host);
+
+        var response = await (fromRoot ? host.Root : layout).NavigateRouteAsync(this, route);
+
+        Assert.IsTrue(response.Success, "Expected the page to open.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog not to stay over another page.");
+        Assert.AreEqual(shown, host.Root.ActualRoute.ToPath(), "Expected the page without the dialog.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu", "Building/b1/Menu/!AddAsset", shown }, Paths(host), "Expected the new page after the dialog.");
+    }
+
+    [TestMethod]
+    public async Task A_route_that_fails_after_it_closed_a_dialog_must_not_leave_the_history_at_the_dialog()
+    {
+        var server = new BuildingServer();
+        using var host = TestRoutes.CreateHost(server);
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu/!AddAsset");
+        var dialog = Dialog(host);
+        server.IsDown = true;
+
+        var response = await host.Root.NavigateRouteAsync(this, "/Building/b2/Menu");
+
+        Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the menu not to open without its building.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog to be closed, as its page is replaced.");
+        Assert.AreEqual("Building/b2", host.Root.Journal.Current!.Path, "Expected the entry of the page that is shown.");
+    }
+
+    [TestMethod]
+    public async Task A_route_must_not_replace_the_page_below_a_dialog_that_refuses_to_close()
+    {
+        var (host, layout) = await OpenMenuWithDialog(true);
+        using var _ = host;
+        var dialog = Dialog(host);
+        dialog.RefusesToClose = true;
+        var paths = Paths(host);
+
+        var response = await host.Root.NavigateRouteAsync(this, "/Login");
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the navigation not to happen.");
+        Assert.AreEqual("The dialog 'AddAsset' did not close", Assert.ContainsSingle(failed.Errors!), "Expected the reason.");
+        Assert.AreSame(dialog, host.Root.LeafNavigator, "Expected the dialog to stay over its page.");
+        Assert.AreSame(layout, host.Root.ChildNavigator, "Expected the pages below the root to stay.");
+        Assert.AreSequenceEqual(paths, Paths(host), "Expected the history not to change.");
+    }
+
+    [TestMethod]
     public async Task Going_back_over_a_dialog_must_announce_the_change_once_with_the_position_already_moved()
     {
         var (host, layout) = await OpenMenuWithDialog(true);

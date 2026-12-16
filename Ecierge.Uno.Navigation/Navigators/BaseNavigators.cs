@@ -130,6 +130,9 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
     protected override sealed ValueTask<NavigationResult> NavigateCoreAsync(NavigationRequest request)
      => new(SelectItem(request));
 
+    /// <inheritdoc/>
+    internal override bool KeepsContent(NavigationRequest request) => SelectedName == request.NameSegment.Name;
+
     /// <summary>
     /// Empties the region inside the selector, which is where the pages of the items are shown. A selector that
     /// overrides this calls it before it changes anything, and leaves everything as it is when it fails.
