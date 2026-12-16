@@ -748,15 +748,16 @@ public static class NavigatorExtensions
     }
 
     /// <summary>
-    /// Gets a value that tells whether the region of a page still shows the pages that it showed when a selector hid the
-    /// page for another value, for example the pages of the value 1 when the page is shown for the value 2. The pages are
-    /// not those of the route that shows the page, and nothing says that they will be replaced.
+    /// Gets a value that tells whether the region of a page still shows pages of another value of the page, for example
+    /// the pages of the value 1 when the page is shown for the value 2, after a selector hid the page or while its item
+    /// stays selected. The pages are not those of the route that shows the page, and nothing says that they will be
+    /// replaced. A dialog over the page is not a page inside it, and it stays.
     /// </summary>
     /// <param name="region">The navigator of the region inside the page.</param>
     /// <param name="page">The navigator of the region that shows the page.</param>
     /// <returns><see langword="true"/> if the region shows pages of another value of the page.</returns>
     private static bool ShowsOtherValue(Navigator region, Navigator page)
-     => region.IsRestored
+     => region is not IDialogNavigator
         && region.Route.Segments.Length > page.Route.Segments.Length
         && region.Route.CommonPrefixLength(page.Route) < page.Route.Segments.Length;
 

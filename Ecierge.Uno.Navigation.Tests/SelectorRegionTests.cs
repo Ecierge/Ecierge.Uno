@@ -931,16 +931,7 @@ public class SelectorRegionTests
     /// </summary>
     private static async Task<(NavigationTestHost Host, FakeNavigator Region)> OpenHiddenReport(bool canClear)
     {
-        var host = CreateHost();
-        host.Plan.ChildNavigatorType = segment => segment.Name switch
-        {
-            "Form" => typeof(FakeSelectorNavigator),
-            "Report" => typeof(FakeNavigator),
-            _ => null
-        };
-        host.Plan.CanClear = _ => canClear;
-        await host.Root.NavigateRouteAsync(typeof(SelectorRegionTests), "Form/Report/1/Details");
-        var region = (FakeNavigator)SelectorOf(host).ChildNavigator!;
+        var (host, region) = await OpenReport(canClear);
         await SelectorOf(host).NavigateRouteAsync(typeof(SelectorRegionTests), "Mechanical");
         return (host, region);
     }
@@ -977,10 +968,7 @@ public class SelectorRegionTests
     {
         var (host, region) = await OpenHiddenReport(canClear: true);
         using var _ = host;
-        // A page that is shown already is skipped, as the item of a selector is
-        host.Plan.Intercept = (navigator, request) => navigator.NavigatedName == request.NameSegment.Name
-            ? new NavigationResult(request, isSkipped: true)
-            : null;
+        host.Plan.Intercept = SkipShownPage;
 
         var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2/Details"));
 
@@ -1123,5 +1111,78 @@ public class SelectorRegionTests
         Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the step below the page that was replaced to be given up.");
         Assert.AreEqual(string.Empty, physical.Selected, "Expected the page that was left to show nothing new.");
         Assert.AreEqual("Form/Digital/Domain", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
+    }
+
+    /// <summary>
+    /// Opens Form/Report/1/Details with a region of its own inside the page of Report.
+    /// </summary>
+    private static async Task<(NavigationTestHost Host, FakeNavigator Region)> OpenReport(bool canClear)
+    {
+        var host = CreateHost();
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Report" => typeof(FakeNavigator),
+            _ => null
+        };
+        host.Plan.CanClear = _ => canClear;
+        await host.Root.NavigateRouteAsync(typeof(SelectorRegionTests), "Form/Report/1/Details");
+        return (host, (FakeNavigator)SelectorOf(host).ChildNavigator!);
+    }
+
+    /// <summary>
+    /// Skips a page that is shown already, as a selector skips the item that is selected.
+    /// </summary>
+    private static NavigationResult? SkipShownPage(FakeNavigator navigator, NavigationRequest request)
+     => navigator.NavigatedName == request.NameSegment.Name
+        ? new NavigationResult(request, isSkipped: true)
+        : null;
+
+    [TestMethod]
+    [DataRow("Form/Report/2", null, DisplayName = "the route ends at the value")]
+    [DataRow("Form/Report/2/Details", "Details", DisplayName = "the route shows a page below the value")]
+    public async Task A_move_to_another_value_of_a_page_whose_item_stays_selected_must_empty_what_the_page_showed_for_the_value_before(
+        string target,
+        string? below
+    )
+    {
+        var (host, region) = await OpenReport(canClear: true);
+        using var _ = host;
+        host.Plan.Intercept = SkipShownPage;
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute(target));
+
+        Assert.IsTrue(response.Success, "Expected the page of the value to be shown.");
+        Assert.AreEqual(target, response.Route.ToPath(), "Expected the response to name what is shown.");
+        Assert.AreEqual(target, host.Root.Journal.Current!.Path, "Expected the history to have it.");
+        Assert.AreEqual(1, region.ClearCount, "Expected the region to be emptied of the page of the value before.");
+        Assert.AreEqual(below, region.NavigatedName, "Expected only the pages of the new value in the region.");
+    }
+
+    [TestMethod]
+    public async Task A_move_to_another_value_of_a_page_whose_item_stays_selected_must_fail_when_what_the_page_showed_for_the_value_before_cannot_be_emptied()
+    {
+        var (host, _) = await OpenReport(canClear: false);
+        using var _ = host;
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2"));
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the move to fail.");
+        Assert.AreSequenceEqual(new[] { "The region that shows 'Form/Report/1/Details' cannot be emptied to show 'Form/Report/2'" }, failed.Errors, "Expected the reason.");
+    }
+
+    [TestMethod]
+    public async Task A_route_to_another_value_of_a_page_under_a_dialog_must_not_try_to_empty_the_dialog()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Report";
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1");
+        await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+
+        var response = await SelectorOf(host).NavigateRouteAsync(this, "Report/2");
+
+        var dialog = Assert.IsInstanceOfType<FakeDialogNavigator>(SelectorOf(host).ChildNavigator, "Expected the dialog to stay over the page.");
+        Assert.IsTrue(dialog.IsOpen, "Expected the dialog to stay open.");
+        Assert.IsTrue(response.Success, "Expected the dialog not to be taken for pages of the value before.");
     }
 }
