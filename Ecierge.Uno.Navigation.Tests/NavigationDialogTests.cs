@@ -332,6 +332,7 @@ public class NavigationDialogTests
         host.Plan.Intercept = (_, request) => request.NameSegment.Name == "Name" ? new NavigationResult("The page cannot be shown") : null;
         var opened = await requester.NavigateRouteAsync(this, "!Edit/Name");
         var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(opened, "Expected the page inside the dialog to fail.");
+        Assert.AreEqual("Layout/Home/Tab/!Edit/Name", failed.Route.ToPath(), "Expected the route from the root to the page that failed.");
         host.Plan.Intercept = null;
         await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Layout/Other"));
 

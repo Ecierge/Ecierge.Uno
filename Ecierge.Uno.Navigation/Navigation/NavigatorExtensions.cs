@@ -434,6 +434,10 @@ public static class NavigatorExtensions
         route = route.WithEntityHandles(navigator.ServiceProvider);
 
         var requested = RequestedRouteFromRoot(navigator, route);
+        // The route of a failure starts at the root, also when the navigation started in a region below it: the steps of
+        // this route come after the same pages as in the requested route
+        var pagesBefore = requested.Segments.RemoveRange(requested.Segments.Length - route.Segments.Length, route.Segments.Length);
+        Routing.Route FromRoot(Routing.Route steps) => new(pagesBefore.AddRange(steps.Segments), steps.Data);
         // A dialog can use the name of the data of a page for another value: the pages before the dialog get the value
         // of the page, and the dialog gets its own
         var (pagesData, dialogData) = route.SplitAtDialog(above, navigator.ServiceProvider);
@@ -499,13 +503,8 @@ public static class NavigatorExtensions
                 catch (Exception ex)
 #pragma warning restore CA1031 // Do not catch general exception types
                 {
-                    // The load of a page that the user left is not reported. The route of the failure starts at the
-                    // root, also when the navigation started in a region below it
-                    var routeSoFar = route.Take(Math.Max(stepIndex, 0));
-                    return Left() ?? Failed(
-                        new Routing.Route(segmentsAbove.AddRange(routeSoFar.Segments), routeSoFar.Data),
-                        error: ex
-                    );
+                    // The load of a page that the user left is not reported
+                    return Left() ?? Failed(FromRoot(route.Take(Math.Max(stepIndex, 0))), error: ex);
                 }
             }
 
@@ -572,19 +571,7 @@ public static class NavigatorExtensions
             if (!result.Success)
             {
                 if (Left() is { } leftMeanwhile) return leftMeanwhile;
-                var effectiveRoute = route.TrimTill(segment);
-                var parentRoute = currentNavigator.Parent?.Route ?? new Routing.Route();
-                Routing.Route fullRoute;
-                try
-                {
-                    fullRoute = parentRoute.Join(effectiveRoute);
-                }
-                catch (InvalidOperationException)
-                {
-                    fullRoute = effectiveRoute;
-                }
-
-                return Failed(fullRoute, result.Errors, denied: result.IsDenied);
+                return Failed(FromRoot(route.TrimTill(segment)), result.Errors, denied: result.IsDenied);
             }
 
             // Child navigator is created after UI is created and attached to a visual tree
