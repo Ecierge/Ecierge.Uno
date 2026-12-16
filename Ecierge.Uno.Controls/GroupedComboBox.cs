@@ -757,7 +757,8 @@ public partial class GroupedComboBox : GridView
     /// </summary>
     private Rect? GetItemBounds(int index) =>
         CanFocusItem(index) && ContainerFromIndex(index) is Control container
-            ? container.TransformToVisual(dropDown).TransformBounds(new Rect(0, 0, container.ActualWidth, container.ActualHeight))
+            // The cast is for Android, where Uno converts Rect from native types too, and so null does not give the expression the type Rect?
+            ? (Rect?)container.TransformToVisual(dropDown).TransformBounds(new Rect(0, 0, container.ActualWidth, container.ActualHeight))
             : null;
 
     /// <summary>
