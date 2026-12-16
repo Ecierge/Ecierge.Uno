@@ -15,7 +15,8 @@ internal sealed class NavigationAttempts
     /// </summary>
     /// <param name="number">The number of the navigation.</param>
     /// <param name="undo">Puts back what the navigator had before the navigation.</param>
-    internal sealed class Attempt(long number, Action undo)
+    /// <param name="putBack">Puts back the entities of the scope from before the navigation.</param>
+    internal sealed class Attempt(long number, Action undo, Action putBack)
     {
         /// <summary>
         /// Gets the number of the navigation. A newer navigation has a greater one.
@@ -26,6 +27,12 @@ internal sealed class NavigationAttempts
         /// Gets or sets what puts the replaced state back, also for the older navigations that did not happen either.
         /// </summary>
         public Action Undo { get; set; } = undo;
+
+        /// <summary>
+        /// Gets or sets what puts the entities of the scope back once the page of the navigation is shown, in case its
+        /// view is not loaded, also for the older navigations that did not happen.
+        /// </summary>
+        public Action PutBack { get; set; } = putBack;
     }
 
     /// <summary>
@@ -54,9 +61,10 @@ internal sealed class NavigationAttempts
     private Withdrawal? withdrawal;
 
     /// <summary>
-    /// Puts back the state from before the page that the region records as shown, and from before the pages that it
-    /// replaced and whose views had not loaded; kept until the view of the page has loaded, in case it is not loaded
-    /// either. A page keeps it also when a newer one replaces it before its view has loaded or has timed out.
+    /// Puts back the state from before the page that the region records as shown, from before the older navigations
+    /// that had shown no page by then, and from before the pages that it replaced and whose views had not loaded; kept
+    /// until the view of the page has loaded, in case it is not loaded either. A page keeps it also when a newer one
+    /// replaces it before its view has loaded or has timed out.
     /// </summary>
     private Action? putBackUnloaded;
 
@@ -149,12 +157,13 @@ internal sealed class NavigationAttempts
     /// Marks the start of a navigation.
     /// </summary>
     /// <param name="undo">Puts back what the navigator had before the navigation.</param>
+    /// <param name="putBack">Puts back the entities of the scope from before the navigation.</param>
     /// <returns>The navigation.</returns>
-    public Attempt Begin(Action undo)
+    public Attempt Begin(Action undo, Action putBack)
     {
         lock (gate)
         {
-            var attempt = new Attempt(++started, undo);
+            var attempt = new Attempt(++started, undo, putBack);
             pending.Add(attempt);
             return attempt;
         }
@@ -163,12 +172,12 @@ internal sealed class NavigationAttempts
     /// <summary>
     /// Marks the end of a navigation that showed its page: the ones that started before it have nothing to put back.
     /// A page whose view has not loaded, or was not loaded in time, is not taken back any more, but what it would put
-    /// back is kept with what the new page puts back, until the view of the new page has loaded.
+    /// back is kept with what the new page puts back, until the view of the new page has loaded. So is what the older
+    /// navigations that have not ended would put back, which have shown no page.
     /// </summary>
     /// <param name="attempt">The navigation.</param>
-    /// <param name="putBack">Puts back the state from before the page.</param>
     /// <returns><see langword="false"/> if a newer navigation showed its page before.</returns>
-    public bool Succeed(Attempt attempt, Action putBack)
+    public bool Succeed(Attempt attempt)
     {
         lock (gate)
         {
@@ -178,16 +187,13 @@ internal sealed class NavigationAttempts
                 succeeded = attempt.Number;
 
                 // The page that is replaced may be one whose view has not loaded yet or was not loaded in time, with or
-                // without a withdrawal asked for. If the view of the new page is not loaded either, the state from
-                // before that page comes back after the state from before the new one
-                var replaced = putBackUnloaded;
-                putBackUnloaded = replaced is null
-                    ? putBack
-                    : () =>
-                    {
-                        putBack();
-                        replaced();
-                    };
+                // without a withdrawal asked for. If the view of the new page is not loaded either, the new navigation
+                // is put back first, then the older ones under way, which have shown no page, and then the replaced
+                // page. The pending ones are the oldest first, so each goes before those that are there already
+                foreach (var older in pending)
+                {
+                    if (older.Number <= attempt.Number) putBackUnloaded = older.PutBack + putBackUnloaded;
+                }
                 withdrawal = null;
             }
             pending.RemoveAll(other => other.Number <= attempt.Number);
@@ -227,12 +233,8 @@ internal sealed class NavigationAttempts
             if (index == pending.Count) return attempt.Undo;
 
             var newer = pending[index];
-            var undoNewer = newer.Undo;
-            newer.Undo = () =>
-            {
-                undoNewer();
-                attempt.Undo();
-            };
+            newer.Undo += attempt.Undo;
+            newer.PutBack += attempt.PutBack;
             return null;
         }
     }

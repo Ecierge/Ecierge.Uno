@@ -328,14 +328,17 @@ public abstract class Navigator
         RequestedRoute = request.Route;
         var restoreScopedInstances = request.Route.ApplyScopedInstanceServices(ServiceProvider);
         var shownBefore = attempts.Shown;
-        var attempt = attempts.Begin(() =>
-        {
-            // An older navigation can show its page while this one is under way, and then the region inside that page
-            // is the child, not the one from before both
-            if (attempts.Shown == shownBefore) RestoreChildNavigator(oldChildNavigator);
-            RequestedRoute = oldRequestedRoute;
-            restoreScopedInstances();
-        });
+        var attempt = attempts.Begin(
+            () =>
+            {
+                // An older navigation can show its page while this one is under way, and then the region inside that
+                // page is the child, not the one from before both
+                if (attempts.Shown == shownBefore) RestoreChildNavigator(oldChildNavigator);
+                RequestedRoute = oldRequestedRoute;
+                restoreScopedInstances();
+            },
+            restoreScopedInstances
+        );
 
         NavigationResult result;
         try
@@ -364,7 +367,7 @@ public abstract class Navigator
         {
             // A navigation that was left, and whose page a newer one has replaced, records nothing in the region
             if (!result.IsSkipped
-                && !attempts.Succeed(attempt, restoreScopedInstances)
+                && !attempts.Succeed(attempt)
                 && request.Superseded.IsCancellationRequested)
                 return result;
 
