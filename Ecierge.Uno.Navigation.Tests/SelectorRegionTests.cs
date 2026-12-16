@@ -41,6 +41,7 @@ public class SelectorRegionTests
                         new NameSegment("Physical", nested: [
                             new NameSegment("Owned", isDefault: true),
                             new NameSegment("Leased", nested: [new NameSegment("Contract")]),
+                            new NameSegment("Rented", nested: [new NameSegment("Terms", isDefault: true)]),
                             new DialogSegment("Edit", v[typeof(PageView)])
                         ]),
                         new NameSegment("Digital", nested: [new NameSegment("Domain", isDefault: true), new NameSegment("Website")]),
@@ -364,7 +365,7 @@ public class SelectorRegionTests
         var shown = selector.Route;
         await selector.NavigateRouteAsync(this, "Digital/Website");
 
-        var region = await selector.WaitForChildNavigatorAsync(shown, CancellationToken.None);
+        var region = await selector.WaitForChildNavigatorAsync(shown, isStartedOnScreen: true, CancellationToken.None);
 
         Assert.IsNull(region, "Expected the region of the new page to be left alone.");
     }
@@ -379,7 +380,7 @@ public class SelectorRegionTests
         // The page of this item has no region, so nothing is announced after it is shown
         await SelectAsync(selector, "Mechanical");
 
-        var wait = selector.WaitForChildNavigatorAsync(shown, CancellationToken.None).AsTask();
+        var wait = selector.WaitForChildNavigatorAsync(shown, isStartedOnScreen: true, CancellationToken.None).AsTask();
 
         Assert.IsTrue(wait.IsCompleted, "Expected nobody to wait for the region of a page that is gone.");
         Assert.IsNull(await wait, "Expected no region.");
@@ -392,7 +393,7 @@ public class SelectorRegionTests
         await host.Root.NavigateRouteAsync(this, "Form/Physical");
         var selector = SelectorOf(host);
 
-        var region = await selector.WaitForChildNavigatorAsync(selector.Route, new CancellationToken(true));
+        var region = await selector.WaitForChildNavigatorAsync(selector.Route, isStartedOnScreen: true, new CancellationToken(true));
 
         Assert.IsNull(region, "Expected nothing to be shown for a navigation that was given up.");
     }
@@ -1017,6 +1018,89 @@ public class SelectorRegionTests
 
         Assert.IsTrue(response.Success, "Expected a navigation that is started in a covered page to go on there.");
         Assert.AreEqual("Form/Physical/Leased/Contract", physical.ActualRoute.ToPath(), "Expected the whole route in the page.");
+    }
+
+    /// <summary>
+    /// Opens Form/Physical with the dialog Note over it, and attaches the region of the covered page, as its view model
+    /// can go on there. The regions of the pages of its items come late.
+    /// </summary>
+    private static async Task<(NavigationTestHost Host, FakeSelectorNavigator Physical)> OpenCoveredPhysical(FakeTimeProvider? time = null)
+    {
+        var host = CreateHost(time);
+        host.Plan.AttachesLate = segment => segment.Name is "Physical" or "Leased" or "Rented";
+        await host.Root.NavigateRouteAsync(typeof(SelectorRegionTests), "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(typeof(SelectorRegionTests), "!Note");
+        return (host, (FakeSelectorNavigator)SelectorOf(host).AttachRegion("Physical"));
+    }
+
+    /// <summary>
+    /// Goes below an item of the covered page, with a route or with a selection of the item, which shows its default
+    /// page.
+    /// </summary>
+    private static Task<NavigationResponse> GoBelowItemAsync(FakeSelectorNavigator physical, string item, bool isSelectedByUser)
+     => isSelectedByUser
+        ? physical.SelectByUserAsync(item).AsTask()
+        : physical.NavigateRouteAsync(typeof(SelectorRegionTests), item == "Leased" ? "Leased/Contract" : "Rented/Terms").AsTask();
+
+    [TestMethod]
+    [DataRow("Leased", "Form/Physical/Leased/Contract", false, DisplayName = "a route")]
+    [DataRow("Rented", "Form/Physical/Rented/Terms", true, DisplayName = "a selection of an item with a default page")]
+    public async Task A_navigation_in_a_page_that_a_dialog_covers_must_wait_for_a_region_that_comes_late(
+        string item,
+        string shown,
+        bool isSelectedByUser
+    )
+    {
+        var (host, physical) = await OpenCoveredPhysical();
+        using var _ = host;
+
+        var pending = GoBelowItemAsync(physical, item, isSelectedByUser);
+        var isWaiting = !pending.IsCompleted;
+        physical.AttachRegion(item);
+        var response = await pending;
+
+        Assert.IsTrue(isWaiting, "Expected the navigation to wait for the region.");
+        Assert.IsTrue(response.Success, "Expected a navigation that is started in a covered page to go on there.");
+        Assert.AreEqual(shown, physical.ActualRoute.ToPath(), "Expected the whole route in the page.");
+    }
+
+    [TestMethod]
+    [DataRow("Leased", "Contract", false, DisplayName = "a route")]
+    [DataRow("Rented", "Terms", true, DisplayName = "a selection of an item with a default page")]
+    public async Task A_navigation_in_a_page_that_a_dialog_covers_must_fail_when_its_region_does_not_come_in_time(
+        string item,
+        string next,
+        bool isSelectedByUser
+    )
+    {
+        var time = new FakeTimeProvider();
+        var (host, physical) = await OpenCoveredPhysical(time);
+        using var _ = host;
+        var failures = new List<NavigationFailedResponse>();
+        host.Status.NavigationFailed += (_, failed) => failures.Add(failed);
+
+        var pending = GoBelowItemAsync(physical, item, isSelectedByUser);
+        time.Advance(RegionTimeout);
+        var response = await pending;
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected a page without a region to fail the navigation.");
+        Assert.AreSequenceEqual(new[] { $"The page 'Form/Physical/{item}' has no region to show '{next}'" }, failed.Errors, "Expected the reason.");
+        Assert.HasCount(1, failures, "Expected the failure to be announced.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_in_a_page_that_a_dialog_covers_whose_page_is_replaced_while_its_region_is_waited_for_must_be_given_up()
+    {
+        var (host, physical) = await OpenCoveredPhysical();
+        using var _ = host;
+        var pending = GoBelowItemAsync(physical, "Leased", isSelectedByUser: false);
+
+        var newer = await physical.NavigateRouteAsync(this, "Owned");
+        var response = await pending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(newer.Success, "Expected the newer page to be shown.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected nobody to wait for the region of a page that was left.");
     }
 
     [TestMethod]
