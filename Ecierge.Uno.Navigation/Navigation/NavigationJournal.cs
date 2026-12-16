@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 
 /// <summary>
 /// One entry of the history: a route from the root to the page that was shown.
@@ -565,6 +566,8 @@ public sealed class NavigationJournal
 
             throw;
         }
+
+        failure?.Throw();
     }
 
     /// <summary>
