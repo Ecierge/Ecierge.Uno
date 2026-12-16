@@ -2,6 +2,9 @@ namespace Ecierge.Uno.App.RuntimeTests;
 
 using System;
 using System.Linq;
+#if __WASM__
+using System.Reflection;
+#endif
 using System.Threading.Tasks;
 
 using Ecierge.Uno.Behaviors;
@@ -17,13 +20,16 @@ using Microsoft.Xaml.Interactivity;
 
 using Windows.Foundation;
 
+#if __WASM__
+using global::Uno.Foundation;
+#endif
 using global::Uno.UI.RuntimeTests;
 
 /// <summary>
 /// The reveal button of a <see cref="PasswordBox"/> that carries <see cref="AlwaysShowPasswordRevealButtonBehavior"/>: when it shows, what invoking it does, and what the pointer does to a password it revealed.
 /// </summary>
 /// <remarks>
-/// The tests with a pointer inject mouse input, and the tests of the revealed password read it from the text block that the Skia head draws it with.
+/// The tests with a pointer inject mouse input, and the tests of the revealed password read it from the text block that the Skia head draws it with, or from the input element that the browser head draws it with.
 /// The Windows head can do neither (its injector drives the real pointer of the desktop, and the native control draws the password itself), so those tests report inconclusive there.
 /// </remarks>
 [TestClass]
@@ -354,12 +360,15 @@ public sealed class AlwaysShowPasswordRevealButtonBehaviorTests
     }
 
     /// <summary>
-    /// The width the element has after a layout pass: the layout runs after a change of the visibility, not with it.
+    /// The width the element asks for after a layout pass: the layout runs after a change of the visibility, not with it.
     /// </summary>
+    /// <remarks>
+    /// The browser head keeps the <see cref="FrameworkElement.ActualWidth"/> of an element that collapses after it was shown, so this reads the desired size instead.
+    /// </remarks>
     private static double WidthOf(FrameworkElement element)
     {
         element.UpdateLayout();
-        return element.ActualWidth;
+        return element.DesiredSize.Width;
     }
 
     private static string? ButtonStateOf(PasswordBox box) =>
@@ -403,16 +412,25 @@ public sealed class AlwaysShowPasswordRevealButtonBehaviorTests
     private static void MovePointerAway(InputInjectorHelper pointer) => pointer.InjectMouseInput(pointer.Mouse.MoveBy(0, 120));
 
     /// <summary>
-    /// The text that the Skia head draws in the box: the password, or one mask character per character of it.
+    /// The text that the head draws in the box: the password, or one mask character per character of it.
     /// </summary>
     /// <remarks>
-    /// Every test that reads it injects a pointer first and is skipped by a head that cannot, so a box that draws no text here belongs to a Skia head that stopped drawing the password with a text block, and that fails the test.
+    /// Every test that reads it injects a pointer first and is skipped by a head that cannot, so a head that draws no text here stopped drawing the password the way this reads it, and that fails the test.
     /// </remarks>
     private static string DisplayedText(PasswordBox box)
     {
         var content = UIHelper.GetChild<FrameworkElement>("ContentElement", box);
+#if __WASM__
+        // The browser head draws the password with an input element of the page, whose type decides whether the browser masks it
+        var view = Assert.ContainsSingle(UIHelper.GetChildren<FrameworkElement>(content).Where(element => element.GetType().Name == "TextBoxView").ToList(), "The box does not draw its password with exactly one input element.");
+        var id = typeof(UIElement).GetProperty("HtmlId", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(view)
+            ?? throw new AssertInconclusiveException("This version of Uno does not tell which element of the page draws the box.");
+
+        return WebAssemblyRuntime.InvokeJS($$"""(function () { const input = document.getElementById("{{id}}"); return input.type === "password" ? "•".repeat(input.value.length) : input.value; })()""");
+#else
         var texts = UIHelper.GetChildren<TextBlock>(content).Select(block => block.Text).Where(text => !string.IsNullOrEmpty(text)).ToList();
 
         return Assert.ContainsSingle(texts, "The box does not draw its password with exactly one text block.");
+#endif
     }
 }
