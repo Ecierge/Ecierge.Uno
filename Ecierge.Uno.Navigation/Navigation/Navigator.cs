@@ -458,10 +458,9 @@ public abstract class Navigator
 
         // A navigation that was left while its page was created, and after which a newer one has shown a page, records
         // nothing in the region
-        if (request.Superseded.IsCancellationRequested && attempts.IsOvertaken(attempt)) return (SupersededResult(), attempts.Page);
-
-        attempts.Succeed(attempt, RemovesPage);
-        return (result, attempt);
+        return attempts.Succeed(attempt, isLeft: request.Superseded.IsCancellationRequested, RemovesPage)
+            ? (result, attempt)
+            : (SupersededResult(), attempts.Page);
     }
 
     /// <summary>

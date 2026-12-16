@@ -490,4 +490,112 @@ public class NavigatorOrchestrationTests
         Assert.AreEqual(string.Empty, host.Root.ActualRoute.ToPath(), "Expected the region to be emptied.");
         Assert.AreSequenceEqual(new[] { "Login" }, host.Root.Journal.Entries.Select(entry => entry.Path), "Expected the history that the page and the failed navigation give one after the other.");
     }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "The view of the older page has loaded")]
+    [DataRow(false, DisplayName = "The view of the older page is still loading")]
+    public async Task A_view_that_is_not_loaded_in_time_must_not_remove_the_page_of_an_older_navigation_that_was_shown_after_it(bool olderLoadsFirst)
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        host.Plan.CanClear = _ => true;
+        var olderLoad = new TaskCompletionSource();
+        var newerLoad = new TaskCompletionSource();
+        var creation = new TaskCompletionSource();
+        host.Plan.Loading = segment => segment.Name == TestRoutes.Building ? newerLoad.Task : olderLoad.Task;
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == TestRoutes.Login ? creation.Task : null;
+        var older = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+        var newer = host.Root.NavigateRouteAsync(this, "Building/b1/Menu").AsTask();
+        creation.SetResult();
+        if (olderLoadsFirst) olderLoad.SetResult();
+
+        newerLoad.SetException(new TimeoutException("The view of 'Building' was not loaded."));
+        await newer;
+        olderLoad.TrySetResult();
+        await older;
+
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the page whose view was created last to stay.");
+        Assert.AreEqual(0, ((FakeNavigator)host.Root).ClearCount, "Expected the region not to be emptied.");
+    }
+
+    [TestMethod]
+    public async Task A_page_of_an_older_navigation_that_is_shown_while_the_removal_of_a_newer_page_waits_must_not_be_removed()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        host.Plan.CanClear = _ => true;
+        var olderLoad = new TaskCompletionSource();
+        var newerLoad = new TaskCompletionSource();
+        var olderCreation = new TaskCompletionSource();
+        var newestCreation = new TaskCompletionSource();
+        bool IsNewest(NavigationRequest request)
+         => request.NameSegment.Name == TestRoutes.Building
+            && host.Plan.Navigated.Count(navigated => navigated.Request.NameSegment.Name == TestRoutes.Building) == 2;
+        host.Plan.Loading = segment => segment.Name == TestRoutes.Building ? newerLoad.Task : olderLoad.Task;
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == TestRoutes.Login ? olderCreation.Task : IsNewest(request) ? newestCreation.Task : null;
+        host.Plan.Intercept = (_, request) => IsNewest(request) ? new NavigationResult("No building") : null;
+        var older = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+        var newer = host.Root.NavigateRouteAsync(this, "Building/b1/Menu").AsTask();
+        var newest = host.Root.NavigateRouteAsync(this, "Building/b2/Menu").AsTask();
+        newerLoad.SetException(new TimeoutException("The view of 'Building' was not loaded."));
+        await newer;
+        olderCreation.SetResult();
+
+        newestCreation.SetResult();
+        await newest;
+        olderLoad.SetResult();
+        await older;
+
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the page whose view was created last to stay.");
+        Assert.AreEqual(0, ((FakeNavigator)host.Root).ClearCount, "Expected the region not to be emptied.");
+    }
+
+    [TestMethod]
+    public async Task A_failed_navigation_must_not_give_back_the_region_of_a_page_that_an_older_navigation_replaced_meanwhile()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        var olderCreation = new TaskCompletionSource();
+        var newestCreation = new TaskCompletionSource();
+        bool IsNewest(NavigationRequest request)
+         => request.NameSegment.Name == TestRoutes.Building
+            && host.Plan.Navigated.Count(navigated => navigated.Request.NameSegment.Name == TestRoutes.Building) == 2;
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == TestRoutes.Login ? olderCreation.Task : IsNewest(request) ? newestCreation.Task : null;
+        host.Plan.Intercept = (_, request) => IsNewest(request) ? new NavigationResult("No building") : null;
+        var older = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var newest = host.Root.NavigateRouteAsync(this, "Building/b2/Menu").AsTask();
+        olderCreation.SetResult();
+        await older;
+
+        newestCreation.SetResult();
+        await newest;
+
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the region of the replaced page not to come back.");
+    }
+
+    [TestMethod]
+    public async Task A_page_of_an_older_navigation_that_was_shown_later_and_is_not_loaded_in_time_must_put_back_the_entity_from_before_both()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());
+        host.Plan.CanClear = _ => true;
+        var provider = host.RootScope.ServiceProvider;
+        var shown = new Building("b1", "Hall");
+        provider.SetScopedInstance(shown);
+        var firstLoad = new TaskCompletionSource();
+        var secondLoad = new TaskCompletionSource();
+        var loads = new Queue<Task>([firstLoad.Task, secondLoad.Task]);
+        var creation = new TaskCompletionSource();
+        var creations = new Queue<Task>([creation.Task]);
+        host.Plan.Loading = segment => segment.Name == TestRoutes.Building && loads.TryDequeue(out var load) ? load : null;
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == TestRoutes.Building && creations.TryDequeue(out var held) ? held : null;
+        var older = host.Root.NavigateRouteAsync(this, "Building/b2/Menu", NavigationData.Empty.SetItem(TestRoutes.BuildingData, new Building("b2", "Annex"))).AsTask();
+        var newer = host.Root.NavigateRouteAsync(this, "Building/b3/Menu", NavigationData.Empty.SetItem(TestRoutes.BuildingData, new Building("b3", "Cellar"))).AsTask();
+        creation.SetResult();
+
+        firstLoad.SetException(new TimeoutException("The view of 'Building' was not loaded."));
+        await newer;
+        secondLoad.SetException(new TimeoutException("The view of 'Building' was not loaded."));
+        await older;
+
+        Assert.AreSame(shown, provider.GetInstance<Building>(), "Expected the page that was shown before both navigations to get its building back.");
+        Assert.AreEqual(1, ((FakeNavigator)host.Root).ClearCount, "Expected the page of the older navigation to be removed once.");
+    }
 }
