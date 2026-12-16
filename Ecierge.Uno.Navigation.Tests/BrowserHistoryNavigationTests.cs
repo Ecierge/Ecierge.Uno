@@ -288,6 +288,40 @@ public class BrowserHistoryNavigationTests
         Assert.AreEqual(0, host.Root.Journal.CurrentIndex, "Expected the journal to follow the browser.");
     }
 
+    // The map of the building cannot be made while the address is read, or only when the handles of its page are
+    // prepared, or the address names no segment at all
+    [TestMethod]
+    [DataRow("/Building/b1/Menu", 0)]
+    [DataRow("/Building/b1/Menu", 1)]
+    [DataRow("/Nowhere", 0)]
+    public async Task An_address_that_cannot_be_opened_must_give_up_the_navigation_that_waits_for_its_rules(string address, int mapsToMake)
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var server = new BuildingServer();
+        var mapsLeft = int.MaxValue;
+        using var host = TestRoutes.CreateHost(server, services =>
+        {
+            services.AddSingleton<IAuthorizationService>(new GatedAuthorizationService(route => route.ToPath().StartsWith("Building/b2") ? rules.Task : null));
+            services.AddTransient(_ => mapsLeft-- > 0 ? new BuildingMap(server) : throw new InvalidOperationException("The map cannot be made"));
+        });
+        var browser = new FakeBrowserHistory((address, null));
+        using var sync = Start(host, browser);
+        await host.Root.NavigateRouteAsync(this, "Login");
+        var pending = host.Root.NavigateRouteAsync(this, "Building/b2/Menu").AsTask();
+        mapsLeft = mapsToMake;
+
+        browser.UserGoes(-1);
+        await sync.HandlePopAsync(browser.TakeNextPop());
+        mapsLeft = int.MaxValue;
+        rules.SetResult(true);
+        var response = await pending;
+        browser.DeliverPops();
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation that the user left to be given up.");
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the page that the browser returned to not to be replaced.");
+        Assert.AreEqual("/Login", browser.Paths[browser.Index], "Expected the address of the page that is shown.");
+    }
+
     [TestMethod]
     public async Task The_back_button_of_the_application_while_a_move_of_the_browser_loads_must_return_the_browser_first()
     {
