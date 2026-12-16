@@ -85,6 +85,11 @@ internal sealed class NavigationAttempts
     private Action? putBackUnloaded;
 
     /// <summary>
+    /// The number of the page that was taken back last because its view was not loaded.
+    /// </summary>
+    private long takenBack;
+
+    /// <summary>
     /// Gets the number of the page that the region records as shown. Every page has its own; a navigation that finds its
     /// page shown already gets the number of that page.
     /// </summary>
@@ -154,6 +159,20 @@ internal sealed class NavigationAttempts
     }
 
     /// <summary>
+    /// Tells whether the region was given another page, or was emptied, after it recorded a page. Taking a page back
+    /// because its view was not loaded does not replace it: a repeat that waited for the same view has failed too.
+    /// </summary>
+    /// <param name="shown">The value of <see cref="Shown"/> when the page was recorded.</param>
+    /// <returns><see langword="true"/> if the page was replaced.</returns>
+    public bool IsReplaced(long shown)
+    {
+        lock (gate)
+        {
+            return shown != shownPage && shown != takenBack;
+        }
+    }
+
+    /// <summary>
     /// Asks to take back a page whose view was not loaded. Nothing is asked if another page was shown or the region was
     /// emptied since; what is due is given by <see cref="TakeWithdrawal"/>. A request that is due already is kept: a
     /// repeat of the navigation that waits for the same view asks for the same page.
@@ -215,6 +234,7 @@ internal sealed class NavigationAttempts
 
             // A repeat of the navigation that still waits for the same view must not take the page back once more and
             // put back the entities that it found, which are those of the page
+            takenBack = shownPage;
             Overtake();
             return () =>
             {

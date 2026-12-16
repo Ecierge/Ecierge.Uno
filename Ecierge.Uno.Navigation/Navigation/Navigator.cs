@@ -480,7 +480,8 @@ public abstract class Navigator
                     }
                 );
                 await TakeBackUnloadedPageAsync();
-                return new NavigationResult(ex.Message);
+                // Asked after the wait for the thread, during which a newer navigation can show its page
+                return new NavigationResult(ex.Message) { IsReplaced = attempts.IsReplaced(shown) };
             }
 
             attempts.Loaded(shown);
