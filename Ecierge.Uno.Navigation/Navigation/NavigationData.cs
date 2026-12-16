@@ -330,6 +330,35 @@ internal static class RouteExtensions
     }
 
     /// <summary>
+    /// Gives the dialog of a route, and the pages inside it, the data of the pages that the dialog is opened over: the
+    /// innermost region, which can be below the navigator that the dialog is requested through. The handles of the steps
+    /// from the dialog on are made again where they were made without these values, as their loaders need them.
+    /// </summary>
+    /// <param name="route">The route, whose data holds the handles of all its steps.</param>
+    /// <param name="dialogStep">The index of the step of the dialog.</param>
+    /// <param name="shown">The route of the pages that the dialog is opened over.</param>
+    /// <param name="above">The data of the route of the pages above the navigator of the route.</param>
+    /// <param name="dialog">The values of the steps of the dialog and of the pages inside it.</param>
+    /// <param name="serviceProvider">The services that give the data maps.</param>
+    /// <returns>The route with the data of the dialog.</returns>
+    internal static Routing.Route OpenedOver(
+        this Routing.Route route,
+        int dialogStep,
+        Routing.Route shown,
+        INavigationData above,
+        INavigationData? dialog,
+        IServiceProvider serviceProvider
+    )
+    {
+        // What the routes above hold can be older than what the pages that are shown hold, so these win over it. What
+        // the route got besides it, such as what the caller gave, wins over both
+        var own = route.Data.Where(pair => !above.TryGetValue(pair.Key, out var held) || !ReferenceEquals(held, pair.Value));
+        var data = above.Union(shown.Data).Union(new NavigationData(own)).Union(dialog);
+        var steps = new Routing.Route(route.Segments[dialogStep..], data);
+        return route with { Data = steps.WithEntityHandles(serviceProvider, shown.Segments).Data };
+    }
+
+    /// <summary>
     /// Gives the data of a route as the handle of a data segment may see it: without the values of the segments that
     /// are not above it, and without a handle of its own that was made under other parents, because that handle loads
     /// the entity of those parents.

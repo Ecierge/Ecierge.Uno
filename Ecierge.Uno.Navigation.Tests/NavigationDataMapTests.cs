@@ -146,7 +146,7 @@ public class NavigationDataMapTests
                     ];
                     return [
                         .. inShell ? [new NameSegment("Shell", v[typeof(PageView)], nested: [.. pages])] : pages,
-                        new DialogSegment("EditRoom", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)])),
+                        new DialogSegment("EditRoom", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)], true, new NameSegment("Photos", v[typeof(PageView)]))),
                         new DialogSegment("EditBuilding", v[typeof(PageView)], new DataSegment(Name, d[typeof(Building)])),
                         new DialogSegment("Note", v[typeof(PageView)], new DataSegment("NoteInfo", d[typeof(Room)]))
                     ];
@@ -250,6 +250,52 @@ public class NavigationDataMapTests
 
         Assert.IsTrue(response.Success, "Expected the dialog to open.");
         Assert.AreEqual("b2", room.BuildingId, "Expected the room to be looked for in the building that the dialog is opened over.");
+    }
+
+    [TestMethod]
+    [DataRow("!EditRoom/r1", false, DisplayName = "by its text")]
+    [DataRow("!EditRoom/r1", true, DisplayName = "by its route")]
+    [DataRow("!EditRoom/r1/Photos", false, DisplayName = "with a page inside it")]
+    public async Task A_dialog_requested_from_the_root_must_get_the_building_that_it_is_opened_over(string dialog, bool asRoute)
+    {
+        using var host = CreateRoomHost([]);
+        await host.Root.NavigateRouteAsync(this, "Building/b1");
+
+        var response = asRoute
+            ? await host.Root.NavigateRouteAsync(this, host.Root.ParseRoute(dialog))
+            : await host.Root.NavigateRouteAsync(this, dialog);
+        var room = await ((NavigationEntity<Room>)host.Root.ActualRoute.Data[RoomName]).GetAsync();
+
+        Assert.IsTrue(response.Success, "Expected the dialog to open.");
+        Assert.AreEqual("b1", room.BuildingId, "Expected the room to be looked for in the building that the dialog is opened over.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_requested_by_text_inside_a_shell_must_get_the_building_that_the_region_of_the_shell_shows()
+    {
+        using var host = CreateRoomHost([], inShell: true);
+        await host.Root.NavigateRouteAsync(this, "Shell/Building/b1");
+        var shell = host.Root.ChildNavigator!;
+        await shell.NavigateRouteAsync(this, "Building/b2");
+
+        var response = await shell.NavigateRouteAsync(this, "!EditRoom/r1");
+        var room = await ((NavigationEntity<Room>)host.Root.ActualRoute.Data[RoomName]).GetAsync();
+
+        Assert.IsTrue(response.Success, "Expected the dialog to open.");
+        Assert.AreEqual("b2", room.BuildingId, "Expected the room to be looked for in the building that the dialog is opened over.");
+    }
+
+    [TestMethod]
+    public async Task A_building_that_is_given_to_a_dialog_must_win_over_the_one_that_it_is_opened_over()
+    {
+        using var host = CreateRoomHost([]);
+        await host.Root.NavigateRouteAsync(this, "Building/b1");
+
+        var response = await host.Root.NavigateRouteAsync(this, "!EditRoom/r1", DataWith(Map.CreateEntity("b2")));
+        var room = await ((NavigationEntity<Room>)host.Root.ActualRoute.Data[RoomName]).GetAsync();
+
+        Assert.IsTrue(response.Success, "Expected the dialog to open.");
+        Assert.AreEqual("b2", room.BuildingId, "Expected the building that is given and not the one that is shown.");
     }
 
     [TestMethod]
