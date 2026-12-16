@@ -4,6 +4,8 @@ using System;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 
+using Ecierge.Uno.Navigation.Navigators;
+
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -120,11 +122,24 @@ internal sealed class RouteNavigation
     /// Reads what is shown now. The end of a navigation reads it before the listeners of the end run, because one of
     /// them can start another navigation, whose pages are not what the ended one showed.
     /// </summary>
-    /// <returns>The route that is shown and the navigator of its innermost region.</returns>
+    /// <returns>The route that is shown, the route of the page in it and the navigator of its innermost region.</returns>
     public ShownRoute ReadShown()
     {
         var leaf = root.LeafNavigator;
-        return new ShownRoute(leaf.Route, leaf);
+        return new ShownRoute(leaf.Route, ReadPage(leaf), leaf);
+    }
+
+    /// <summary>
+    /// Reads the route of the page below the open dialog from the navigator of that page. The route of the dialog has one
+    /// value for a name, so it does not carry the handle of the page when the dialog uses the name for another value.
+    /// </summary>
+    private static Routing.Route ReadPage(Navigator leaf)
+    {
+        var page = leaf.Route.WithoutDialog();
+        var dialog = leaf;
+        while (dialog is not null && dialog is not IDialogNavigator) dialog = dialog.Parent;
+        // The page can have changed below the dialog, and then the route of the dialog tells which page it is over
+        return dialog?.Parent?.Route is { } below && below.IsSameLocationAs(page) ? below : page;
     }
 
     /// <summary>
@@ -152,8 +167,11 @@ internal sealed class RouteNavigation
 /// What a navigation showed when it ended.
 /// </summary>
 /// <param name="Route">The whole route that was shown.</param>
+/// <param name="Page">
+/// The route up to the page, with the handles of the page: <paramref name="Route"/> without the open dialog.
+/// </param>
 /// <param name="Leaf">The navigator of the innermost region at that time.</param>
-internal readonly record struct ShownRoute(Routing.Route Route, Navigator Leaf);
+internal readonly record struct ShownRoute(Routing.Route Route, Routing.Route Page, Navigator Leaf);
 
 /// <summary>
 /// Counts the navigations of every window that overlap. When the last one of them ends, it updates the history of the
@@ -191,7 +209,7 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
         /// The last navigation that succeeded. It is published when the one that ends last fails, because its page is
         /// the one that is shown then.
         /// </summary>
-        public (NavigationResponse Response, HistoryMode HistoryMode, Routing.Route Route, Navigator Leaf)? Success;
+        public (NavigationResponse Response, HistoryMode HistoryMode, ShownRoute Shown)? Success;
 
         /// <summary>
         /// Cancelled when the user goes back or forward in the history, which gives up the navigations that have not
@@ -206,15 +224,8 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
     /// <param name="Overlap">The navigations that have ended.</param>
     /// <param name="Response">The response that is announced.</param>
     /// <param name="HistoryMode">What happens to the history.</param>
-    /// <param name="Route">The whole route that was shown when the last one ended.</param>
-    /// <param name="Leaf">The navigator of the innermost region at that time.</param>
-    internal sealed record Publication(
-        Overlap Overlap,
-        NavigationResponse Response,
-        HistoryMode HistoryMode,
-        Routing.Route Route,
-        Navigator Leaf
-    );
+    /// <param name="Shown">What was shown when the last one ended.</param>
+    internal sealed record Publication(Overlap Overlap, NavigationResponse Response, HistoryMode HistoryMode, ShownRoute Shown);
 
     /// <summary>
     /// The navigations of one window. The object is the lock of its fields and of the overlaps in it.
@@ -376,15 +387,14 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
         ShownRoute shown
     )
     {
-        // Read when the steps ended: the publication can wait for the thread of the user interface while another
-        // navigation changes the page
-        var (route, leaf) = shown;
+        // What is shown was read when the steps ended: the publication can wait for the thread of the user interface
+        // while another navigation changes the page
         lock (state)
         {
             if (navigation.Decides && !response.Success) overlap.HasDecisionFailed = true;
             // Kept for the case that the one that ends last fails: what is shown then is the page of this one, so its
             // response, route and effect on the history are published instead
-            if (response.Success) overlap.Success = (response, navigation.HistoryMode, route, leaf);
+            if (response.Success) overlap.Success = (response, navigation.HistoryMode, shown);
             // Navigations that were superseded record and announce nothing
             if (--overlap.Depth > 0 || overlap != state.Current) return false;
 
@@ -395,13 +405,12 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
             if (!response.Success && overlap.Success is { } success)
             {
                 response = success.Response;
-                route = success.Route;
-                leaf = success.Leaf;
+                shown = success.Shown;
                 if (overlap.HasDecisionFailed) historyMode = success.HistoryMode;
             }
 
             if (historyMode == HistoryMode.Skip && overlap.MustRecordShownRoute) historyMode = HistoryMode.Push;
-            state.Pending.Enqueue(new Publication(overlap, response, historyMode, route, leaf));
+            state.Pending.Enqueue(new Publication(overlap, response, historyMode, shown));
             return true;
         }
     }
@@ -450,17 +459,18 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
     private void Publish(Navigator root, Publication publication)
     {
         var response = publication.Response;
+        var shown = publication.Shown;
         if (response.Success && publication.HistoryMode != HistoryMode.Skip)
         {
-            var route = options.Value.DialogsInHistory ? publication.Route : publication.Route.WithoutDialog();
-            if (!route.Segments.IsEmpty) root.Journal.RecordShown(route, publication.HistoryMode);
+            var route = options.Value.DialogsInHistory ? shown.Route : shown.Page;
+            if (!route.Segments.IsEmpty) root.Journal.RecordShown(route, publication.HistoryMode, shown.Page);
         }
 
         if (logger.IsEnabled(LogLevel.Trace))
         {
-            logger.LogTrace("Route changed to {Route}, navigation {Success}", publication.Route.ToPath(), response.Success ? "succeeded" : "failed");
+            logger.LogTrace("Route changed to {Route}, navigation {Success}", shown.Route.ToPath(), response.Success ? "succeeded" : "failed");
         }
 
-        RouteChanged?.Invoke(this, new RouteChangedEventArgs(root.Region, publication.Leaf) { Response = response });
+        RouteChanged?.Invoke(this, new RouteChangedEventArgs(root.Region, shown.Leaf) { Response = response });
     }
 }

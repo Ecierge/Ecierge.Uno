@@ -356,7 +356,7 @@ public class DataGatingTests
     /// Creates a host with a building whose default page is Menu, and the dialog Edit, whose data has the name of the
     /// data of the building.
     /// </summary>
-    private static NavigationTestHost CreateHostWithEditDialog(BuildingServer server)
+    private static NavigationTestHost CreateHostWithEditDialog(BuildingServer server, bool dialogsInHistory = true)
      => NavigationTestHost.Create(
             (views, data, routes) =>
             {
@@ -370,7 +370,31 @@ public class DataGatingTests
                     new DialogSegment("Edit", v[typeof(PageView)], new DataSegment(BuildingInfo, d[typeof(Building)]))
                 ]);
             },
-            services => services.AddSingleton(server));
+            services => services.AddSingleton(server),
+            options => options with { DialogsInHistory = dialogsInHistory });
+
+    [TestMethod]
+    [DataRow(true, false, DisplayName = "one navigation opens both and the dialog is an entry")]
+    [DataRow(false, false, DisplayName = "one navigation opens both and the history keeps no dialogs")]
+    [DataRow(false, true, DisplayName = "the dialog opens over the page and the history keeps no dialogs")]
+    public async Task Going_back_to_a_page_below_a_dialog_with_the_name_of_its_data_must_not_load_its_building_again(
+        bool dialogsInHistory,
+        bool isOpenedOverThePage
+    )
+    {
+        var server = new BuildingServer();
+        using var host = CreateHostWithEditDialog(server, dialogsInHistory);
+        if (isOpenedOverThePage) await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Building/b1/Menu/!Edit/b2"));
+        var building = host.Root.Route.Data[BuildingInfo];
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Building/b3/Menu"));
+        server.IsDown = true;
+
+        var response = await host.Root.GoAsync(this, -host.Root.Journal.CurrentIndex);
+
+        Assert.IsTrue(response.Success, "Expected the page to be shown with the building that it had.");
+        Assert.AreSame(building, host.Root.ActualRoute.Data[BuildingInfo], "Expected the page to keep the handle of its building.");
+    }
 
     [TestMethod]
     [DataRow("b1", true, DisplayName = "the dialog has the building of the page")]
