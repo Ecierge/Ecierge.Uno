@@ -721,7 +721,7 @@ public static class NavigatorExtensions
 
                 currentNavigator = child ?? currentNavigator;
             }
-            else if (await currentNavigator.WaitForChildNavigatorAsync(shown, navigation.Superseded) is { } childNavigator)
+            else if (await currentNavigator.WaitForChildNavigatorAsync(shown, isStartedOnScreen, navigation.Superseded) is { } childNavigator)
             {
                 // The page below replaces what the region shows, unless the region has it already, as the item of a selector
                 // does, and then everything below the item stays
@@ -734,7 +734,7 @@ public static class NavigatorExtensions
             else
             {
                 if (Left() is { } leftMeanwhile) return leftMeanwhile;
-                if (IsRegionWaitGivenUp(currentNavigator, shown, navigation)) return Superseded();
+                if (IsRegionWaitGivenUp(currentNavigator, shown, isStartedOnScreen, navigation)) return Superseded();
 
                 // The next page would replace this one in its region
                 return Failed(currentNavigator.ActualRoute, [NoRegionError(currentNavigator.ActualRoute, navigatableSegments[i + 1])]);
@@ -795,10 +795,11 @@ public static class NavigatorExtensions
     /// </summary>
     /// <param name="page">The navigator of the region that shows the page.</param>
     /// <param name="shown">The route from the root to the page.</param>
+    /// <param name="isStartedOnScreen">Whether the navigation that waited was started on the screen.</param>
     /// <param name="navigation">The navigation that waited.</param>
     /// <returns><see langword="true"/> if the navigation is given up rather than failed.</returns>
-    private static bool IsRegionWaitGivenUp(Navigator page, Routing.Route shown, RouteNavigation navigation)
-     => navigation.IsSuperseded || !page.IsShowing(shown) || page.ChildNavigator is IDialogNavigator;
+    private static bool IsRegionWaitGivenUp(Navigator page, Routing.Route shown, bool isStartedOnScreen, RouteNavigation navigation)
+     => navigation.IsSuperseded || !page.IsShowing(shown, isStartedOnScreen) || page.ChildNavigator is IDialogNavigator;
 
     /// <summary>
     /// Gets the reason of a navigation that fails because its page has attached no region in time.
@@ -1037,9 +1038,9 @@ public static class NavigatorExtensions
                 if (hasNoRegion && !tail[0].IsDialog)
                 {
                     var shown = start.Route;
-                    if (await start.WaitForChildNavigatorAsync(shown, navigation.Superseded) is not { } childNavigator)
+                    if (await start.WaitForChildNavigatorAsync(shown, isStartedOnScreen: true, navigation.Superseded) is not { } childNavigator)
                     {
-                        return IsRegionWaitGivenUp(start, shown, navigation)
+                        return IsRegionWaitGivenUp(start, shown, isStartedOnScreen: true, navigation)
                             ? new NavigationSupersededResponse(target, root) { Mode = mode }
                             : Failed(NoRegionError(shown, tail[0]));
                     }
@@ -1482,17 +1483,19 @@ public static class NavigatorExtensions
         // The page of the item from the root, taken now: a newer navigation can replace the page, or the pages around the
         // selector, while the item is shown and while its region is waited for
         var shown = RequestedRouteFromRoot(selector, item);
+        // A selection that is made in a page that is hidden or covered by a dialog goes on there, as a route does
+        var isStartedOnScreen = selector.IsOnScreen;
         return selector.RunAsNavigationAsync(historyMode, mode, async navigation =>
         {
             var response = await NavigateSegmentsAsync(navigation, selector, initiator, item, historyMode, mode);
             if (!response.Success || DefaultPagesBelow(segment, selector) is not { } defaultPages) return response;
 
-            if (await selector.WaitForChildNavigatorAsync(shown, navigation.Superseded) is not { } content)
+            if (await selector.WaitForChildNavigatorAsync(shown, isStartedOnScreen, navigation.Superseded) is not { } content)
             {
                 // The selection ends as a route to the item and its default pages would, not with the response of the
                 // item alone
                 var requested = shown.Join(defaultPages);
-                return IsRegionWaitGivenUp(selector, shown, navigation)
+                return IsRegionWaitGivenUp(selector, shown, isStartedOnScreen, navigation)
                     ? new NavigationSupersededResponse(requested, selector) { Mode = mode }
                     : new NavigationFailedResponse(selector.ActualRoute, selector)
                     {
