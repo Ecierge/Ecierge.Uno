@@ -607,6 +607,26 @@ public class BrowserHistorySyncTests
     }
 
     [TestMethod]
+    public void A_page_that_a_listener_records_must_reach_the_browser_when_another_listener_throws()
+    {
+        var browser = new FakeBrowserHistory();
+        journal.Changed += (_, e) =>
+        {
+            if (e.Entry?.Path == "B") journal.Record(RouteOf("C"), HistoryMode.Push);
+        };
+        journal.Changed += (_, e) =>
+        {
+            if (e.Entry?.Path == "B") throw new InvalidOperationException("The listener failed");
+        };
+        using var sync = Start(browser);
+        Visit("A");
+
+        Assert.ThrowsExactly<InvalidOperationException>(() => Visit("B"));
+
+        Assert.AreSequenceEqual(new[] { "/A", "/B", "/C" }, browser.Paths, "Expected the browser to hold the pages of the journal.");
+    }
+
+    [TestMethod]
     public void A_stopped_synchronization_must_not_touch_the_browser()
     {
         var browser = new FakeBrowserHistory();

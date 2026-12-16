@@ -2,7 +2,9 @@ namespace Ecierge.Uno.Navigation;
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 
 /// <summary>
 /// One entry of the history: a route from the root to the page that was shown.
@@ -100,6 +102,10 @@ public sealed class JournalChangedEventArgs : EventArgs
 /// <para>
 /// A change that a listener makes while it is told of another one is raised after every listener has been told of that
 /// one, so a listener hears of the changes in the order in which they were made, whichever listener made them.
+/// </para>
+/// <para>
+/// A listener that throws does not keep the other listeners from hearing of the changes. The first exception is thrown
+/// to whoever made the change, after every listener has been told.
 /// </para>
 /// </remarks>
 public sealed class NavigationJournal
@@ -435,7 +441,8 @@ public sealed class NavigationJournal
     /// <summary>
     /// Raises <see cref="Changed"/> for the changes, in order. When the thread is raising it already, as a listener
     /// changes the journal, the changes wait until the listeners have been told of the change that they are told of now,
-    /// so that none of them hears of a later change before an earlier one.
+    /// so that none of them hears of a later change before an earlier one. Every listener is told of every change, also
+    /// when one of them throws; the first exception is thrown after that.
     /// </summary>
     /// <param name="changes">The changes, in the order in which they were made.</param>
     private void Raise(IReadOnlyCollection<JournalChangedEventArgs> changes)
@@ -455,9 +462,28 @@ public sealed class NavigationJournal
             raising.Add(thread, queue = new(changes));
         }
 
+        ExceptionDispatchInfo? failure = null;
         try
         {
-            while (queue.TryDequeue(out var change)) Changed?.Invoke(this, change);
+            while (queue.TryDequeue(out var change))
+            {
+                // The change is made already, so a listener that fails keeps nothing from the others
+                foreach (var listener in Delegate.EnumerateInvocationList(Changed))
+                {
+                    try
+                    {
+                        listener(this, change);
+                    }
+#pragma warning disable CA1031 // Do not catch general exception types
+                    catch (Exception ex)
+#pragma warning restore CA1031 // Do not catch general exception types
+                    {
+                        // One failure is thrown to whoever made the change, so a later one is only traced
+                        if (failure is null) failure = ExceptionDispatchInfo.Capture(ex);
+                        else Trace.TraceError("A listener of the change of the journal failed: {0}", ex);
+                    }
+                }
+            }
         }
         finally
         {
@@ -466,6 +492,8 @@ public sealed class NavigationJournal
                 raising.Remove(thread);
             }
         }
+
+        failure?.Throw();
     }
 
     /// <summary>
