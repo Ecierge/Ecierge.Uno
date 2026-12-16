@@ -973,6 +973,7 @@ public static class NavigatorExtensions
                     : Failed(reason);
             }
 
+
             // A page that the target does not have must not stay, or the history would show another page than the
             // screen
             async ValueTask<NavigationResponse> EmptyAsync(Navigator region)
@@ -988,16 +989,17 @@ public static class NavigatorExtensions
 
             // A selector shows a page again with everything that the page showed when it was hidden, which can go
             // further than the target. A dialog over the page gives that back when it closes, also the region that the
-            // page attached and filled while the dialog was open
-            async ValueTask<NavigationResponse?> EmptyKeptAsync()
+            // page attached and filled while the dialog was open. What such a region shows below the given number of
+            // steps of the target is emptied
+            async ValueTask<NavigationResponse?> EmptyKeptAsync(int length)
             {
                 var isKept = false;
                 for (var region = root.ChildNavigator; region is not null; region = region.ChildNavigator)
                 {
                     isKept |= region.IsRestored;
                     if (isKept
-                        && region.Route.Segments.Length > target.Segments.Length
-                        && region.Route.CommonPrefixLength(target) == target.Segments.Length)
+                        && region.Route.Segments.Length > length
+                        && region.Route.CommonPrefixLength(target) >= length)
                         return await EmptyAsync(region);
                 }
 
@@ -1012,10 +1014,12 @@ public static class NavigatorExtensions
                 if (tail.IsEmpty)
                 {
                     return extra is null
-                        ? await EmptyKeptAsync() ?? new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode }
+                        ? await EmptyKeptAsync(target.Segments.Length) ?? new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode }
                         : await EmptyAsync(extra);
                 }
 
+                // A dialog of the target is opened over the page, not over what the page shows again below it
+                if (tail[0].IsDialog && await EmptyKeptAsync(lengthBefore) is { Success: false } notEmptied) return notEmptied;
 
                 var current = start;
                 if (hasNoRegion && !tail[0].IsDialog)
@@ -1038,7 +1042,7 @@ public static class NavigatorExtensions
                 var rest = await NavigateSegmentsAsync(navigation, current, initiator, new Routing.Route(tail, data) { Given = target.Given }, historyMode, mode);
                 if (!rest.Success) return rest;
 
-                return await EmptyKeptAsync() ?? rest;
+                return await EmptyKeptAsync(target.Segments.Length) ?? rest;
             }
 
             return await ShowRestAsync();
