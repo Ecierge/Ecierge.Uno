@@ -45,7 +45,8 @@ public static class DeepLinkMapper
         if (!uri.IsAbsoluteUri) return null;
 
         string? rawPath;
-        if (uri.Scheme is "http" or "https")
+        var isWeb = uri.Scheme is "http" or "https";
+        if (isWeb)
         {
             rawPath = RemoveBasePath(uri.AbsolutePath, options.BasePath);
         }
@@ -69,8 +70,9 @@ public static class DeepLinkMapper
         var segments = inner.Split('/');
         if (segments.Any(segment => segment.Length == 0)) return null;
 
-        // The page that the web host serves for every address is the application itself, not a page in it
-        if (segments is [var only] && string.Equals(only, "index.html", StringComparison.OrdinalIgnoreCase)) return null;
+        // The page that the web host serves for every address is the application itself, not a page in it. No web host
+        // serves a link of the custom scheme
+        if (isWeb && segments is [var only] && string.Equals(only, "index.html", StringComparison.OrdinalIgnoreCase)) return null;
 
         var text = string.Join('/', segments.Select(ToRouteToken));
         // Blanks name no page, and the route that waits for the first page of a window must have a text
