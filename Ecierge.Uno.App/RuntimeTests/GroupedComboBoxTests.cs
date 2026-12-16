@@ -330,9 +330,31 @@ public sealed class GroupedComboBoxTests
         await UIHelper.WaitForIdle();
 
         Assert.IsTrue(page.Box.IsDropDownOpen, "Changing the items closed the drop-down.");
+        // WinUI can be idle before it lays out the new containers
+        page.DropDown.UpdateLayout();
         var texts = TextsOf(page);
         Assert.Contains("E2", texts);
         Assert.DoesNotContain("N1", texts);
+    }
+
+    [TestMethod]
+    public async Task Changes_of_a_later_group_must_keep_every_container_at_its_item()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync();
+        await page.SetDropDownOpenAsync(true);
+        await page.SetDropDownOpenAsync(false);
+
+        page.Groups[1].Add(new Floor("East", "E2"));
+        page.Groups[1].RemoveAt(0);
+        await UIHelper.WaitForIdle();
+        await page.SetDropDownOpenAsync(true);
+        page.DropDown.UpdateLayout();
+
+        for (var index = 0; index < page.Box.Items.Count; index++)
+        {
+            var container = page.Box.ContainerFromIndex(index) as ContentControl;
+            Assert.AreSame(page.Box.Items[index], container?.Content, $"The container {index} shows another item.");
+        }
     }
 
     [TestMethod]
