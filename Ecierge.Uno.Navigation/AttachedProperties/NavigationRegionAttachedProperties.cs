@@ -85,16 +85,33 @@ public static class NavigationRegion
 
         // The region of the old segment marked the ancestors, so the new one would be nested inside it
         DetachOwnRegion(element);
-        if (!GetAttach(element) && GetAttachForSegmentName(element) is null) return;
+        if (!AsksForRegion(element)) return;
 
         if (element.IsLoaded) AttachRequestedRegion(element);
         element.Loaded += OnRegionElementLoaded;
         element.Unloaded += OnRegionElementUnloaded;
     }
 
-    private static void OnRegionElementLoaded(object sender, RoutedEventArgs e)
+    private static void OnRegionElementLoaded(object sender, RoutedEventArgs e) => AttachInPlace((FrameworkElement)sender);
+
+    /// <summary>
+    /// Gives an element that asks for a region one inside the region around it, unless it has that one already. The
+    /// elements around it that ask for a region get theirs first: in a tree that is loaded again, the event reaches the
+    /// elements from the inside out.
+    /// </summary>
+    /// <param name="element">The element.</param>
+    private static void AttachInPlace(FrameworkElement element)
     {
-        var element = (FrameworkElement)sender;
+        for (var parent = element.GetNavigationParent(); parent is not null; parent = parent.GetNavigationParent())
+        {
+            if (parent is FrameworkElement outer && AsksForRegion(outer))
+            {
+                // The call for the outer element does the same for the elements around that one
+                AttachInPlace(outer);
+                break;
+            }
+        }
+
         // WinUI raises the event again for an element that is put back before its late Unloaded, which keeps its region
         // unless it was put inside another region
         if (HasRegionOfAnotherPlace(element)) element.DetachRegion();
@@ -107,6 +124,8 @@ public static class NavigationRegion
         // WinUI raises the event late: an element that was taken out of the tree and put back is loaded already
         if (!element.IsLoaded) DetachOwnRegion(element);
     }
+
+    private static bool AsksForRegion(FrameworkElement element) => GetAttach(element) || GetAttachForSegmentName(element) is not null;
 
     private static void AttachRequestedRegion(FrameworkElement element)
     {
