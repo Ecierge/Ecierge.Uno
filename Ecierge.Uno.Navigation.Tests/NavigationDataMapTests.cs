@@ -813,6 +813,54 @@ public class NavigationDataMapTests
         Assert.AreSame(page.Route.Data[Name], dialog.Route.Data[Name], "Expected a page below the building not to make its handle unfit.");
     }
 
+    /// <summary>Counts how many times the map of the buildings is asked for, which is once before every look at a handle.</summary>
+    private sealed class CountingServices(IServiceProvider services) : IServiceProvider
+    {
+        public int MapRequests { get; private set; }
+
+        public object? GetService(Type serviceType)
+        {
+            if (serviceType == typeof(BuildingMap)) MapRequests++;
+            return services.GetService(serviceType);
+        }
+    }
+
+    /// <summary>Creates the pages Level1, Level2 and so on, every one with a building inside the one before it.</summary>
+    private NavigationTestHost CreateDeepHost(int depth)
+     => NavigationTestHost.Create(
+            (views, data, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                data.Register<BuildingMap>();
+                routes.Register((v, d) =>
+                {
+                    NameSegment[] below = [];
+                    for (var level = depth; level > 0; level--)
+                    {
+                        var value = new DataSegment($"Level{level}Info", d[typeof(Building)], true, below);
+                        below = [new NameSegment($"Level{level}", v[typeof(PageView)], value)];
+                    }
+
+                    return [.. below];
+                });
+            },
+            services => services.AddSingleton(server));
+
+    [TestMethod]
+    public void The_looks_at_the_handles_of_a_deep_route_must_not_grow_exponentially_with_its_depth()
+    {
+        const int depth = 10;
+        using var host = CreateDeepHost(depth);
+        var path = string.Join('/', Enumerable.Range(1, depth).Select(level => $"Level{level}/b{level}"));
+        Assert.IsTrue(host.Root.TryResolveRoute(path, null, out var read, out _), "Expected the route to be read.");
+        var services = new CountingServices(host.Services);
+
+        var again = read.Route.WithEntityHandles(services);
+
+        Assert.IsTrue(read.Route.Data.All(pair => ReferenceEquals(pair.Value, again.Data[pair.Key])), "Expected the handles of an unchanged route to be kept.");
+        Assert.IsLessThan(depth * depth * depth, services.MapRequests, "Expected a number of looks that is polynomial in the depth.");
+    }
+
     /// <summary>
     /// Gives the values of the handles that a handle keeps with the data of its route, and of the ones that they keep.
     /// </summary>
