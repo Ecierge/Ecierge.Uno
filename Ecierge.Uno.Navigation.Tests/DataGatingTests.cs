@@ -129,6 +129,31 @@ public class DataGatingTests
     }
 
     [TestMethod]
+    public async Task A_failed_load_in_a_dialog_must_give_the_route_from_the_root_through_the_pages_below_the_dialog()
+    {
+        using var host = NavigationTestHost.Create(
+            (views, data, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                data.Register<BuildingMap>();
+                routes.Register((v, d) => [
+                    new NameSegment("Login", v[typeof(PageView)]),
+                    new DialogSegment(
+                        "Edit",
+                        v[typeof(PageView)],
+                        new DataSegment(BuildingInfo, d[typeof(Building)], true, new NameSegment("Name", v[typeof(PageView)])))
+                ]);
+            },
+            services => services.AddSingleton(new BuildingServer { IsDown = true }));
+        await host.Root.NavigateRouteAsync(this, "Login");
+
+        var response = await host.Root.NavigateRouteAsync(this, "!Edit/b1/Name");
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the page inside the dialog not to open without the building.");
+        Assert.AreEqual("Login/!Edit/b1", failed.Route.ToPath(), "Expected the page below the dialog in the route up to the page that could not be created.");
+    }
+
+    [TestMethod]
     public async Task A_failed_navigation_must_raise_NavigationFailed_after_NavigationFinished()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer { IsDown = true });

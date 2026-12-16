@@ -50,6 +50,20 @@ public class NavigatorOrchestrationTests
         Assert.IsEmpty(host.Root.Requests, "Expected the navigator not to be asked to show a denied segment.");
     }
 
+    [TestMethod]
+    public async Task A_later_page_that_fails_in_a_navigation_below_the_root_must_give_the_route_from_the_root()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var layout = (FakeNavigator)host.Root.ChildNavigator!;
+        host.Plan.Intercept = (_, request) => request.NameSegment.Name == "Floors" ? new NavigationResult("The page cannot be shown") : null;
+
+        var response = await layout.NavigateRouteAsync(this, "Details/Floors");
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the second page to fail.");
+        Assert.AreEqual("Building/b1/Details/Floors", failed.Route.ToPath(), "Expected the route from the root to the page that failed.");
+    }
+
     private sealed class ScopedProbe : IDisposable
     {
         public bool IsDisposed { get; private set; }
