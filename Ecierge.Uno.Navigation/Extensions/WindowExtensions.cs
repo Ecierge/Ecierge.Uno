@@ -87,13 +87,17 @@ public static partial class WindowExtensions
     internal static async Task OpenFirstPageAsync(Navigator navigator, RouteSegment rootSegment, object initiator)
     {
         var pending = navigator.ServiceProvider.GetRequiredService<IPendingNavigation>();
-        if (pending.Consume() is { } path && navigator.TryParseRoute(path, null, out var route))
+        if (pending.Consume() is { } path)
         {
 #pragma warning disable CA1031 // Do not catch general exception types
             try
             {
-                var response = await navigator.NavigateRouteAsync(initiator, route, HistoryMode.Replace).ConfigureAwait(true);
-                if (response.Success) return;
+                // Reading the route creates the data maps of its values, which can fail too
+                if (navigator.TryParseRoute(path, null, out var route))
+                {
+                    var response = await navigator.NavigateRouteAsync(initiator, route, HistoryMode.Replace).ConfigureAwait(true);
+                    if (response.Success) return;
+                }
             }
             catch (Exception ex)
             {
