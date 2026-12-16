@@ -463,25 +463,54 @@ internal static class RouteExtensions
     }
 
     /// <summary>
-    /// Compares the values that a handle was made with and the values that the data holds. A value that only the handle
-    /// knows says nothing: the data of a nested route may leave it out.
+    /// Compares the values that a handle was made with and the values that the data holds, together with the values
+    /// that the handles of the parents on both sides were made with. A value that only the handle knows says nothing:
+    /// the data of a nested route may leave it out.
     /// </summary>
     /// <param name="made">The data that the handle was made with.</param>
     /// <param name="data">The data of the route.</param>
     /// <param name="above">The data segments that the entity of the handle is found inside.</param>
     /// <param name="around">
-    /// These segments and the ones of the other pages that a dialog may be opened over, whose values the loader may read.
+    /// These segments and the ones of the other pages that a dialog may be opened over, whose values the loader may read,
+    /// every one after the segments above it.
     /// </param>
     /// <returns>The place.</returns>
-    private static HandlePlace PlaceOf(INavigationData made, INavigationData data, IEnumerable<DataSegment> above, IEnumerable<DataSegment> around)
+    private static HandlePlace PlaceOf(INavigationData made, INavigationData data, IEnumerable<DataSegment> above, IReadOnlyList<DataSegment> around)
     {
+        var madeInside = made.WithValuesAboveParents(around);
+        var inside = data.WithValuesAboveParents(around);
         if (around.Any(segment => IsAnother(segment.Name))) return HandlePlace.Other;
         return above.Any(segment => data.ContainsKey(segment.Name) && !made.ContainsKey(segment.Name))
             ? HandlePlace.Unknown
             : HandlePlace.Same;
 
         bool IsAnother(string name)
-         => made.TryGetValue(name, out var before) && data.TryGetValue(name, out var now) && !IsSameValue(before, now);
+         => madeInside.TryGetValue(name, out var before) && inside.TryGetValue(name, out var now) && !IsSameValue(before, now);
+    }
+
+    /// <summary>
+    /// Adds the values above the parents that the data holds handles of, as these handles were made with them, where
+    /// the data has none of its own. Two handles of one value can be inside different parents.
+    /// </summary>
+    /// <param name="data">The data of a route.</param>
+    /// <param name="segments">The data segments of the parents, every one after the segments above it.</param>
+    /// <returns>The data with these values.</returns>
+    private static INavigationData WithValuesAboveParents(this INavigationData data, IReadOnlyList<DataSegment> segments)
+    {
+        // The nearest parent comes first, so what it was made inside wins over what a farther one was made inside
+        foreach (var segment in segments.Reverse())
+        {
+            if (!data.TryGetValue(segment.Name, out var value) || value is not IRouteBoundEntity { Context: { } made })
+                continue;
+
+            foreach (var above in DataSegmentsAbove(segment))
+            {
+                if (!data.ContainsKey(above.Name) && made.TryGetValue(above.Name, out var captured))
+                    data = data.Add(above.Name, captured);
+            }
+        }
+
+        return data;
     }
 
     private static bool IsSameValue(object before, object now)

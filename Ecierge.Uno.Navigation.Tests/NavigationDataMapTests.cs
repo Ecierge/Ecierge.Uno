@@ -682,6 +682,25 @@ public class NavigationDataMapTests
     }
 
     [TestMethod]
+    [DataRow("c1", true, DisplayName = "a building of the same city")]
+    [DataRow("c2", false, DisplayName = "a building of another city")]
+    public async Task A_handle_must_be_shared_only_under_a_parent_that_was_made_inside_the_same_city(string city, bool isShared)
+    {
+        using var host = CreateCityHost();
+        var segment = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["City"].DataSegment!["Building"].DataSegment!["Room"];
+        Assert.IsTrue(host.Root.TryResolveRoute("City/c1/Building/b1/Room/r1", null, out var before, out _), "Expected the route to be read.");
+        Assert.IsTrue(host.Root.TryResolveRoute($"City/{city}/Building/b1", null, out var other, out _), "Expected the route to be read.");
+        // Only the handle of the building tells the city
+        var given = before.Route.Data.Remove(CityName).SetItem(Name, other.Route.Data[Name]);
+
+        var route = segment.BuildDefaultRoute(host.Services, given);
+        var building = (NavigationEntity<CityBuilding>)((IRouteBoundEntity)route.Data[RoomName]).Context![Name];
+
+        Assert.AreEqual(isShared, ReferenceEquals(before.Route.Data[RoomName], route.Data[RoomName]), "Expected the handle of the room to be shared only inside the same city.");
+        Assert.AreEqual(city, (await building.GetAsync()).CityId, "Expected the room to be looked for in the building of the city that the parent was made in.");
+    }
+
+    [TestMethod]
     public void A_loaded_text_given_outside_the_pages_must_not_be_requested_inside_a_parent()
     {
         using var host = CreateRoomHost([]);
