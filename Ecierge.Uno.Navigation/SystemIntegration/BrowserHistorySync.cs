@@ -203,7 +203,18 @@ internal sealed class BrowserHistorySync : IDisposable
     {
         awaitedToken = token;
         var move = ++requestedMoves;
-        history.Go(delta);
+#pragma warning disable CA1031 // Do not catch general exception types
+        try
+        {
+            history.Go(delta);
+        }
+        catch (Exception ex)
+        {
+            // A move that the browser refuses is not answered either, so the timeout ends the wait for it. The caller
+            // goes on, as the page that it shows does not depend on the browser
+            logger.LogError(ex, "The browser refused to move by {Delta} entries in its history", delta);
+        }
+#pragma warning restore CA1031 // Do not catch general exception types
         GiveUpAfterTimeout(move);
     }
 
