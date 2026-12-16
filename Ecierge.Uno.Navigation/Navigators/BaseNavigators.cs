@@ -240,7 +240,8 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
         // step of its own in the route
         var own = (RouteSegment?)Region.Segment.DataSegment ?? Region.Segment;
         var around = Route.Segments.Any(step => step.Segment == own) ? Route.TrimTill(own) : Route.Take(0);
-        return around.CanAdd(item) ? around.Add(item) : around;
+        // Cutting and adding steps drops what the caller of a dialog gave, which the history needs to open it again
+        return (around.CanAdd(item) ? around.Add(item) : around) with { Given = Route.Given };
     }
 
     /// <inheritdoc/>
