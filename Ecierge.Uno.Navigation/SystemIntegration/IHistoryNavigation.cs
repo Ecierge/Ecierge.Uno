@@ -106,16 +106,10 @@ internal sealed class RootHistoryNavigation(Navigator root) : IHistoryNavigation
     /// <inheritdoc />
     public async ValueTask<bool> ShowPathAsync(string routePath, Action onSuperseded)
     {
-        if (!root.TryResolveRoute(routePath, null, out var resolved, out _))
-        {
-            await GiveUpAsync();
-            return false;
-        }
-
         // The entries of the journal stand for the entries of the browser at known distances, which the entry of an
         // unknown address breaks, so the journal starts again with the page of the address. The reset is a navigation of
-        // its own, because the address may name the page that is shown already, which starts no navigation
-        var route = DeepLinkExtensions.WithShownHandles(resolved.Route, root);
+        // its own, because the address may name the page that is shown already, which starts no navigation. The address
+        // is read inside it, so that the navigations under way are given up also when it cannot be read
         return (await root.RunAsNavigationAsync(
             HistoryMode.Reset,
             NavigationMode.New,
@@ -123,6 +117,10 @@ internal sealed class RootHistoryNavigation(Navigator root) : IHistoryNavigation
             {
                 // The callback runs as soon as a later move starts, while the page of this one may still load
                 using var registration = navigation.Superseded.Register(onSuperseded);
+                if (!root.TryResolveRoute(routePath, null, out var resolved, out var error))
+                    return new NavigationFailedResponse(root.ActualRoute, root) { Error = error, Errors = [error.Message] };
+
+                var route = DeepLinkExtensions.WithShownHandles(resolved.Route, root);
                 var response = await root.NavigateToAsync(this, route, HistoryMode.Reset);
                 return navigation.IsSuperseded ? new NavigationSupersededResponse(route, root) : response;
             },
