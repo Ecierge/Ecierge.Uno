@@ -75,6 +75,27 @@ public class DataGatingTests
     }
 
     [TestMethod]
+    [DataRow(false, DisplayName = "on the thread of the user interface")]
+    [DataRow(true, DisplayName = "off the thread of the user interface")]
+    public async Task A_listener_of_a_wait_for_an_entity_that_fails_must_fail_the_navigation(bool isCalledFromAnotherThread)
+    {
+        var answer = new TaskCompletionSource<Building>();
+        using var host = TestRoutes.CreateHost(new BuildingServer { Answer = _ => answer.Task });
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        dispatcher.HasThreadAccess = !isCalledFromAnotherThread;
+        var failure = new InvalidOperationException("The listener failed.");
+        host.Status.EntityLoading += (_, _) => throw failure;
+
+        var navigation = host.Root.NavigateRouteAsync(this, "Building/b1/Menu").AsTask();
+        answer.SetResult(new Building("b1", "Hall"));
+        var response = await navigation;
+
+        Assert.IsEmpty(dispatcher.Unhandled, "Expected no exception to be left for the thread of the user interface, where nobody catches it.");
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the navigation to fail.");
+        Assert.AreSame(failure, failed.Error, "Expected the failure of the listener to be reported.");
+    }
+
+    [TestMethod]
     public async Task A_failed_load_must_end_the_navigation_with_the_error_and_a_retry()
     {
         var server = new BuildingServer { IsDown = true };

@@ -116,14 +116,11 @@ internal static class NavigationStatusExtensions
     /// </summary>
     /// <param name="navigator">The navigator that the navigation was started on.</param>
     /// <param name="route">The route that starts to be navigated.</param>
-    public static void RaiseNavigationStarted(this Navigator navigator, Routing.Route route)
+    /// <returns>A task that completes when the listeners have heard of it, and fails when one of them fails.</returns>
+    public static ValueTask RaiseNavigationStarted(this Navigator navigator, Routing.Route route)
     {
         var status = (NavigationStatus)navigator.NavigationStatus;
-        var dispatcher = navigator.Dispatcher;
-        if (dispatcher.HasThreadAccess)
-            status.OnNavigationStarted(route);
-        else
-            dispatcher.TryEnqueue(DispatcherQueuePriority.High, () => status.OnNavigationStarted(route));
+        return navigator.RaiseAsync(() => status.OnNavigationStarted(route));
     }
 
 
@@ -133,15 +130,12 @@ internal static class NavigationStatusExtensions
     /// <param name="navigator">The navigator that the navigation was started on.</param>
     /// <param name="entity">The handle of the entity.</param>
     /// <param name="task">The task that loads the entity.</param>
-    public static void RaiseEntityLoading(this Navigator navigator, INavigationEntity entity, Task task)
+    /// <returns>A task that completes when the listeners have heard of it, and fails when one of them fails.</returns>
+    public static ValueTask RaiseEntityLoading(this Navigator navigator, INavigationEntity entity, Task task)
     {
         var status = (NavigationStatus)navigator.NavigationStatus;
         var args = new NavigationEntityLoadingEventArgs(navigator, entity, task);
-        var dispatcher = navigator.Dispatcher;
-        if (dispatcher.HasThreadAccess)
-            status.OnEntityLoading(args);
-        else
-            dispatcher.TryEnqueue(DispatcherQueuePriority.High, () => status.OnEntityLoading(args));
+        return navigator.RaiseAsync(() => status.OnEntityLoading(args));
     }
 
     /// <summary>
@@ -149,13 +143,21 @@ internal static class NavigationStatusExtensions
     /// </summary>
     /// <param name="navigator">The navigator that the navigation was started on.</param>
     /// <param name="response">The response of the navigation.</param>
-    public static void RaiseNavigationCompleted(this Navigator navigator, NavigationResponse response)
+    /// <returns>A task that completes when the listeners have heard of it, and fails when one of them fails.</returns>
+    public static ValueTask RaiseNavigationCompleted(this Navigator navigator, NavigationResponse response)
     {
         var status = (NavigationStatus)navigator.NavigationStatus;
+        return navigator.RaiseAsync(() => status.OnNavigationCompleted(response));
+    }
+
+    // Waited for off the thread of the user interface, so that a listener that fails there fails the navigation as it
+    // does on the thread: nobody catches an exception that is left on that thread
+    private static ValueTask RaiseAsync(this Navigator navigator, Action raise)
+    {
         var dispatcher = navigator.Dispatcher;
-        if (dispatcher.HasThreadAccess)
-            status.OnNavigationCompleted(response);
-        else
-            dispatcher.TryEnqueue(DispatcherQueuePriority.High, () => status.OnNavigationCompleted(response));
+        if (!dispatcher.HasThreadAccess) return dispatcher.EnqueueAsync(raise, DispatcherQueuePriority.High);
+
+        raise();
+        return ValueTask.CompletedTask;
     }
 }

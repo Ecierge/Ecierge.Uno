@@ -159,7 +159,7 @@ internal sealed class RouteNavigation
     /// <param name="shown">What was shown when the navigation ended, read with <see cref="ReadShown"/>.</param>
     /// <param name="announceEnd">Tells the listeners of the end, or <see langword="null"/> if nobody is told.</param>
     /// <returns>A task that completes when the change was announced.</returns>
-    public ValueTask CompleteAsync(NavigationResponse response, ShownRoute shown, Action? announceEnd = null)
+    public ValueTask CompleteAsync(NavigationResponse response, ShownRoute shown, Func<ValueTask>? announceEnd = null)
      => notifier.CompleteAsync(this, root, state, overlap, response, shown, announceEnd);
 }
 
@@ -347,7 +347,7 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
         Overlap overlap,
         NavigationResponse response,
         ShownRoute shown,
-        Action? announceEnd
+        Func<ValueTask>? announceEnd
     )
     {
         // Queued before the listeners of the end run: what one of them shows ends after this navigation, and one of them
@@ -355,7 +355,7 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
         var isQueued = TryQueuePublication(navigation, state, overlap, response, shown);
         try
         {
-            announceEnd?.Invoke();
+            if (announceEnd is not null) await announceEnd();
         }
         finally
         {
