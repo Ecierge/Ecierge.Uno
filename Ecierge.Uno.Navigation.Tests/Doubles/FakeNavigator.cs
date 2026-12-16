@@ -40,6 +40,13 @@ internal sealed class FakeRegionPlan
     /// Gets the requests of all the navigators in the order in which they were navigated.
     /// </summary>
     public List<(FakeNavigator Navigator, NavigationRequest Request)> Navigated { get; } = new();
+
+    /// <summary>
+    /// Gets the navigators that have been created from the doubles. The library holds the navigator of a region weakly,
+    /// because in an application the control of the region keeps it alive; the doubles have no controls, so without
+    /// this list a garbage collection during a test would take a region or a dialog away.
+    /// </summary>
+    public List<Navigator> Alive { get; } = new();
 }
 
 /// <summary>
@@ -53,6 +60,7 @@ internal class FakeNavigator : Navigator
     public FakeNavigator(IServiceProvider serviceProvider) : base(serviceProvider)
     {
         Plan = serviceProvider.GetRequiredService<FakeRegionPlan>();
+        Plan.Alive.Add(this);
     }
 
     public FakeRegionPlan Plan { get; }
@@ -114,9 +122,15 @@ internal class FakeNavigator : Navigator
 /// A navigator of a selector without a control: it keeps the name that is selected, and the pages of the items are
 /// shown in the region inside it, as in a navigation view.
 /// </summary>
-internal sealed class FakeSelectorNavigator(IServiceProvider serviceProvider) : SelectorNavigator<Microsoft.UI.Xaml.FrameworkElement>(serviceProvider)
+internal sealed class FakeSelectorNavigator : SelectorNavigator<Microsoft.UI.Xaml.FrameworkElement>
 {
-    private readonly FakeRegionPlan plan = serviceProvider.GetRequiredService<FakeRegionPlan>();
+    private readonly FakeRegionPlan plan;
+
+    public FakeSelectorNavigator(IServiceProvider serviceProvider) : base(serviceProvider)
+    {
+        plan = serviceProvider.GetRequiredService<FakeRegionPlan>();
+        plan.Alive.Add(this);
+    }
 
     public string Selected { get; private set; } = string.Empty;
 
@@ -167,6 +181,7 @@ internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
     public FakeDialogNavigator(IServiceProvider serviceProvider) : base(serviceProvider)
     {
         plan = serviceProvider.GetRequiredService<FakeRegionPlan>();
+        plan.Alive.Add(this);
     }
 
     public bool IsOpen { get; private set; }
