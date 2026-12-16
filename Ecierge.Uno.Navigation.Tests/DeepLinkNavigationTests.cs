@@ -482,4 +482,26 @@ public class DeepLinkNavigationTests
 
         Assert.AreSequenceEqual(new[] { "Home" }, host.Root.Journal.Entries.Select(e => e.Path), "Expected the history to have the page that the application starts with.");
     }
+
+    [TestMethod]
+    public void A_link_that_waits_for_the_thread_of_its_window_must_not_be_opened_by_a_navigator_that_was_removed()
+    {
+        var source = new RunningSource();
+        using var host = CreateHost();
+        var replacement = OpenAnotherWindow(host);
+        var receiver = new DeepLinkReceiver(source, NullLogger.Instance);
+        var disconnect = receiver.Connect(host.Root, 1);
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        var queue = new TaskCompletionSource();
+        dispatcher.HasThreadAccess = false;
+        dispatcher.HoldNextAction = queue.Task;
+        source.Receive("ecierge-console://Building/b1/Assets");
+
+        disconnect();
+        receiver.Connect(replacement, 1);
+        queue.SetResult();
+
+        Assert.IsEmpty(host.Root.Requests, "Expected the navigator that the window no longer has to open nothing.");
+        Assert.IsEmpty(host.Root.Journal.Entries, "Expected the history of the removed navigator to stay as it was.");
+    }
 }
