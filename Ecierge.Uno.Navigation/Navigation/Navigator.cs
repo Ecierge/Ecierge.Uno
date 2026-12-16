@@ -367,8 +367,7 @@ public abstract class Navigator
         {
             // A navigation that was left, and whose page a newer one has replaced, records nothing in the region
             if (!result.IsSkipped
-                && !attempts.Succeed(attempt)
-                && request.Superseded.IsCancellationRequested)
+                && !attempts.Succeed(attempt, isLeft: request.Superseded.IsCancellationRequested))
                 return result;
 
             // The page that the region records now, which a newer navigation may replace while the view loads

@@ -55,8 +55,14 @@ internal sealed class NavigationAttempts
     private long succeeded;
 
     /// <summary>
+    /// The number of the page that the region records as shown. It is not the number of its navigation: the view of an
+    /// older navigation can be created after that of a newer one, and then replaces it.
+    /// </summary>
+    private long shownPage;
+
+    /// <summary>
     /// Takes back a page whose view was not loaded; kept while a newer navigation, which would replace it, is under
-    /// way, unless the view loads meanwhile.
+    /// way, unless the view loads or another page is shown meanwhile.
     /// </summary>
     private Withdrawal? withdrawal;
 
@@ -69,7 +75,8 @@ internal sealed class NavigationAttempts
     private Action? putBackUnloaded;
 
     /// <summary>
-    /// Gets the number of the navigation whose page the region records as shown.
+    /// Gets the number of the page that the region records as shown. Every page has its own; a navigation that finds its
+    /// page shown already gets the number of that page.
     /// </summary>
     public long Shown
     {
@@ -77,15 +84,15 @@ internal sealed class NavigationAttempts
         {
             lock (gate)
             {
-                return succeeded;
+                return shownPage;
             }
         }
     }
 
     /// <summary>
-    /// Asks to take back a page whose view was not loaded. Nothing is asked if a newer navigation has shown its page or
-    /// emptied the region since; what is due is given by <see cref="TakeWithdrawal"/>. A request that is due already
-    /// is kept: a repeat of the navigation that waits for the same view asks for the same page.
+    /// Asks to take back a page whose view was not loaded. Nothing is asked if another page was shown or the region was
+    /// emptied since; what is due is given by <see cref="TakeWithdrawal"/>. A request that is due already is kept: a
+    /// repeat of the navigation that waits for the same view asks for the same page.
     /// </summary>
     /// <param name="shown">The value of <see cref="Shown"/> when the page was recorded.</param>
     /// <param name="removePage">Removes the page from the region.</param>
@@ -93,7 +100,7 @@ internal sealed class NavigationAttempts
     {
         lock (gate)
         {
-            if (shown != succeeded || withdrawal is not null) return;
+            if (shown != shownPage || withdrawal is not null) return;
 
             withdrawal = new Withdrawal(removePage, putBackUnloaded);
         }
@@ -109,7 +116,7 @@ internal sealed class NavigationAttempts
     {
         lock (gate)
         {
-            if (shown != succeeded) return;
+            if (shown != shownPage) return;
 
             putBackUnloaded = null;
             withdrawal = null;
@@ -173,11 +180,15 @@ internal sealed class NavigationAttempts
     /// Marks the end of a navigation that showed its page: the ones that started before it have nothing to put back.
     /// A page whose view has not loaded, or was not loaded in time, is not taken back any more, but what it would put
     /// back is kept with what the new page puts back, until the view of the new page has loaded. So is what the older
-    /// navigations that have not ended would put back, which have shown no page.
+    /// navigations that have not ended would put back, which have shown no page. A navigation that shows its page after
+    /// a newer one did replaces that page, unless it was left.
     /// </summary>
     /// <param name="attempt">The navigation.</param>
-    /// <returns><see langword="false"/> if a newer navigation showed its page before.</returns>
-    public bool Succeed(Attempt attempt)
+    /// <param name="isLeft">Whether the navigation was superseded.</param>
+    /// <returns>
+    /// <see langword="false"/> if the region keeps the page of a newer navigation, as this one was left.
+    /// </returns>
+    public bool Succeed(Attempt attempt, bool isLeft)
     {
         lock (gate)
         {
@@ -194,10 +205,13 @@ internal sealed class NavigationAttempts
                 {
                     if (older.Number <= attempt.Number) putBackUnloaded = older.PutBack + putBackUnloaded;
                 }
-                withdrawal = null;
             }
             pending.RemoveAll(other => other.Number <= attempt.Number);
-            return isNewest;
+            if (!isNewest && isLeft) return false;
+
+            shownPage++;
+            withdrawal = null;
+            return true;
         }
     }
 
@@ -247,6 +261,7 @@ internal sealed class NavigationAttempts
         lock (gate)
         {
             succeeded = ++started;
+            shownPage++;
             pending.Clear();
             withdrawal = null;
             putBackUnloaded = null;
