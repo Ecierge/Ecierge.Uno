@@ -286,8 +286,17 @@ public sealed partial class NavigationBreadcrumbBar : Control
             if (ReferenceEquals(observed, load)) continue;
 
             watched[handle] = load;
+            // A task holds its continuations until it ends, which a load may never do, and nothing takes one back: the
+            // bar is held weakly, so that a bar that left the tree can be collected
             _ = load.ContinueWith(
-                _ => DispatcherQueue.TryEnqueue(Rebuild),
+                static (_, state) =>
+                {
+                    if (((WeakReference<NavigationBreadcrumbBar>)state!).TryGetTarget(out var bar))
+                    {
+                        bar.DispatcherQueue.TryEnqueue(bar.Rebuild);
+                    }
+                },
+                new WeakReference<NavigationBreadcrumbBar>(this),
                 CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default

@@ -35,14 +35,9 @@ public sealed class NavigationBreadcrumbBarTests
         // The test ends the load of the entity itself, so the navigation waits for as long as the test looks at the bar
         var release = new TaskCompletionSource<Entity>();
         var handle = EntityMap.CreateEntity(release.Task, "sunset-tower");
-        var waiting = new TaskCompletionSource();
-        void OnEntityLoading(object? sender, NavigationEntityLoadingEventArgs args) => waiting.TrySetResult();
-        navigator.NavigationStatus.EntityLoading += OnEntityLoading;
         try
         {
-            var navigation = navigator.NavigateRouteAsync(this, NotesRoute, NavigationData.Empty.Add("name", handle)).AsTask();
-            await Task.WhenAny(waiting.Task, navigation);
-            await UIHelper.WaitForIdle();
+            var navigation = await NavigateUntilEntityLoadingAsync(navigator, this, handle);
 
             Assert.AreEqual("Second page", TitlesOf(bar), "Expected the title of the page while its entity loads.");
 
@@ -54,7 +49,28 @@ public sealed class NavigationBreadcrumbBarTests
         }
         finally
         {
-            navigator.NavigationStatus.EntityLoading -= OnEntityLoading;
+            release.TrySetCanceled();
+        }
+    }
+
+    [TestMethod]
+    public async Task A_bar_that_left_the_tree_must_not_be_kept_by_the_load_of_an_entity_that_has_not_ended()
+    {
+        var release = new TaskCompletionSource<Entity>();
+        var handle = EntityMap.CreateEntity(release.Task, "sunset-tower");
+        try
+        {
+            var (bar, navigation) = await ShowAndRemoveBarAsync(handle);
+
+            var isCollected = await IsCollectedAsync(bar);
+
+            // The load is still pending here, and ends only after the bar was looked for
+            release.SetResult(new Entity("sunset-tower", "Sunset Tower"));
+            await navigation;
+            Assert.IsTrue(isCollected, "Expected the pending load not to keep a bar that left the tree.");
+        }
+        finally
+        {
             release.TrySetCanceled();
         }
     }
@@ -177,6 +193,73 @@ public sealed class NavigationBreadcrumbBarTests
         await UIHelper.WaitForLoaded(bar);
         await UIHelper.WaitForIdle();
     }
+
+    /// <summary>
+    /// Opens the page of the notes with an entity that is not loaded, and returns once the navigation waits for its load.
+    /// </summary>
+    /// <returns>The navigation, which ends when the entity has loaded.</returns>
+    private static async Task<Task> NavigateUntilEntityLoadingAsync(Navigator navigator, object initiator, NavigationEntity<Entity> handle)
+    {
+        var waiting = new TaskCompletionSource();
+        void OnEntityLoading(object? sender, NavigationEntityLoadingEventArgs args) => waiting.TrySetResult();
+        navigator.NavigationStatus.EntityLoading += OnEntityLoading;
+        try
+        {
+            var navigation = navigator.NavigateRouteAsync(initiator, NotesRoute, NavigationData.Empty.Add("name", handle)).AsTask();
+            await Task.WhenAny(waiting.Task, navigation);
+            await UIHelper.WaitForIdle();
+            return navigation;
+        }
+        finally
+        {
+            navigator.NavigationStatus.EntityLoading -= OnEntityLoading;
+        }
+    }
+
+    /// <summary>
+    /// Shows a bar while a navigation waits for the entity, then takes the bar out of the tree. The caller gets no
+    /// reference that keeps the bar.
+    /// </summary>
+    /// <param name="handle">The entity of the page, whose load the test ends.</param>
+    private static async Task<(WeakReference<NavigationBreadcrumbBar> Bar, Task Navigation)> ShowAndRemoveBarAsync(NavigationEntity<Entity> handle)
+    {
+        var (navigator, bar, panel) = await CreateBarAsync();
+        var navigation = await NavigateUntilEntityLoadingAsync(navigator, panel, handle);
+        Assert.AreEqual("Second page", TitlesOf(bar), "Expected the bar to wait for the load of the entity.");
+
+        panel.Children.Remove(bar);
+        await UIHelper.WaitForIdle();
+
+        return (new WeakReference<NavigationBreadcrumbBar>(bar), navigation);
+    }
+
+    /// <summary>
+    /// Collects the garbage until the object is gone, a few times at most: what a control holds is let go over the
+    /// next turns of the thread of the user interface.
+    /// </summary>
+    /// <param name="reference">The object to look for.</param>
+    private static async Task<bool> IsCollectedAsync<T>(WeakReference<T> reference)
+        where T : class
+    {
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            await UIHelper.WaitForIdle();
+            await Task.Run(() =>
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+            });
+            if (!IsAlive(reference)) return true;
+        }
+
+        return false;
+    }
+
+    // A method of its own: a build for debugging keeps the target that a longer method has read
+    private static bool IsAlive<T>(WeakReference<T> reference)
+        where T : class
+     => reference.TryGetTarget(out _);
 
     private static string TitlesOf(NavigationBreadcrumbBar bar)
      => string.Join("/", BreadcrumbsOf(bar)?.Select(item => item.Title) ?? []);
