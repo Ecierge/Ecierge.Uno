@@ -308,29 +308,39 @@ public static class NavigatorExtensions
 
         // Nothing leads back to the pages before this one. The history is cleared when the route is recorded, so a text
         // that cannot be read, a route that is refused or a navigation that fails does not lose it
-        if (path.Start == RoutePathStart.ClearHistory) historyMode = HistoryMode.Reset;
+        if (path.Start == RoutePathStart.ClearHistory)
+        {
+            historyMode = HistoryMode.Reset;
+            // A bare -/ names no page, so the default pages of the region, which reading the text would add, are not
+            // shown for it
+            if (path.Segments.IsEmpty) return await navigator.ResetHistoryAsync();
+        }
 
         var resolved = navigator.TryResolveRoute(route, navigationData, out var found, out var error)
             ? found
             : throw error;
         if (resolved.Route.Segments.Length < 1)
         {
-            // Clearing the history needs no page to show: the page that is shown becomes the only entry
-            if (historyMode == HistoryMode.Reset)
-            {
-                var root = navigator.RootNavigator;
-                return await root.RunAsNavigationAsync(
-                    HistoryMode.Reset,
-                    NavigationMode.New,
-                    _ => new(new NavigationSuccessfulResponse(root.ActualRoute, navigator))
-                );
-            }
+            if (historyMode == HistoryMode.Reset) return await navigator.ResetHistoryAsync();
 
             // TODO: Consider another response
             return new NavigationSuccessfulResponse(resolved.Route, navigator);
         }
 
         return await resolved.Navigator.NavigateRouteAsync(initiator, resolved.Route, historyMode);
+    }
+
+    /// <summary>
+    /// Clears the history without showing anything: the page that is shown becomes its only entry.
+    /// </summary>
+    private static ValueTask<NavigationResponse> ResetHistoryAsync(this Navigator navigator)
+    {
+        var root = navigator.RootNavigator;
+        return root.RunAsNavigationAsync(
+            HistoryMode.Reset,
+            NavigationMode.New,
+            _ => new(new NavigationSuccessfulResponse(root.ActualRoute, navigator))
+        );
     }
 
     /// <summary>

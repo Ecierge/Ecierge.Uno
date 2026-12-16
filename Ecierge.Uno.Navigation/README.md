@@ -15,7 +15,7 @@ A route can be written as text, and the same text is what the address bar of a b
 |`./Info`|Starts in the region inside the content of the navigator|
 |`../Menu`|Starts in the region that contains the navigator, one level per `../`|
 |`-`|Goes back in the history, one entry per `-`|
-|`-/Login`|Navigates, and clears the history once the page is shown, so that the page is its only entry and Back cannot return to what was before; a route that cannot be shown leaves the history as it was|
+|`-/Login`|Navigates, and clears the history once the page is shown, so that the page is its only entry and Back cannot return to what was before; a route that cannot be shown leaves the history as it was. A bare `-/` shows nothing and only clears the history|
 
 `Route.ToPath()` writes a route as this text and `NavigatorExtensions.TryParseRoute` reads it, so a route survives a round trip through an address or a link. In a value, `%`, `/`, `?` and a leading `!` are written as `%25`, `%2F`, `%3F` and `%21`, so a part of the text that starts with `!` is always a dialog.
 
