@@ -101,6 +101,44 @@ public class NavigationHistoryTests
     }
 
     [TestMethod]
+    public async Task A_bare_clear_qualifier_must_keep_the_page_that_is_shown_as_the_only_entry()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Assets");
+        // The region inside the building has a default page, which is not the one that is shown
+        var layout = (FakeNavigator)host.Root.ChildNavigator!;
+
+        var response = await layout.NavigateRouteAsync(this, "-/");
+
+        Assert.IsTrue(response.Success, "Expected the history to be cleared.");
+        Assert.AreEqual("Assets", layout.NavigatedName, "Expected the page that is shown to stay.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Assets" }, Paths(host), "Expected the page that is shown as the only entry.");
+    }
+
+    [TestMethod]
+    public async Task A_bare_clear_qualifier_must_not_need_the_data_of_the_default_page()
+    {
+        using var host = NavigationTestHost.Create(
+            (views, data, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                data.Register<BuildingMap>();
+                routes.Register((v, d) => [
+                    new NameSegment("Login", v[typeof(PageView)]),
+                    new NameSegment("Building", v[typeof(PageView)], new DataSegment("BuildingInfo", d[typeof(Building)])) { IsDefault = true }
+                ]);
+            },
+            services => services.AddSingleton(new BuildingServer()));
+        await host.Root.NavigateRouteAsync(this, "Login");
+
+        var response = await host.Root.NavigateRouteAsync(this, "-/");
+
+        Assert.IsTrue(response.Success, "Expected the history to be cleared without the default page of the region.");
+        Assert.AreSequenceEqual(new[] { "Login" }, Paths(host), "Expected the page that is shown as the only entry.");
+    }
+
+    [TestMethod]
     public async Task A_navigation_with_Skip_must_not_be_recorded()
     {
         using var host = CreateHost();
