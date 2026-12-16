@@ -794,21 +794,6 @@ public class DeepLinkNavigationTests
         Assert.AreSequenceEqual(new[] { "Home" }, host.Root.Journal.Entries.Select(e => e.Path), "Expected the history to have the page that the application starts with.");
     }
 
-    /// <summary>
-    /// Keeps what is logged.
-    /// </summary>
-    private sealed class RecordingLogger : ILogger
-    {
-        public List<string> Messages { get; } = new();
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-         => Messages.Add(formatter(state, exception));
-    }
-
     [TestMethod]
     public async Task A_launch_link_that_the_user_went_back_from_must_not_give_way_to_the_default_page()
     {
