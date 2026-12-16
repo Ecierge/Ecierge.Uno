@@ -17,7 +17,7 @@ internal static partial class PlatformServices
 internal sealed class DesktopDeepLinkSource : IDeepLinkSource
 {
     /// <inheritdoc />
-    public Uri? LaunchUri { get; } = Activation.GetProtocolActivationUriFromCommandLineArguments(Environment.GetCommandLineArgs());
+    public Uri? LaunchUri { get; } = Activation.GetProtocolActivationUri();
 
     /// <summary>
     /// A link that reaches an instance that runs is not handed to it on this platform: the system starts another
