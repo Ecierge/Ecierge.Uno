@@ -32,6 +32,12 @@ public readonly record struct NavigationResult
     public bool IsDenied { get; private init; }
 
     /// <summary>
+    /// Gets a value that tells that the view of the page was not loaded and that, by then, another page had replaced it
+    /// or its region had been emptied, so nobody waits for it any more.
+    /// </summary>
+    internal bool IsReplaced { get; init; }
+
+    /// <summary>
     /// Gets the reasons why the navigation failed, or an empty list if it did not.
     /// </summary>
     public IReadOnlyList<string> Errors => errors ?? [];

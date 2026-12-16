@@ -667,6 +667,9 @@ public static class NavigatorExtensions
             if (!result.Success)
             {
                 if (Left() is { } leftMeanwhile) return leftMeanwhile;
+                // Left() looks at the page of the step before. The page of this step can have been replaced in its own region
+                // while its view was loading, and then its failure is not reported either
+                if (result.IsReplaced) return Superseded();
                 return Failed(FromRoot(route.TrimTill(segment)), result.Errors, denied: result.IsDenied);
             }
 
