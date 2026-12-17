@@ -545,6 +545,38 @@ public class DeepLinkNavigationTests
     }
 
     [TestMethod]
+    public async Task A_launch_link_that_fails_below_a_dialog_that_refuses_to_close_must_not_close_the_dialog_around_it()
+    {
+        FakeNavigator? root = null;
+        FakeDialogNavigator? outer = null;
+        FakeDialogNavigator? inner = null;
+        using var host = CreateLaunchHost(services =>
+        {
+            services.RemoveAll<IAuthorizationService>();
+            services.AddSingleton<IAuthorizationService>(new PredicateAuthorizationService(_ =>
+            {
+                // A second dialog comes over the dialog of the link before the page inside it is shown, so the page
+                // cannot be shown while the second one refuses to close
+                if (inner is null && root!.LeafNavigator is FakeNavigator { Parent: FakeDialogNavigator dialog } page)
+                {
+                    outer = dialog;
+                    inner = (FakeDialogNavigator)page.Region.Scope.CreateDialogScope((DialogSegment)dialog.Region.Segment, page).Region.Navigator;
+                    inner.RefusesToClose = true;
+                }
+
+                return true;
+            }));
+        });
+        root = host.Root;
+
+        await StartWithAsync(host, "Home/!Wizard/Step");
+
+        Assert.IsNotNull(outer, "Expected the link to open its dialog before it failed.");
+        Assert.AreEqual(0, outer.CloseCount, "Expected the dialog around the one that refuses to close to stay.");
+        Assert.AreSame(inner, host.Root.LeafNavigator, "Expected the dialog that stays to remain a part of what is shown.");
+    }
+
+    [TestMethod]
     public async Task A_launch_link_that_fails_below_the_default_page_must_record_the_default_page()
     {
         using var host = CreateLaunchHost();
