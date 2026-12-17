@@ -158,6 +158,37 @@ public class RouteTests
     }
 
     [TestMethod]
+    public void A_route_that_is_made_from_another_one_must_keep_what_the_caller_gave()
+    {
+        var route = BuildingRoute().WithGiven(NavigationData.Empty.Add("Floor", 2));
+        var page = route.Add(Details).Add(Floors);
+
+        Routing.Route[] made =
+        [
+            page,
+            Routing.Route.Empty.WithGiven(route.Given).Add(BuildingData, "1b2c"),
+            route.Join(Routing.Route.Empty.Add(Details)),
+            page.ReplaceLast(Info),
+            Routing.Route.Empty.Add(Login).WithGiven(route.Given).ReplaceLast(BuildingData, "1b2c", null),
+            page.Take(2),
+            page.TrimHead(page.Segments[2])
+        ];
+
+        Assert.IsEmpty(made.Where(other => !other.Given.ContainsKey("Floor")).Select(other => other.ToString()), "Expected every route to keep what was given.");
+    }
+
+    [TestMethod]
+    public void Join_must_keep_what_the_caller_gave_for_both_routes()
+    {
+        var first = BuildingRoute().WithGiven(NavigationData.Empty.Add("Floor", 2).Add("Room", 3));
+        var second = Routing.Route.Empty.Add(Details).WithGiven(NavigationData.Empty.Add("Room", 4));
+
+        var joined = first.Join(second);
+
+        Assert.AreSequenceEqual(new object?[] { 2, 4 }, [joined.Given.GetValueOrDefault("Floor"), joined.Given.GetValueOrDefault("Room")], "Expected what was given for both, and for the appended route over the first one.");
+    }
+
+    [TestMethod]
     public void StartsWithSegments_must_compare_the_whole_route_by_the_names_of_the_steps()
     {
         var route = BuildingRoute().Add(Menu);
