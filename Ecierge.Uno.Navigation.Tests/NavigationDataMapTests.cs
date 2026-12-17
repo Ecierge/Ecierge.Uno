@@ -333,6 +333,22 @@ public class NavigationDataMapTests
         Assert.AreEqual("b1", room.BuildingId, "Expected the building that is given and not the one that is shown.");
     }
 
+    [TestMethod]
+    public async Task A_building_that_is_written_in_a_tail_that_is_joined_must_win_over_the_one_given_to_the_prefix()
+    {
+        using var host = CreateRoomHost([], inShell: true);
+        await host.Root.NavigateRouteAsync(this, "Shell/Building/b1");
+        var shell = host.Root.ChildNavigator!;
+        var prefix = host.Root.ParseRoute("Shell", DataWith(Map.CreateEntity("b1")));
+        var tail = shell.ParseRoute("Building/b2/!EditRoom/r1");
+
+        var response = await host.Root.NavigateToAsync(this, prefix.Join(tail));
+        var room = await ((NavigationEntity<Room>)host.Root.ActualRoute.Data[RoomName]).GetAsync();
+
+        Assert.IsTrue(response.Success, "Expected the dialog to open.");
+        Assert.AreEqual("b2", room.BuildingId, "Expected the building that the tail writes and not the one that is given to the prefix.");
+    }
+
     /// <summary>How a caller gives a building to the dialog that edits a room.</summary>
     public enum GivenTo
     {
