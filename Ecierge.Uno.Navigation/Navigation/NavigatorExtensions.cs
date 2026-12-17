@@ -394,8 +394,8 @@ public static class NavigatorExtensions
     /// <para>
     /// Going back or forward before the navigation ends gives it up: it creates no more pages, and the response is a
     /// <see cref="NavigationSupersededResponse"/>. So does a newer navigation that replaces the page that the route
-    /// has reached, or, for a navigation that is started on the screen, takes the region that it has reached off the
-    /// screen.
+    /// has reached, which before the first step is the page around the region that it starts in, or, for a navigation
+    /// that is started on the screen, takes the region that it has reached off the screen.
     /// </para>
     /// </remarks>
     /// <param name="navigator">The navigator that navigates the first segment.</param>
@@ -437,7 +437,7 @@ public static class NavigatorExtensions
         return await navigator.RunAsNavigationAsync(
             historyMode,
             mode,
-            navigation => NavigateSegmentsAsync(navigation, navigator, initiator, route, historyMode, mode),
+            navigation => NavigateSegmentsAsync(navigation, navigator, initiator, route, historyMode, mode, reached),
             announced: route
         );
     }
@@ -523,6 +523,7 @@ public static class NavigatorExtensions
 
     /// <summary>
     /// Navigates the segments of the route one after another, each through the navigator of its own region.
+    /// <paramref name="reached"/> is the page that the first step goes on from; it moves on with every step.
     /// </summary>
     /// <exception cref="NotSupportedException">A segment of the route is of a kind that is not known.</exception>
     private static async ValueTask<NavigationResponse> NavigateSegmentsAsync(
@@ -531,7 +532,8 @@ public static class NavigatorExtensions
         object initiator,
         Routing.Route route,
         HistoryMode historyMode,
-        NavigationMode mode
+        NavigationMode mode,
+        ReachedPage reached
     )
     {
         // What the routes above hold is shared with this route: the handle of a building is the same for all its pages
@@ -563,8 +565,6 @@ public static class NavigatorExtensions
         }
 
         var currentNavigator = navigator;
-        // The navigator that showed the page of the step before, and the route of that page
-        (Navigator Navigator, Routing.Route Route)? before = null;
         // A navigation that is started in a page that is hidden or covered by a dialog goes on there. One that is
         // started on the screen is left when the region that it has reached is not on the screen any more
         var isStartedOnScreen = navigator.IsOnScreen;
@@ -578,8 +578,8 @@ public static class NavigatorExtensions
             if (navigation.IsSuperseded) return Superseded();
             if (dialog is not null && !ReferenceEquals(dialog.Parent?.ChildNavigator, dialog)) return DialogClosed();
 
-            // A newer navigation can have replaced the page of the step before, or the region that this one goes on in
-            var isReplaced = (before is { } step && !step.Route.IsPrefixOf(step.Navigator.Route))
+            // A newer navigation can have replaced the page that this one goes on from, or the region that it goes on in
+            var isReplaced = !reached.IsShown(isStartedOnScreen: false)
                 || (isStartedOnScreen && !currentNavigator.IsOnScreen);
             return isReplaced ? Superseded() : null;
         }
@@ -753,8 +753,8 @@ public static class NavigatorExtensions
             if (!result.Success)
             {
                 if (Left() is { } leftMeanwhile) return leftMeanwhile;
-                // Left() looks at the page of the step before. The page of this step can have been replaced in its own region
-                // before its view was loaded, or that region was emptied, and then its failure is not reported either
+                // Left() looks at the page that the step went on from. The page of this step can have been replaced in its
+                // own region before its view was loaded, or that region was emptied, and then its failure is not reported either
                 if (result.IsReplaced) return Superseded();
                 return Failed(FromRoot(route.TrimTill(segment)), result.Errors, denied: result.IsDenied);
             }
@@ -765,7 +765,7 @@ public static class NavigatorExtensions
             navigation.HasShownStep = true;
             // Child navigator is created after UI is created and attached to a visual tree
             shown ??= currentNavigator.Route;
-            before = (currentNavigator, shown);
+            reached.MoveTo(currentNavigator, shown);
             await currentNavigator.WaitForVisualTreeAsync();
             if (i + 1 >= navigatableSegments.Length || navigatableSegments[i + 1] is DialogSegmentInstance)
             {
@@ -1120,7 +1120,7 @@ public static class NavigatorExtensions
                 // What the caller gave a dialog stays over what the pages that stay hold, as when the dialog was opened,
                 // so the handles that were made with it are kept. Pages that are shown again keep their own values
                 if (tail is [{ IsDialog: true }, ..]) data = data.Union(target.Given);
-                var rest = await NavigateSegmentsAsync(navigation, current, initiator, new Routing.Route(tail, data) { Given = target.Given }, historyMode, mode);
+                var rest = await NavigateSegmentsAsync(navigation, current, initiator, new Routing.Route(tail, data) { Given = target.Given }, historyMode, mode, new ReachedPage(current.Parent));
                 if (!rest.Success) return rest;
 
                 return await EmptyKeptAsync(target.Segments.Length) ?? rest;
@@ -1655,9 +1655,11 @@ public static class NavigatorExtensions
         var shown = RequestedRouteFromRoot(selector, item);
         // A selection that is made in a page that is hidden or covered by a dialog goes on there, as a route does
         var isStartedOnScreen = selector.IsOnScreen;
+        // The selection goes on from the page around the selector, and the default pages from the page of the item
+        var reached = new ReachedPage(selector.Parent);
         return selector.RunAsNavigationAsync(historyMode, mode, async navigation =>
         {
-            var response = await NavigateSegmentsAsync(navigation, selector, initiator, item, historyMode, mode);
+            var response = await NavigateSegmentsAsync(navigation, selector, initiator, item, historyMode, mode, reached);
             if (!response.Success || DefaultPagesBelow(segment, selector) is not { } defaultPages) return response;
 
             if (await selector.WaitForChildNavigatorAsync(shown, isStartedOnScreen, navigation.Superseded) is not { } content)
@@ -1681,7 +1683,7 @@ public static class NavigatorExtensions
             if (selector.Route.IsPrefixOf(content.Route) && content.Route.Segments.Length > selector.Route.Segments.Length)
                 return response with { Route = selector.ActualRoute };
 
-            return await NavigateSegmentsAsync(navigation, content, initiator, defaultPages, historyMode, mode);
+            return await NavigateSegmentsAsync(navigation, content, initiator, defaultPages, historyMode, mode, reached);
         }, announced: item);
     }
 
