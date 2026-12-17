@@ -117,7 +117,8 @@ public record Route
     /// the data segments of the route write. The route that a navigator shows keeps it for the history, and the one
     /// of a page inside a dialog keeps what the dialog got. A route that is made from another one, as
     /// <see cref="Join"/> or <see cref="Take"/> make it, keeps it too, except for a name that a data step which the new
-    /// route adds writes, as <see cref="WithGiven"/> leaves it out; it is empty for any other route.
+    /// route adds writes (see <see cref="Add(DataSegment, string, Task, INavigationData)"/>), as <see cref="WithGiven"/>
+    /// leaves it out; it is empty for any other route.
     /// <see cref="Data"/> also holds what the route took from the pages above it, and a dialog replaces that with what
     /// the pages that it is opened over hold. A dialog gets what the caller gave over both, also when the route holds
     /// another value under its name by then.
@@ -401,7 +402,7 @@ public record Route
             merged = merged.Add(segment.Name, data);
         }
 
-        return Remade(segments, merged);
+        return Remade(segments, merged, segment.Name);
     }
 
     /// <summary>
@@ -454,12 +455,13 @@ public record Route
 
         baseSegments.Add(CreateInstance(segment.ParentNameSegment));
         baseSegments.Add(new DataSegmentInstance(segment, primitive, data));
-        return Remade(baseSegments.ToImmutableArray(), Data);
+        return Remade(baseSegments.ToImmutableArray(), Data, segment.Name);
     }
 
-    // A route with other steps and data that is made from this one keeps what the caller gave
-    private Route Remade(ImmutableArray<RouteSegmentInstance> segments, INavigationData data)
-     => new(segments, data) { Given = Given };
+    // A route with other steps and data that is made from this one keeps what the caller gave, except for the name that a
+    // data step that it adds writes: the value that is written in the route counts over the one that was given under the name
+    private Route Remade(ImmutableArray<RouteSegmentInstance> segments, INavigationData data, string? written = null)
+     => new(segments, data) { Given = written is null ? Given : Given.Remove(written) };
 
     /// <summary>
     /// Gets the last step that is a named or dialog segment, or the named segment of the data segment that the route
