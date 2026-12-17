@@ -159,6 +159,21 @@ internal sealed class NavigationAttempts
     }
 
     /// <summary>
+    /// Gets the number of the newest navigation that has started. A request that a page makes while it is created reads
+    /// it to know the navigation that creates the page, which is the newest one unless another has started since.
+    /// </summary>
+    public long Latest
+    {
+        get
+        {
+            lock (gate)
+            {
+                return started;
+            }
+        }
+    }
+
+    /// <summary>
     /// Gets a value that tells whether a navigation that may give the region another page has not ended.
     /// </summary>
     public bool HasPending
@@ -329,11 +344,19 @@ internal sealed class NavigationAttempts
     /// </summary>
     /// <param name="attempt">The navigation.</param>
     /// <returns><see langword="true"/> if the region shows what a newer navigation or a takeover put there.</returns>
-    public bool IsOvertaken(Attempt attempt)
+    public bool IsOvertaken(Attempt attempt) => IsOvertaken(attempt.Number);
+
+    /// <summary>
+    /// Tells whether a newer navigation has shown its page, or the region was taken over, after the navigation with the
+    /// number started.
+    /// </summary>
+    /// <param name="number">The number of the navigation, as <see cref="Latest"/> gave it.</param>
+    /// <returns><see langword="true"/> if the region shows what a newer navigation or a takeover put there.</returns>
+    public bool IsOvertaken(long number)
     {
         lock (gate)
         {
-            return succeeded > attempt.Number;
+            return succeeded > number;
         }
     }
 
