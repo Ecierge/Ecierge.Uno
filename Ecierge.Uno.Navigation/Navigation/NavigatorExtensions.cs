@@ -772,14 +772,16 @@ public static class NavigatorExtensions
 
     /// <summary>
     /// Empties a region on the thread of the user interface. Whether the user went on is asked there: a later move or a
-    /// newer navigation may have shown its page while this one waited for the thread.
+    /// newer navigation may have shown its page while this one waited for the thread, or opened a dialog over the
+    /// region. The dialogs are closed before, and emptying the region under one that opened after that would drop it from
+    /// the route while it stays on the screen.
     /// </summary>
     /// <returns>
     /// <see langword="true"/> if the region is empty, <see langword="false"/> if it cannot be emptied, and
-    /// <see langword="null"/> if the navigation was given up.
+    /// <see langword="null"/> if the navigation was given up or a dialog is open over the region.
     /// </returns>
     private static async ValueTask<bool?> TryEmptyAsync(Navigator region, Func<bool> isGivenUp)
-     => await region.Dispatcher.EnqueueAsync(() => isGivenUp() ? (bool?)null : region.TryClear());
+     => await region.Dispatcher.EnqueueAsync(() => isGivenUp() || region.DialogsBelow() is { Count: > 0 } ? (bool?)null : region.TryClear());
 
     /// <summary>
     /// Closes the dialogs over a region that is to be emptied, on the thread of the user interface, where a dialog closes.
