@@ -8,9 +8,17 @@ namespace Ecierge.Uno.Navigation;
 /// The navigator of the region that shows the page, or <see langword="null"/> if there is no page to go on from, as
 /// before the first step at the root.
 /// </param>
-internal sealed class ReachedPage(Navigator? navigator)
+/// <param name="creating">
+/// The navigator of the region that creates a page which the navigation is requested from, as a page that asks for a
+/// dialog while it is created does, or <see langword="null"/> if no page is created. The page is not shown yet, so the
+/// navigation can not go on from it, but a newer navigation that shows another page in the region replaces it, and
+/// then the navigation is given up.
+/// </param>
+internal sealed class ReachedPage(Navigator? navigator, Navigator? creating = null)
 {
     private Navigator? navigator = navigator;
+    private Navigator? creating = creating;
+    private readonly long creatingAttempt = creating?.LatestAttempt ?? 0;
     private Routing.Route route = navigator?.Route ?? Routing.Route.Empty;
     private long shownPage = navigator?.ShownPage ?? 0;
 
@@ -20,7 +28,7 @@ internal sealed class ReachedPage(Navigator? navigator)
     public long ShownPage => shownPage;
 
     /// <summary>
-    /// Takes the page that a step has shown.
+    /// Takes the page that a step has shown. The page that was created is not asked after any more.
     /// </summary>
     /// <param name="navigator">The navigator of the region that shows the page.</param>
     /// <param name="route">The route from the root to the page.</param>
@@ -30,15 +38,19 @@ internal sealed class ReachedPage(Navigator? navigator)
         this.navigator = navigator;
         this.route = route;
         this.shownPage = shownPage;
+        creating = null;
     }
 
     /// <summary>
     /// Gets a value that tells whether the page is still shown. A page that a newer navigation shows again at the same
-    /// route is another page.
+    /// route is another page, and so is the page that a newer navigation shows in the region of the page that was
+    /// created.
     /// </summary>
     /// <param name="isStartedOnScreen">
     /// Whether the navigation that asks was started on the screen (see <see cref="Navigator.IsShowing"/>).
     /// </param>
     /// <returns><see langword="true"/> if the page is shown, or if there is no page to go on from.</returns>
-    public bool IsShown(bool isStartedOnScreen) => navigator?.IsShowing(route, shownPage, isStartedOnScreen) ?? true;
+    public bool IsShown(bool isStartedOnScreen)
+     => (navigator?.IsShowing(route, shownPage, isStartedOnScreen) ?? true)
+        && !(creating?.IsOvertakenSince(creatingAttempt) ?? false);
 }

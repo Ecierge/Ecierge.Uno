@@ -385,8 +385,8 @@ public static class NavigatorExtensions
     /// Going back or forward before the navigation ends gives it up: it creates no more pages, and the response is a
     /// <see cref="NavigationSupersededResponse"/>. So does a newer navigation that replaces the page that the route
     /// has reached, which before the first step is the page around the region that it starts in, or the page that its
-    /// dialog is requested over, or, for a navigation that is started on the screen, takes the region that it has
-    /// reached off the screen.
+    /// dialog is requested over, or the page that asks for the dialog while it is created, or, for a navigation that is
+    /// started on the screen, takes the region that it has reached off the screen.
     /// </para>
     /// </remarks>
     /// <param name="navigator">The navigator that navigates the first segment.</param>
@@ -414,9 +414,14 @@ public static class NavigatorExtensions
         route = route ?? throw new ArgumentNullException(nameof(route));
 
         // Taken before anything is waited for. A dialog is opened over the page that the region shows, unless the region
-        // is about to show another one, as when a new page asks for a dialog while it is created. A page is shown inside
-        // the page around the region, which can get another value while the first step waits, and the region stays
-        var reached = new ReachedPage(route.Segments is [{ IsDialog: true }, ..] && !navigator.IsNavigating ? navigator : navigator.Parent);
+        // is about to show another one, as when a new page asks for a dialog while it is created: the dialog is for that
+        // page, which is not shown yet, so the navigation is given up when a newer navigation shows another page in the
+        // region meanwhile. A page is shown inside the page around the region, which can get another value while the
+        // first step waits, and the region stays
+        var isDialogRequested = route.Segments is [{ IsDialog: true }, ..];
+        var reached = isDialogRequested && !navigator.IsNavigating
+            ? new ReachedPage(navigator)
+            : new ReachedPage(navigator.Parent, creating: isDialogRequested ? navigator : null);
         // A navigation that is started in a page that is hidden or covered by a dialog goes on there. One that is started
         // on the screen is left when the region that it has reached is not on the screen any more. Asked with the page,
         // not after the start is announced: a selector can hide the page meanwhile, and the page around the region stays

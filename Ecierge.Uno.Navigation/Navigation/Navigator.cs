@@ -232,6 +232,19 @@ public abstract class Navigator
     internal long ShownPage => attempts.Shown;
 
     /// <summary>
+    /// Gets the number of the newest navigation of the region that has started. While a page is created it is the number
+    /// of the navigation that creates it, unless a newer one has started meanwhile.
+    /// </summary>
+    internal long LatestAttempt => attempts.Latest;
+
+    /// <summary>
+    /// Tells whether the region shows the page of a newer navigation, or was emptied, after the navigation started.
+    /// </summary>
+    /// <param name="attempt">The number of the navigation, as <see cref="LatestAttempt"/> gave it.</param>
+    /// <returns><see langword="true"/> if the page of the navigation can not be shown any more.</returns>
+    internal bool IsOvertakenSince(long attempt) => attempts.IsOvertaken(attempt);
+
+    /// <summary>
     /// Gets the route of the innermost navigator, which is the route that is shown.
     /// </summary>
     public Routing.Route ActualRoute => LeafNavigator.Route;
