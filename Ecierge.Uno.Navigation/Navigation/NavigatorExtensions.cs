@@ -935,25 +935,13 @@ public static class NavigatorExtensions
         var hasNoRegion = changed >= chain.Count || chain[changed] is IDialogNavigator;
         var start = hasNoRegion ? chain[Math.Max(changed - 1, 0)] : chain[changed];
 
-        // The regions were read before anything is waited for. A newer navigation can show another page in place of one that
-        // stays while the rules are asked or the dialogs close, and then the rest of the route has nowhere to go
-        var kept = chain.Take(changed).Select(region => (Region: region, Page: region.Route)).ToList();
-        // The same for the pages in the region that is emptied. The dialogs over them are closed by this navigation
+        // The region that is emptied is taken before anything is waited for too: a newer navigation can show another page
+        // there while the rules are asked. The dialogs over it are closed by this navigation
         var emptied = extra?.ActualRoute.WithoutDialog();
-        bool IsReplaced()
-        {
-            Navigator? shown = root;
-            foreach (var (region, page) in kept)
-            {
-                if (!ReferenceEquals(shown, region) || !region.Route.IsSameLocationAs(page)) return true;
-                shown = region.ChildNavigator;
-            }
 
-            if (!hasNoRegion && !ReferenceEquals(shown, start)) return true;
-            return emptied is not null && !extra!.ActualRoute.WithoutDialog().IsSameLocationAs(emptied);
-        }
-
-        // The steps of the rest of the route go on from the last page that stays, also a dialog, which is opened over it
+        // The rest of the route goes below the last page that shows its step of the target. That page is taken before
+        // anything is waited for: a newer navigation can replace it while the rules are asked. The rest goes on from it,
+        // also a dialog, which is opened over it, and every step of the rest moves on to the page that the step shows
         var reached = new ReachedPage(changed > 0 ? chain[changed - 1] : null);
 
         ValueTask<NavigationResponse> Retry() => root.NavigateToAsync(initiator, target, historyMode, NavigationMode.Refresh);
@@ -972,9 +960,15 @@ public static class NavigatorExtensions
                 ? await root.IsAllowedToNavigateAsync(target)
                 : null;
 
+            // A newer navigation can have replaced the page that the move has reached, at first the one that it keeps, or
+            // the one in the region to empty, and then nothing of the target goes over the newer page, and nothing is
+            // emptied for it
+            bool IsReplaced() => !reached.IsShown(isStartedOnScreen: true)
+                || (emptied is not null && !extra!.ActualRoute.WithoutDialog().IsSameLocationAs(emptied));
+            bool IsGivenUp() => navigation.IsSuperseded || IsReplaced();
+
             // The user went back or forward or on to another page while the rules were asked, so what they answered does
             // not matter any more
-            bool IsGivenUp() => navigation.IsSuperseded || IsReplaced();
             if (IsGivenUp()) return new NavigationSupersededResponse(target, root) { Mode = mode };
 
             if (rules is { IsAllowed: false })
@@ -998,7 +992,6 @@ public static class NavigatorExtensions
                     ? new NavigationSupersededResponse(target, root) { Mode = mode }
                     : Failed(reason);
             }
-
 
             // A page that the target does not have must not stay, or the history would show another page than the
             // screen
