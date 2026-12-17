@@ -1165,6 +1165,19 @@ public class NavigationDataMapTests
         Assert.AreSame(task, ((INavigationEntity)handles.Data[ItemName]).LoadTask, "Expected the room to be loaded by the task of the step.");
     }
 
+    [TestMethod]
+    public async Task A_tail_that_keeps_its_task_must_not_load_its_room_for_the_building_it_was_taken_from()
+    {
+        using var host = CreateItemHost();
+        var building = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["Building"].DataSegment!;
+        var shown = new Routing.Route().Add(building, "b1").Add(building["Room"].DataSegment!, "r1", Task.FromResult(new Room("b1", "r1"))).WithEntityHandles(host.Services);
+        var tail = shown.TrimHead(shown.Segments[2]);
+
+        var joined = new Routing.Route().Add(building, "b2").Join(tail).WithEntityHandles(host.Services);
+        var room = await ((NavigationEntity<Room>)joined.Data[ItemName]).GetAsync();
+
+        Assert.AreEqual(new Room("b2", "r1"), room, "Expected the room to be loaded for the building that the tail is joined to.");
+    }
     /// <summary>Counts how many times the map of the buildings is asked for, which is once before every look at a handle.</summary>
     private sealed class CountingServices(IServiceProvider services) : IServiceProvider
     {
