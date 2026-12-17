@@ -666,6 +666,9 @@ public static class NavigatorExtensions
 
                             if (dialog is null) return DialogClosed();
                             currentNavigator = dialog;
+                            // The page of a dialog is the one that its own navigator shows, which the navigator of the page
+                            // below it did not number
+                            result = result with { ShownPage = dialog.ShownPage };
                         }
                         break;
                     default:
@@ -690,7 +693,9 @@ public static class NavigatorExtensions
 
             // Child navigator is created after UI is created and attached to a visual tree
             shown ??= currentNavigator.Route;
-            reached.MoveTo(currentNavigator, shown);
+            // The region gave the page its number when it recorded it, which a newer navigation that shows the page again
+            // at the same route changes. A page that was shown already, as the item of a selector, keeps its number
+            reached.MoveTo(currentNavigator, shown, result.ShownPage);
             await currentNavigator.WaitForVisualTreeAsync();
             if (i + 1 >= navigatableSegments.Length || navigatableSegments[i + 1] is DialogSegmentInstance)
             {
@@ -713,7 +718,7 @@ public static class NavigatorExtensions
 
                 currentNavigator = child ?? currentNavigator;
             }
-            else if (await currentNavigator.WaitForChildNavigatorAsync(shown, isStartedOnScreen, navigation.Superseded) is { } childNavigator)
+            else if (await currentNavigator.WaitForChildNavigatorAsync(shown, result.ShownPage, isStartedOnScreen, navigation.Superseded) is { } childNavigator)
             {
                 // The page below replaces what the region shows, unless the region has it already, as the item of a selector
                 // does, and then everything below the item stays
@@ -726,7 +731,7 @@ public static class NavigatorExtensions
             else
             {
                 if (Left() is { } leftMeanwhile) return leftMeanwhile;
-                if (IsRegionWaitGivenUp(currentNavigator, shown, isStartedOnScreen, navigation)) return Superseded();
+                if (IsRegionWaitGivenUp(currentNavigator, shown, result.ShownPage, isStartedOnScreen, navigation)) return Superseded();
 
                 // The next page would replace this one in its region
                 return Failed(currentNavigator.ActualRoute, [NoRegionError(currentNavigator.ActualRoute, navigatableSegments[i + 1])]);
@@ -802,11 +807,12 @@ public static class NavigatorExtensions
     /// </summary>
     /// <param name="page">The navigator of the region that shows the page.</param>
     /// <param name="shown">The route from the root to the page.</param>
+    /// <param name="shownPage">The number that the region gave the page (see <see cref="Navigator.ShownPage"/>).</param>
     /// <param name="isStartedOnScreen">Whether the navigation that waited was started on the screen.</param>
     /// <param name="navigation">The navigation that waited.</param>
     /// <returns><see langword="true"/> if the navigation is given up rather than failed.</returns>
-    private static bool IsRegionWaitGivenUp(Navigator page, Routing.Route shown, bool isStartedOnScreen, RouteNavigation navigation)
-     => navigation.IsSuperseded || !page.IsShowing(shown, isStartedOnScreen) || page.ChildNavigator is IDialogNavigator;
+    private static bool IsRegionWaitGivenUp(Navigator page, Routing.Route shown, long shownPage, bool isStartedOnScreen, RouteNavigation navigation)
+     => navigation.IsSuperseded || !page.IsShowing(shown, shownPage, isStartedOnScreen) || page.ChildNavigator is IDialogNavigator;
 
     /// <summary>
     /// Gets the reason of a navigation that fails because its page has attached no region in time.
@@ -1024,9 +1030,10 @@ public static class NavigatorExtensions
                 if (hasNoRegion && !tail[0].IsDialog)
                 {
                     var shown = start.Route;
-                    if (await start.WaitForChildNavigatorAsync(shown, isStartedOnScreen: true, navigation.Superseded) is not { } childNavigator)
+                    var shownPage = start.ShownPage;
+                    if (await start.WaitForChildNavigatorAsync(shown, shownPage, isStartedOnScreen: true, navigation.Superseded) is not { } childNavigator)
                     {
-                        return IsRegionWaitGivenUp(start, shown, isStartedOnScreen: true, navigation)
+                        return IsRegionWaitGivenUp(start, shown, shownPage, isStartedOnScreen: true, navigation)
                             ? new NavigationSupersededResponse(target, root) { Mode = mode }
                             : Failed(NoRegionError(shown, tail[0]));
                     }
@@ -1479,12 +1486,15 @@ public static class NavigatorExtensions
             var response = await NavigateSegmentsAsync(navigation, selector, initiator, item, historyMode, mode, reached, isStartedOnScreen);
             if (!response.Success || DefaultPagesBelow(segment, selector) is not { } defaultPages) return response;
 
-            if (await selector.WaitForChildNavigatorAsync(shown, isStartedOnScreen, navigation.Superseded) is not { } content)
+            // The page of the item, as the region numbered it when the item was selected, or as it was when the item was
+            // selected already
+            var shownPage = reached.ShownPage;
+            if (await selector.WaitForChildNavigatorAsync(shown, shownPage, isStartedOnScreen, navigation.Superseded) is not { } content)
             {
                 // The selection ends as a route to the item and its default pages would, not with the response of the
                 // item alone
                 var requested = shown.Join(defaultPages);
-                return IsRegionWaitGivenUp(selector, shown, isStartedOnScreen, navigation)
+                return IsRegionWaitGivenUp(selector, shown, shownPage, isStartedOnScreen, navigation)
                     ? new NavigationSupersededResponse(requested, selector) { Mode = mode }
                     : new NavigationFailedResponse(selector.ActualRoute, selector)
                     {
