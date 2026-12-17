@@ -174,7 +174,8 @@ internal sealed class NavigationAttempts
 
     /// <summary>
     /// Tells whether the region was given another page, or was emptied, after it recorded a page. Taking a page back
-    /// because its view was not loaded does not replace it: a repeat that waited for the same view has failed too.
+    /// because its view was not loaded does not replace it: a repeat that waited for the same view has failed too. A
+    /// page that the region is given or is emptied of after that does.
     /// </summary>
     /// <param name="shown">The value of <see cref="Shown"/> when the page was recorded.</param>
     /// <returns><see langword="true"/> if the page was replaced.</returns>
@@ -182,7 +183,8 @@ internal sealed class NavigationAttempts
     {
         lock (gate)
         {
-            return shown != shownPage && shown != takenBack;
+            // Taking the page back gave the region the next number, which it has while nothing else happens to it
+            return shown != shownPage && !(shown == takenBack && shownPage == takenBack + 1);
         }
     }
 
