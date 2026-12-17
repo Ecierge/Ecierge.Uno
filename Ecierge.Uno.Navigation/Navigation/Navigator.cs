@@ -654,8 +654,7 @@ public abstract class Navigator
         if (!Route.CanAdd(segment)) return false;
 
         Target?.SetNestedSegmentName(segment.Name);
-        // The history opens a dialog again with what its caller gave, so a region inside it keeps that
-        Route = Route.Add(segment) with { Given = Route.Given };
+        Route = Route.Add(segment);
         return true;
     }
 
