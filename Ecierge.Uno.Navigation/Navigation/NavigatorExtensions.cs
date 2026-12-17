@@ -556,6 +556,12 @@ public static class NavigatorExtensions
         // for the rest of the route any more or the region cannot be emptied, or null
         async ValueTask<NavigationResponse?> EmptyRegionAsync(Navigator region, string action)
         {
+            // A dialog over what the region shows stays over the page, so a selector that keeps its item keeps the dialog.
+            // Emptying the region would drop it from the route while it stays on the screen: it closes first, and the
+            // region keeps what it shows when the dialog refuses to close
+            if (await CloseDialogsOverAsync(region, HasLeft) is { } refusal)
+                return Left() ?? Failed(currentNavigator.ActualRoute, [refusal]);
+
             switch (await TryEmptyAsync(region, HasLeft))
             {
                 case null:
@@ -740,6 +746,21 @@ public static class NavigatorExtensions
     /// </returns>
     private static async ValueTask<bool?> TryEmptyAsync(Navigator region, Func<bool> isGivenUp)
      => await region.Dispatcher.EnqueueAsync(() => isGivenUp() ? (bool?)null : region.TryClear());
+
+    /// <summary>
+    /// Closes the dialogs over a region that is to be emptied, on the thread of the user interface, where a dialog closes.
+    /// Whether the user went on is asked there.
+    /// </summary>
+    /// <param name="region">The navigator of the region.</param>
+    /// <param name="isGivenUp">Tells whether nobody waits for the navigation any more.</param>
+    /// <returns>
+    /// Why a dialog stays open, or <see langword="null"/> if no dialog is open over the region, all of them are closed or
+    /// the navigation was given up.
+    /// </returns>
+    private static async ValueTask<string?> CloseDialogsOverAsync(Navigator region, Func<bool> isGivenUp)
+     => await region.Dispatcher.EnqueueAsync(() => !isGivenUp() && region.DialogsBelow() is { Count: > 0 } dialogs
+            ? Navigator.CloseDialogsAsync(dialogs)
+            : new ValueTask<string?>((string?)null));
 
     /// <summary>
     /// Gets a value that tells whether a region still shows what it showed when a selector hid the page around it. The
