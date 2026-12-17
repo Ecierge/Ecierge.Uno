@@ -899,11 +899,9 @@ public static class NavigatorExtensions
         var start = hasNoRegion ? chain[Math.Max(changed - 1, 0)] : chain[changed];
 
         // The rest of the route goes below the last page that shows its step of the target. That page is taken before
-        // anything is waited for: a newer navigation can replace it while the rules are asked
-        var kept = chain[Math.Max(changed - 1, 0)];
-        var keptRoute = kept.Route;
-        // The steps of the rest of the route go on from that page, also a dialog, which is opened over it
-        var reached = new ReachedPage(changed > 0 ? kept : null);
+        // anything is waited for: a newer navigation can replace it while the rules are asked. The rest goes on from it,
+        // also a dialog, which is opened over it, and every step of the rest moves on to the page that the step shows
+        var reached = new ReachedPage(changed > 0 ? chain[changed - 1] : null);
 
         ValueTask<NavigationResponse> Retry() => root.NavigateToAsync(initiator, target, historyMode, NavigationMode.Refresh);
         NavigationFailedResponse Failed(string error)
@@ -944,9 +942,9 @@ public static class NavigatorExtensions
                     : Failed(reason);
             }
 
-            // A newer navigation can have replaced the page that the move keeps, and then nothing of the target goes
-            // over the newer page, and nothing is emptied for it
-            bool IsReplaced() => changed > 0 && !kept.IsShowing(keptRoute);
+            // A newer navigation can have replaced the page that the move has reached, at first the one that it keeps,
+            // and then nothing of the target goes over the newer page, and nothing is emptied for it
+            bool IsReplaced() => !reached.IsShown(isStartedOnScreen: true);
 
             // A page that the target does not have must not stay, or the history would show another page than the
             // screen

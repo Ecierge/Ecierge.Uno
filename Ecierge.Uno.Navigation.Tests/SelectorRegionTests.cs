@@ -926,6 +926,29 @@ public class SelectorRegionTests
         Assert.AreEqual(newer, host.Root.ActualRoute.ToPath(), "Expected neither a page nor a dialog of the move over the newer page.");
     }
 
+    [TestMethod]
+    public async Task A_move_whose_page_another_item_replaces_while_the_emptying_of_the_page_waits_must_keep_what_the_page_showed()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical/Leased");
+        await SelectorOf(host).NavigateRouteAsync(this, "Digital/Website");
+        var queue = new TaskCompletionSource();
+        // The emptying of what the page of the target showed when it was hidden is the first work of the thread
+        host.Services.GetRequiredService<ImmediateDispatcher>().HoldNextAction = queue.Task;
+        // Without the default item, so that the target ends above the pages of the items
+        var moving = host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical").Take(2)).AsTask();
+        await SelectorOf(host).SelectByUserAsync("Digital");
+
+        queue.SetResult();
+        var response = await moving;
+        var shownAfter = host.Root.ActualRoute.ToPath();
+        await SelectorOf(host).SelectByUserAsync("Physical");
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the move whose page was replaced to be given up.");
+        Assert.AreEqual("Form/Digital/Website", shownAfter, "Expected the page of the newer selection.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected the page that was left to keep what it showed.");
+    }
+
     /// <summary>
     /// Opens Form/Report/1/Details and then another item, so that the page of Report is hidden with the pages that it
     /// showed for the value 1.
