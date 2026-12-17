@@ -316,6 +316,23 @@ public class NavigationDataMapTests
         Assert.AreEqual("b2", room.BuildingId, "Expected the building of the page below the dialog.");
     }
 
+    [TestMethod]
+    public async Task A_building_that_is_given_to_a_dialog_must_win_also_after_a_page_is_added_to_the_route()
+    {
+        using var host = CreateRoomHost([], inShell: true);
+        await host.Root.NavigateRouteAsync(this, "Shell/Building/b1");
+        var shell = host.Root.ChildNavigator!;
+        await shell.NavigateRouteAsync(this, "Building/b2");
+        var photos = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["EditRoom"].DataSegment!["Photos"];
+        var route = shell.ParseRoute("!EditRoom/r1", DataWith(host.Root.Route.Data[Name])).Add(photos);
+
+        var response = await shell.NavigateRouteAsync(this, route);
+        var room = await ((NavigationEntity<Room>)host.Root.ActualRoute.Data[RoomName]).GetAsync();
+
+        Assert.IsTrue(response.Success, "Expected the dialog to open with its page.");
+        Assert.AreEqual("b1", room.BuildingId, "Expected the building that is given and not the one that is shown.");
+    }
+
     /// <summary>How a caller gives a building to the dialog that edits a room.</summary>
     public enum GivenTo
     {

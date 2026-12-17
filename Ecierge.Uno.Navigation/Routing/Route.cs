@@ -115,10 +115,11 @@ public record Route
     /// <summary>
     /// Gets the data that the caller gave when the route was read from a text or built from a segment, without what
     /// the data segments of the route write. The route that a navigator shows keeps it for the history, and the one
-    /// of a page inside a dialog keeps what the dialog got; it is empty for any other route. <see cref="Data"/> also
-    /// holds what the route took from the pages above it, and a dialog replaces that with what the pages that it is
-    /// opened over hold. A dialog gets what the caller gave over both, also when the route holds another value under
-    /// its name by then.
+    /// of a page inside a dialog keeps what the dialog got. A route that is made from another one, as
+    /// <see cref="Join"/> or <see cref="Take"/> make it, keeps it too; it is empty for any other route.
+    /// <see cref="Data"/> also holds what the route took from the pages above it, and a dialog replaces that with what
+    /// the pages that it is opened over hold. A dialog gets what the caller gave over both, also when the route holds
+    /// another value under its name by then.
     /// </summary>
     internal INavigationData Given { get; init; } = NavigationData.Empty;
 
@@ -306,7 +307,7 @@ public record Route
         if (count < 0 || count >= Segments.Length) return this;
         var dataToRemove =
             Segments.Skip(count).OfType<DataSegmentInstance>().Select(segmentInstance => segmentInstance.DataSegment.Name);
-        return new(Segments.Take(count).ToImmutableArray(), Data.RemoveRange(dataToRemove));
+        return Remade(Segments.Take(count).ToImmutableArray(), Data.RemoveRange(dataToRemove));
     }
 
     /// <summary>
@@ -319,7 +320,7 @@ public record Route
         var index = Segments.IndexOf(segment);
         if (index == -1) return this;
         var segments = Segments.Skip(index).ToImmutableArray();
-        return new(segments, Data);
+        return Remade(segments, Data);
     }
 
     /// <summary>
@@ -370,7 +371,7 @@ public record Route
         bool isNested = (segment is DialogSegment) || (Segments.LastOrDefault()?.Segment.Nested.Contains(segment) ?? true);
         if (!isNested) throw new InvalidOperationException("Segment is not nested.");
         var data = navigationData is null ? Data : Data.Union(navigationData);
-        return new(Segments.Add(CreateInstance(segment)), data);
+        return Remade(Segments.Add(CreateInstance(segment)), data);
     }
 
     /// <summary>
@@ -399,7 +400,7 @@ public record Route
             merged = merged.Add(segment.Name, data);
         }
 
-        return new(segments, merged);
+        return Remade(segments, merged);
     }
 
     /// <summary>
@@ -412,7 +413,7 @@ public record Route
     {
         bool isNested = Segments.LastOrDefault()?.Segment.Nested.Contains(route.Segments.FirstOrDefault()?.Segment) ?? true;
         if (!isNested) throw new InvalidOperationException("Segment is not nested.");
-        return new(Segments.AddRange(route.Segments), Data.Union(route.Data));
+        return new(Segments.AddRange(route.Segments), Data.Union(route.Data)) { Given = Given.Union(route.Given) };
     }
 
     /// <summary>
@@ -427,7 +428,7 @@ public record Route
         bool isNested = baseSegments.LastOrDefault()?.Segment.Nested.Contains(segment) ?? true;
         if (!isNested) throw new InvalidOperationException("Segment is not nested.");
         baseSegments.Add(CreateInstance(segment));
-        return new(baseSegments.ToImmutableArray(), Data);
+        return Remade(baseSegments.ToImmutableArray(), Data);
     }
 
     /// <summary>
@@ -446,8 +447,12 @@ public record Route
 
         baseSegments.Add(CreateInstance(segment.ParentNameSegment));
         baseSegments.Add(new DataSegmentInstance(segment, primitive, data));
-        return new(baseSegments.ToImmutableArray(), Data);
+        return Remade(baseSegments.ToImmutableArray(), Data);
     }
+
+    // A route with other steps and data that is made from this one keeps what the caller gave
+    private Route Remade(ImmutableArray<RouteSegmentInstance> segments, INavigationData data)
+     => new(segments, data) { Given = Given };
 
     /// <summary>
     /// Gets the last step that is a named or dialog segment, or the named segment of the data segment that the route
