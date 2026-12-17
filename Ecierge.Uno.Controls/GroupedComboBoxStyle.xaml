@@ -218,6 +218,7 @@
                                     Foreground="{TemplateBinding PlaceholderForeground}"
                                     IsHitTestVisible="False">
                     <TextBlock x:Name="PlaceholderTextBlock"
+                               Padding="{ThemeResource ComboBoxPadding}"
                                Foreground="{TemplateBinding PlaceholderForeground}"
                                Text="{TemplateBinding PlaceholderText}" />
                   </ContentPresenter>
