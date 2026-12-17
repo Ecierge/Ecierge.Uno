@@ -154,7 +154,7 @@ public class NavigationDataMapTests
                         .. inShell ? [new NameSegment("Shell", v[typeof(PageView)], nested: [.. inTheShell])] : pages,
                         new DialogSegment("EditRoom", v[typeof(PageView)], new DataSegment(RoomName, d[typeof(Room)], true, new NameSegment("Photos", v[typeof(PageView)]))),
                         new DialogSegment("EditBuilding", v[typeof(PageView)], new DataSegment(Name, d[typeof(Building)])),
-                        new DialogSegment("Note", v[typeof(PageView)], new DataSegment("NoteInfo", d[typeof(Room)]))
+                        new DialogSegment("Note", v[typeof(PageView)], new DataSegment("NoteInfo", d[typeof(Room)], true, new NameSegment("Line", v[typeof(PageView)], new DataSegment("LineInfo", d[typeof(Room)]))))
                     ];
                 });
             },
@@ -884,6 +884,24 @@ public class NavigationDataMapTests
 
         Assert.AreEqual(isShared, ReferenceEquals(before.Route.Data[RoomName], route.Data[RoomName]), "Expected the handle of the room to be shared only inside the same city.");
         Assert.AreEqual(city, (await building.GetAsync()).CityId, "Expected the room to be looked for in the building of the city that the parent was made in.");
+    }
+
+    [TestMethod]
+    [DataRow("b1", true, DisplayName = "a note over the same building")]
+    [DataRow("b2", false, DisplayName = "a note over another building")]
+    public void A_handle_inside_a_dialog_must_be_shared_only_under_a_parent_that_was_made_over_the_same_page(string buildingId, bool isShared)
+    {
+        using var host = CreateRoomHost([]);
+        Assert.IsTrue(host.Root.TryResolveRoute("Building/b1/!Note/r1/Line/l1", null, out var before, out _), "Expected the route to be read.");
+        Assert.IsTrue(host.Root.TryResolveRoute($"Building/{buildingId}/!Note/r1", null, out var other, out _), "Expected the route to be read.");
+        // Only the handle of the note tells the building
+        var given = NavigationData.Empty.Add("NoteInfo", other.Route.Data["NoteInfo"]).Add("LineInfo", before.Route.Data["LineInfo"]);
+
+        Assert.IsTrue(host.Root.TryResolveRoute("!Note/r1/Line/l1", given, out var route, out _), "Expected the route to be read.");
+        var line = (IRouteBoundEntity)route.Route.Data["LineInfo"];
+
+        Assert.AreEqual(isShared, ReferenceEquals(before.Route.Data["LineInfo"], line), "Expected the handle of the line to be shared only inside the same note.");
+        if (!isShared) Assert.AreSame(given["NoteInfo"], line.Context!["NoteInfo"], "Expected the line to be looked for in the note that is given.");
     }
 
     [TestMethod]
