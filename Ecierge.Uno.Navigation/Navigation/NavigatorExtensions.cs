@@ -386,8 +386,9 @@ public static class NavigatorExtensions
     /// <para>
     /// Going back or forward before the navigation ends gives it up: it creates no more pages, and the response is a
     /// <see cref="NavigationSupersededResponse"/>. So does a newer navigation that replaces the page that the route
-    /// has reached, which before the first step is the page around the region that it starts in, or, for a navigation
-    /// that is started on the screen, takes the region that it has reached off the screen.
+    /// has reached, which before the first step is the page around the region that it starts in, or the page that its
+    /// dialog is requested over, or, for a navigation that is started on the screen, takes the region that it has
+    /// reached off the screen.
     /// </para>
     /// </remarks>
     /// <param name="navigator">The navigator that navigates the first segment.</param>
@@ -414,9 +415,10 @@ public static class NavigatorExtensions
         navigator = navigator ?? throw new ArgumentNullException(nameof(navigator));
         route = route ?? throw new ArgumentNullException(nameof(route));
 
-        // Taken before anything is waited for: the page around the region can get another value while the first step
-        // waits, and the region stays
-        var reached = new ReachedPage(navigator.Parent);
+        // Taken before anything is waited for. A dialog is opened over the page that the region shows, unless the region
+        // is about to show another one, as when a new page asks for a dialog while it is created. A page is shown inside
+        // the page around the region, which can get another value while the first step waits, and the region stays
+        var reached = new ReachedPage(route.Segments is [{ IsDialog: true }, ..] && !navigator.IsNavigating ? navigator : navigator.Parent);
         return await navigator.RunAsNavigationAsync(
             historyMode,
             mode,
@@ -947,6 +949,9 @@ public static class NavigatorExtensions
             return emptied is not null && !extra!.ActualRoute.WithoutDialog().IsSameLocationAs(emptied);
         }
 
+        // The steps of the rest of the route go on from the last page that stays, also a dialog, which is opened over it
+        var reached = new ReachedPage(changed > 0 ? chain[changed - 1] : null);
+
         ValueTask<NavigationResponse> Retry() => root.NavigateToAsync(initiator, target, historyMode, NavigationMode.Refresh);
         NavigationFailedResponse Failed(string error)
          => new(root.ActualRoute, root) { Mode = mode, Errors = [error], RequestedRoute = target, Retry = Retry };
@@ -1056,7 +1061,7 @@ public static class NavigatorExtensions
                 // What the caller gave a dialog stays over what the pages that stay hold, as when the dialog was opened,
                 // so the handles that were made with it are kept. Pages that are shown again keep their own values
                 if (tail is [{ IsDialog: true }, ..]) data = data.Union(target.Given);
-                var rest = await NavigateSegmentsAsync(navigation, current, initiator, new Routing.Route(tail, data) { Given = target.Given }, historyMode, mode, new ReachedPage(current.Parent));
+                var rest = await NavigateSegmentsAsync(navigation, current, initiator, new Routing.Route(tail, data) { Given = target.Given }, historyMode, mode, reached);
                 if (!rest.Success) return rest;
 
                 return await EmptyKeptAsync(target.Segments.Length) ?? rest;

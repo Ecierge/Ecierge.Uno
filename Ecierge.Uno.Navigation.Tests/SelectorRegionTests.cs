@@ -1190,6 +1190,34 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
+    [DataRow(true, "Edit", DisplayName = "a move to a dialog of the page")]
+    [DataRow(false, "Note", DisplayName = "a dialog that is requested through the selector")]
+    public async Task A_dialog_whose_page_another_item_replaces_while_the_rules_of_the_dialog_are_asked_must_not_be_opened(
+        bool isMove,
+        string dialog
+    )
+    {
+        var rules = new TaskCompletionSource<bool>();
+        using var host = CreateHost(rules: new GatedAuthorizationService(asked => asked.ToPath().EndsWith($"!{dialog}") ? rules.Task : null));
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        var opening = isMove
+            ? host.Root.NavigateToAsync(this, host.Root.ParseRoute($"Form/Physical/!{dialog}")).AsTask()
+            : SelectorOf(host).NavigateRouteAsync(this, $"!{dialog}").AsTask();
+        var newer = await SelectorOf(host).SelectByUserAsync("Mechanical");
+
+        rules.SetResult(true);
+        var response = await opening;
+
+        Assert.IsTrue(newer.Success, "Expected the newer selection to show its page.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the dialog of the page that was replaced to be given up.");
+        Assert.DoesNotContain(step => step.Request.RouteSegment.Name == dialog, host.Plan.Navigated, "Expected no dialog over the new page.");
+        Assert.AreEqual("Form/Mechanical", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
+        Assert.AreEqual("Form/Mechanical", host.Root.Journal.Current!.Path, "Expected the history to have it.");
+    }
+
+    [TestMethod]
     public async Task A_page_that_another_item_replaces_while_the_step_below_it_waits_for_the_thread_must_not_get_the_step()
     {
         var queue = new TaskCompletionSource();
