@@ -1160,6 +1160,36 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
+    [DataRow("Form/Report/1", DisplayName = "a region that shows nothing yet")]
+    [DataRow("Form/Report/1/Details", DisplayName = "a region that is emptied for the new value")]
+    public async Task A_navigation_in_a_page_that_gets_another_value_while_its_rules_are_asked_must_be_given_up(string shown)
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var isHeld = false;
+        using var host = CreateHost(rules: new GatedAuthorizationService(asked => isHeld && asked.ToPath().EndsWith("Details") ? rules.Task : null));
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Report" => typeof(FakeNavigator),
+            _ => null
+        };
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, shown);
+        var region = (FakeNavigator)SelectorOf(host).ChildNavigator!;
+        isHeld = true;
+        var navigating = region.NavigateRouteAsync(this, "Details").AsTask();
+        var newer = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2"));
+
+        rules.SetResult(true);
+        var response = await navigating;
+
+        Assert.IsTrue(newer.Success, "Expected the page of the new value to be shown.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation in the page of the value before to be given up.");
+        Assert.IsNull(region.NavigatedName, "Expected no page of the value before to be created in the region.");
+        Assert.AreEqual("Form/Report/2", SelectorOf(host).Route.ToPath(), "Expected the page of the new value to stay.");
+    }
+
+    [TestMethod]
     public async Task A_page_that_another_item_replaces_while_the_step_below_it_waits_for_the_thread_must_not_get_the_step()
     {
         var queue = new TaskCompletionSource();
