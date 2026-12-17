@@ -1104,6 +1104,32 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
+    public async Task A_navigation_whose_page_an_outer_selector_hides_while_the_start_is_announced_must_be_given_up()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical/Leased");
+        // The region inside the page of Leased, which two regions are around: the one of Physical, which does not change
+        // when the selector of Form hides the page of Physical, and the selector itself
+        var leased = (FakeSelectorNavigator)SelectorOf(host).ChildNavigator!.ChildNavigator!;
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        var queue = new TaskCompletionSource();
+        // The start of the navigation is announced on the thread of the user interface, which is busy
+        dispatcher.HasThreadAccess = false;
+        dispatcher.HoldNextAction = queue.Task;
+        var navigating = leased.NavigateRouteAsync(this, "Contract").AsTask();
+        dispatcher.HasThreadAccess = true;
+
+        var newer = await SelectorOf(host).SelectByUserAsync("Digital");
+        queue.SetResult();
+        var response = await navigating.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(newer.Success, "Expected the newer selection to show its page.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation that was started on the screen to be given up when its page is hidden.");
+        Assert.AreEqual(string.Empty, leased.Selected, "Expected the hidden page to show nothing new.");
+        Assert.AreEqual("Form/Digital/Domain", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
+    }
+
+    [TestMethod]
     [DataRow("Physical/!Edit", "!Edit", DisplayName = "a dialog")]
     [DataRow("Physical/Leased", "Leased", DisplayName = "a page")]
     public async Task A_step_below_a_page_that_another_item_replaces_while_the_rules_of_the_step_are_asked_must_be_given_up(string route, string last)

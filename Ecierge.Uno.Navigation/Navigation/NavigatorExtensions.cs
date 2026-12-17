@@ -419,10 +419,14 @@ public static class NavigatorExtensions
         // is about to show another one, as when a new page asks for a dialog while it is created. A page is shown inside
         // the page around the region, which can get another value while the first step waits, and the region stays
         var reached = new ReachedPage(route.Segments is [{ IsDialog: true }, ..] && !navigator.IsNavigating ? navigator : navigator.Parent);
+        // A navigation that is started in a page that is hidden or covered by a dialog goes on there. One that is started
+        // on the screen is left when the region that it has reached is not on the screen any more. Asked with the page,
+        // not after the start is announced: a selector can hide the page meanwhile, and the page around the region stays
+        var isStartedOnScreen = navigator.IsOnScreen;
         return await navigator.RunAsNavigationAsync(
             historyMode,
             mode,
-            navigation => NavigateSegmentsAsync(navigation, navigator, initiator, route, historyMode, mode, reached),
+            navigation => NavigateSegmentsAsync(navigation, navigator, initiator, route, historyMode, mode, reached, isStartedOnScreen),
             announced: route
         );
     }
@@ -509,6 +513,8 @@ public static class NavigatorExtensions
     /// <summary>
     /// Navigates the segments of the route one after another, each through the navigator of its own region.
     /// <paramref name="reached"/> is the page that the first step goes on from; it moves on with every step.
+    /// <paramref name="isStartedOnScreen"/> tells whether the region of <paramref name="navigator"/> was on the screen
+    /// when the navigation was started.
     /// </summary>
     /// <exception cref="NotSupportedException">A segment of the route is of a kind that is not known.</exception>
     private static async ValueTask<NavigationResponse> NavigateSegmentsAsync(
@@ -518,7 +524,8 @@ public static class NavigatorExtensions
         Routing.Route route,
         HistoryMode historyMode,
         NavigationMode mode,
-        ReachedPage reached
+        ReachedPage reached,
+        bool isStartedOnScreen
     )
     {
         // What the routes above hold is shared with this route: the handle of a building is the same for all its pages
@@ -550,9 +557,6 @@ public static class NavigatorExtensions
         }
 
         var currentNavigator = navigator;
-        // A navigation that is started in a page that is hidden or covered by a dialog goes on there. One that is
-        // started on the screen is left when the region that it has reached is not on the screen any more
-        var isStartedOnScreen = navigator.IsOnScreen;
         // The navigator of the dialog that this navigation opened
         Navigator? dialog = null;
         // The user closed the dialog before the page inside it was shown. Nothing failed: the page below it is shown
@@ -1061,7 +1065,8 @@ public static class NavigatorExtensions
                 // What the caller gave a dialog stays over what the pages that stay hold, as when the dialog was opened,
                 // so the handles that were made with it are kept. Pages that are shown again keep their own values
                 if (tail is [{ IsDialog: true }, ..]) data = data.Union(target.Given);
-                var rest = await NavigateSegmentsAsync(navigation, current, initiator, new Routing.Route(tail, data) { Given = target.Given }, historyMode, mode, reached);
+                // A move shows its route on the screen, from the page that it keeps
+                var rest = await NavigateSegmentsAsync(navigation, current, initiator, new Routing.Route(tail, data) { Given = target.Given }, historyMode, mode, reached, isStartedOnScreen: true);
                 if (!rest.Success) return rest;
 
                 return await EmptyKeptAsync(target.Segments.Length) ?? rest;
@@ -1498,7 +1503,7 @@ public static class NavigatorExtensions
         var reached = new ReachedPage(selector.Parent);
         return selector.RunAsNavigationAsync(historyMode, mode, async navigation =>
         {
-            var response = await NavigateSegmentsAsync(navigation, selector, initiator, item, historyMode, mode, reached);
+            var response = await NavigateSegmentsAsync(navigation, selector, initiator, item, historyMode, mode, reached, isStartedOnScreen);
             if (!response.Success || DefaultPagesBelow(segment, selector) is not { } defaultPages) return response;
 
             if (await selector.WaitForChildNavigatorAsync(shown, isStartedOnScreen, navigation.Superseded) is not { } content)
@@ -1522,7 +1527,7 @@ public static class NavigatorExtensions
             if (selector.Route.IsPrefixOf(content.Route) && content.Route.Segments.Length > selector.Route.Segments.Length)
                 return response with { Route = selector.ActualRoute };
 
-            return await NavigateSegmentsAsync(navigation, content, initiator, defaultPages, historyMode, mode, reached);
+            return await NavigateSegmentsAsync(navigation, content, initiator, defaultPages, historyMode, mode, reached, isStartedOnScreen);
         }, announced: item);
     }
 
