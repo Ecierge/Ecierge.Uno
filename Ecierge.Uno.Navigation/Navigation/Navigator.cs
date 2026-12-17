@@ -249,21 +249,14 @@ public abstract class Navigator
     /// Gets the newest navigation of the region that has started, or <see langword="null"/> if none has. While a page is
     /// created it is the navigation that creates it, unless a newer one has started meanwhile.
     /// </summary>
-    internal NavigationAttempts.Attempt? LatestAttempt => attempts.Latest;
+    internal long LatestAttempt => attempts.Latest;
 
     /// <summary>
-    /// Tells whether the region does not show the page of a navigation any more, or will not show it.
+    /// Tells whether the region shows the page of a newer navigation, or was emptied, after the navigation started.
     /// </summary>
-    /// <param name="attempt">The navigation, as <see cref="LatestAttempt"/> gave it.</param>
-    /// <returns><see langword="true"/> if the region has something else instead of the page of the navigation.</returns>
-    internal bool IsPageLost(NavigationAttempts.Attempt attempt) => attempts.IsPageLost(attempt);
-
-    /// <summary>
-    /// Tells whether the region has taken a page back because its view was not loaded.
-    /// </summary>
-    /// <param name="shownPage">The number that the region gave the page (see <see cref="ShownPage"/>).</param>
-    /// <returns><see langword="true"/> if the page was taken back.</returns>
-    internal bool IsTakenBack(long shownPage) => attempts.IsTakenBack(shownPage);
+    /// <param name="attempt">The number of the navigation, as <see cref="LatestAttempt"/> gave it.</param>
+    /// <returns><see langword="true"/> if the page of the navigation can not be shown any more.</returns>
+    internal bool IsOvertakenSince(long attempt) => attempts.IsOvertaken(attempt);
 
     /// <summary>
     /// Gets the route of the innermost navigator, which is the route that is shown.
