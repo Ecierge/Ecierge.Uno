@@ -558,7 +558,8 @@ internal static class RouteExtensions
 
     /// <summary>
     /// Adds the values above the parents that the data holds handles of, as these handles were made with them, where
-    /// the data has none of its own. Two handles of one value can be inside different parents.
+    /// the data has none of its own. Two handles of one value can be inside different parents, and two of a dialog can
+    /// be opened over different pages.
     /// </summary>
     /// <param name="data">The data of a route.</param>
     /// <param name="segments">The data segments of the parents, every one after the segments above it.</param>
@@ -571,7 +572,8 @@ internal static class RouteExtensions
             if (!data.TryGetValue(segment.Name, out var value) || value is not IRouteBoundEntity { Context: { } made })
                 continue;
 
-            foreach (var above in DataSegmentsAbove(segment))
+            // What a parent inside a dialog is opened over is around it too
+            foreach (var above in DataSegmentsAbove(segment).Concat(DataSegmentsOfPagesUnderDialog(segment)))
             {
                 if (!data.ContainsKey(above.Name) && made.TryGetValue(above.Name, out var captured))
                     data = data.Add(above.Name, captured);
