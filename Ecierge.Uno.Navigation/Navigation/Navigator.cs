@@ -230,19 +230,12 @@ public abstract class Navigator
     /// Gets a value that tells whether the navigator is creating or selecting a page that the region does not record
     /// yet, so that its <see cref="Route"/> is still that of the page before.
     /// </summary>
-    internal bool IsNavigating => CreatingAttempt is not null;
-
-    /// <summary>
-    /// Gets the newest navigation of the region whose page is being created or selected, or <see langword="null"/> if none
-    /// is.
-    /// </summary>
-    internal NavigationAttempts.Attempt? CreatingAttempt => attempts.Pending;
+    internal bool IsNavigating => attempts.HasPending;
 
     /// <summary>
     /// Gets the number of the page that the region records as shown. A navigation that shows a page gives the region
     /// the next number, also when the page has the route of the one before, as a view that a navigator creates for every
-    /// navigation does; a navigation that finds its page shown already leaves it as it is, unless the page gets another
-    /// value.
+    /// navigation does; a navigation that finds its page shown already leaves it as it is.
     /// </summary>
     internal long ShownPage => attempts.Shown;
 
@@ -480,8 +473,10 @@ public abstract class Navigator
         }
         if (result.Success)
         {
-            // The page that the region records now, which a newer navigation may replace while the view loads
+            // The page that the region records now, which a newer navigation may replace while the view loads. The caller
+            // goes on from this page, so it gets the number of the page, not the one that the region has by then
             var shown = attempts.Shown;
+            result = result with { ShownPage = shown };
 
             // If it is data requests save new request with data load task
             request = result.Request;
@@ -910,13 +905,17 @@ public abstract class Navigator
     /// navigation has replaced its page.
     /// </summary>
     /// <param name="route">The route from the root to the page of this region.</param>
+    /// <param name="shownPage">
+    /// The number that the region gave the page (see <see cref="ShownPage"/>). A navigator that creates a view for every
+    /// navigation can replace the page with a view of its own at the same route, so the route does not tell the page.
+    /// </param>
     /// <param name="isStartedOnScreen">
     /// Whether the navigation that asks was started on the screen, so that the region must be on it still (see
     /// <see cref="IsOnScreen"/>). A navigation that was started in a hidden or covered page goes on there.
     /// </param>
     /// <returns><see langword="true"/> if the page of the route is shown.</returns>
-    internal bool IsShowing(Routing.Route route, bool isStartedOnScreen = true)
-     => route.IsPrefixOf(Route) && (!isStartedOnScreen || IsOnScreen);
+    internal bool IsShowing(Routing.Route route, long shownPage, bool isStartedOnScreen = true)
+     => ShownPage == shownPage && route.IsPrefixOf(Route) && (!isStartedOnScreen || IsOnScreen);
 
     /// <summary>
     /// Gets a value that tells whether the region is on the screen: every region around it has the next one as its
@@ -941,6 +940,7 @@ public abstract class Navigator
     /// of a selector is laid out only after its item was selected, so the region can come later than the page.
     /// </summary>
     /// <param name="shown">The route from the root to the page of this region.</param>
+    /// <param name="shownPage">The number that the region gave the page (see <see cref="ShownPage"/>).</param>
     /// <param name="isStartedOnScreen">
     /// Whether the navigation that waits was started on the screen, so that the wait ends also when the region leaves it
     /// (see <see cref="IsShowing"/>).
@@ -948,10 +948,10 @@ public abstract class Navigator
     /// <param name="superseded">Ends the wait when the navigation is given up.</param>
     /// <returns>
     /// The navigator of the region, or <see langword="null"/> if the page has attached none in
-    /// <see cref="NavigationOptions.RegionTimeout"/>, another page has replaced it, the region was emptied, a dialog was
-    /// opened over the page or the navigation was given up.
+    /// <see cref="NavigationOptions.RegionTimeout"/>, another page has replaced it, also with a view at the same route,
+    /// the region was emptied, a dialog was opened over the page or the navigation was given up.
     /// </returns>
-    internal async ValueTask<Navigator?> WaitForChildNavigatorAsync(Routing.Route shown, bool isStartedOnScreen, CancellationToken superseded)
+    internal async ValueTask<Navigator?> WaitForChildNavigatorAsync(Routing.Route shown, long shownPage, bool isStartedOnScreen, CancellationToken superseded)
     {
         if (ChildNavigator is null)
         {
@@ -963,7 +963,7 @@ public abstract class Navigator
             }
             void OnShownPageChanged(object? sender, EventArgs e)
             {
-                if (!IsShowing(shown, isStartedOnScreen)) ended.TrySetResult();
+                if (!IsShowing(shown, shownPage, isStartedOnScreen)) ended.TrySetResult();
             }
 
             ChildNavigatorChanged += OnChildNavigatorChanged;
@@ -971,7 +971,7 @@ public abstract class Navigator
             try
             {
                 // A page that was replaced already is not waited for: nothing may announce it again
-                if (ChildNavigator is null && IsShowing(shown, isStartedOnScreen))
+                if (ChildNavigator is null && IsShowing(shown, shownPage, isStartedOnScreen))
                 {
                     var timeout = ServiceProvider.GetRequiredService<IOptions<NavigationOptions>>().Value.RegionTimeout;
                     var timeProvider = ServiceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
@@ -986,7 +986,7 @@ public abstract class Navigator
                 for (var current = this; current is not null; current = current.Parent) current.ShownPageChanged -= OnShownPageChanged;
             }
 
-            if (!IsShowing(shown, isStartedOnScreen)) return null;
+            if (!IsShowing(shown, shownPage, isStartedOnScreen)) return null;
         }
 
         // A region that was attached already can be the one of a page that replaced the page of the caller, and a dialog

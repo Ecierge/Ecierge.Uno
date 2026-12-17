@@ -341,6 +341,47 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
+    public async Task A_page_that_a_newer_navigation_shows_again_while_its_region_is_waited_for_must_give_the_navigation_up()
+    {
+        using var host = CreateHost();
+        // The view of the page Form attaches its region only when the test says so, as a view that is laid out late
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => null,
+            _ => segment.Nested.Length > 0 ? typeof(FakeSelectorNavigator) : null
+        };
+        var form = host.Root.Region.Segment.Nested.Single(segment => segment.Name == "Form");
+        var pending = host.Root.NavigateRouteAsync(this, "Form/Physical/Leased").AsTask();
+
+        // A navigator that creates a view for every navigation shows the page again with a view of its own
+        var newer = await host.Root.NavigateRouteAsync(this, host.Root.ParseRoute("Form").Take(1));
+        host.Root.Region.Scope.CreateScope(host.Root, form, typeof(FakeSelectorNavigator));
+        var response = await pending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(newer.Success, "Expected the newer navigation to show the page.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation that waited for the region of the view before to be given up.");
+        Assert.AreEqual(string.Empty, SelectorOf(host).Selected, "Expected no page of the route in the region of the new view.");
+        Assert.AreEqual("Form", host.Root.ActualRoute.ToPath(), "Expected the route of the newer navigation to stay.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_that_finds_the_item_selected_already_while_its_region_is_waited_for_must_not_give_the_navigation_up()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        var pending = host.Root.NavigateRouteAsync(this, "Form/Physical/Leased").AsTask();
+
+        // The page of the item is shown already, so this navigation changes nothing and the page stays the one that is waited for
+        var selected = await SelectAsync(SelectorOf(host), "Physical");
+        SelectorOf(host).AttachRegion("Physical");
+        var response = await pending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(selected.Success, "Expected the item to be selected.");
+        Assert.IsTrue(response.Success, "Expected the rest of the route to be shown in the region of the page that stays.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected the whole route to be shown.");
+    }
+
+    [TestMethod]
     public async Task A_route_below_a_page_that_is_shown_must_wait_for_the_region_of_the_page()
     {
         using var host = CreateHost();
@@ -363,9 +404,10 @@ public class SelectorRegionTests
         await host.Root.NavigateRouteAsync(this, "Form/Physical");
         var selector = SelectorOf(host);
         var shown = selector.Route;
+        var shownPage = selector.ShownPage;
         await selector.NavigateRouteAsync(this, "Digital/Website");
 
-        var region = await selector.WaitForChildNavigatorAsync(shown, isStartedOnScreen: true, CancellationToken.None);
+        var region = await selector.WaitForChildNavigatorAsync(shown, shownPage, isStartedOnScreen: true, CancellationToken.None);
 
         Assert.IsNull(region, "Expected the region of the new page to be left alone.");
     }
@@ -377,10 +419,11 @@ public class SelectorRegionTests
         await host.Root.NavigateRouteAsync(this, "Form/Physical");
         var selector = SelectorOf(host);
         var shown = selector.Route;
+        var shownPage = selector.ShownPage;
         // The page of this item has no region, so nothing is announced after it is shown
         await SelectAsync(selector, "Mechanical");
 
-        var wait = selector.WaitForChildNavigatorAsync(shown, isStartedOnScreen: true, CancellationToken.None).AsTask();
+        var wait = selector.WaitForChildNavigatorAsync(shown, shownPage, isStartedOnScreen: true, CancellationToken.None).AsTask();
 
         Assert.IsTrue(wait.IsCompleted, "Expected nobody to wait for the region of a page that is gone.");
         Assert.IsNull(await wait, "Expected no region.");
@@ -393,7 +436,7 @@ public class SelectorRegionTests
         await host.Root.NavigateRouteAsync(this, "Form/Physical");
         var selector = SelectorOf(host);
 
-        var region = await selector.WaitForChildNavigatorAsync(selector.Route, isStartedOnScreen: true, new CancellationToken(true));
+        var region = await selector.WaitForChildNavigatorAsync(selector.Route, selector.ShownPage, isStartedOnScreen: true, new CancellationToken(true));
 
         Assert.IsNull(region, "Expected nothing to be shown for a navigation that was given up.");
     }
