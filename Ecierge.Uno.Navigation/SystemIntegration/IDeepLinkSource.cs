@@ -7,9 +7,8 @@ using System;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A platform registers its implementation: Windows and the desktop read the link from the activation of the process.
-/// A platform without a built-in source registers none, so an application for the browser, for example, registers its own
-/// implementation of this interface if it wants the address bar to open a page at startup.
+/// A platform registers its implementation: Windows and the desktop read the link from the activation of the process,
+/// and the browser reads its address bar. A platform without links registers none.
 /// </para>
 /// <para>
 /// The link is not yet a route. <see cref="DeepLinkMapper"/> turns it into the text of a route, which the application
