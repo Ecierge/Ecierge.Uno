@@ -4,6 +4,7 @@ using Ecierge.Uno.Navigation;
 using Ecierge.Uno.Navigation.Tests.Doubles;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 /// <summary>
 /// Dialogs and the history. By default an open dialog is an entry of the history, so going back closes it; with
@@ -613,6 +614,39 @@ public class NavigationDialogTests
         Assert.IsTrue(response.Success, "Expected the page and the dialog to open.");
         Assert.IsTrue(Dialog(host).IsOpen, "Expected the dialog over the page.");
         Assert.AreEqual("Building/b1/Menu/!AddAsset", host.Root.Journal.Current!.Path, "Expected the dialog to be in the location.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_a_page_asks_for_while_it_is_created_must_be_opened_over_the_page()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        using var host = NavigationTestHost.Create(
+            (views, _, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                routes.Register((v, _) => [
+                    new NameSegment("Login", v[typeof(PageView)]),
+                    new DialogSegment("Welcome", v[typeof(PageView)])
+                ]);
+            },
+            services => services.RemoveAll<IAuthorizationService>().AddSingleton<IAuthorizationService>(
+                new GatedAuthorizationService(asked => asked.ToPath() == "!Welcome" ? rules.Task : null)
+            )
+        );
+        Task<NavigationResponse>? asking = null;
+        // The view model of a page is created before the region records the page
+        host.Plan.Hold = (navigator, request) =>
+        {
+            if (request.NameSegment.Name == "Login") asking = navigator.NavigateDialogSegmentAsync(this, "Welcome").AsTask();
+            return null;
+        };
+        await host.Root.NavigateRouteAsync(this, "Login");
+
+        rules.SetResult(true);
+        var response = await asking!;
+
+        Assert.IsTrue(response.Success, "Expected the dialog to be opened.");
+        Assert.AreEqual("Login/!Welcome", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page.");
     }
 
     [TestMethod]

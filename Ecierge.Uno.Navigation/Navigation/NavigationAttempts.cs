@@ -95,6 +95,20 @@ internal sealed class NavigationAttempts
     }
 
     /// <summary>
+    /// Gets a value that tells whether a navigation that may give the region another page has not ended.
+    /// </summary>
+    public bool HasPending
+    {
+        get
+        {
+            lock (gate)
+            {
+                return pending.Count > 0;
+            }
+        }
+    }
+
+    /// <summary>
     /// Tells whether the region was given another page, or was emptied, after it recorded a page. Taking a page back
     /// because its view was not loaded does not replace it: a repeat that waited for the same view has failed too.
     /// </summary>

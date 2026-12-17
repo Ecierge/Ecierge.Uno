@@ -219,6 +219,12 @@ public abstract class Navigator
     internal object? Content { get; private set; }
 
     /// <summary>
+    /// Gets a value that tells whether the navigator is creating or selecting a page that the region does not record
+    /// yet, so that its <see cref="Route"/> is still that of the page before.
+    /// </summary>
+    internal bool IsNavigating => attempts.HasPending;
+
+    /// <summary>
     /// Gets the route of the innermost navigator, which is the route that is shown.
     /// </summary>
     public Routing.Route ActualRoute => LeafNavigator.Route;
