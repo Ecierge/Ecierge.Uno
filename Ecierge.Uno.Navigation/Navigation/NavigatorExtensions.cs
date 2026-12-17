@@ -404,7 +404,7 @@ public static class NavigatorExtensions
         try
         {
             // The retry goes to this route, so it keeps what the caller gave
-            return parent.Route.Join(route) with { Given = route.Given };
+            return parent.Route.Join(route).WithGivenBelow(parent.Route, route.Given);
         }
         catch (InvalidOperationException)
         {
@@ -488,7 +488,7 @@ public static class NavigatorExtensions
         // The route of a failure starts at the root, also when the navigation started in a region below it: the steps of
         // this route come after the same pages as in the requested route
         var pagesBefore = requested.Segments.RemoveRange(requested.Segments.Length - route.Segments.Length, route.Segments.Length);
-        Routing.Route FromRoot(Routing.Route steps) => new(pagesBefore.AddRange(steps.Segments), steps.Data);
+        Routing.Route FromRoot(Routing.Route steps) => new(pagesBefore.AddRange(steps.Segments), steps.Data) { Given = requested.Given };
         // A dialog can use the name of the data of a page for another value: the pages before the dialog get the value
         // of the page, and the dialog gets its own
         var (pagesData, dialogData) = route.SplitAtDialog(above, navigator.ServiceProvider, segmentsAbove);

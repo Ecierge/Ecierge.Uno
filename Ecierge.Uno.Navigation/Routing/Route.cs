@@ -134,6 +134,17 @@ public record Route
         : this with { Given = given.RemoveRange(Segments.OfType<DataSegmentInstance>().Select(step => step.DataSegment.Name)) };
 
     /// <summary>
+    /// Gives the route of a page below the pages of another route with what its caller gave for it. Inside a dialog the
+    /// route keeps what the caller of the dialog gave, so a page that is requested there later has no say in what the
+    /// dialog got.
+    /// </summary>
+    /// <param name="above">The route of the pages above.</param>
+    /// <param name="given">What the caller of the page gave.</param>
+    /// <returns>The route that remembers what was given.</returns>
+    internal Route WithGivenBelow(Route above, INavigationData given)
+     => this with { Given = above.Segments.Any(step => step.IsDialog) ? above.Given : given };
+
+    /// <summary>
     /// Gets the step at the index.
     /// </summary>
     /// <param name="index">The index of the step.</param>
