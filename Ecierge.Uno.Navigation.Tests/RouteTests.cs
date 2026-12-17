@@ -212,6 +212,40 @@ public class RouteTests
     }
 
     [TestMethod]
+    public void Adding_a_value_must_drop_the_value_given_under_its_name()
+    {
+        var route = Routing.Route.Empty.Add(Shell).WithGiven(NavigationData.Empty.Add("BuildingInfo", "b1").Add("Floor", 2));
+
+        var added = route.Add(BuildingData, "b2");
+
+        Assert.IsFalse(added.Given.ContainsKey("BuildingInfo"), "Expected the value that the new step writes to win over the one that was given.");
+        Assert.AreEqual(2, added.Given["Floor"], "Expected what the new step does not write to stay given.");
+    }
+
+    [TestMethod]
+    public void Replacing_the_last_step_with_a_value_must_drop_the_value_given_under_its_name()
+    {
+        var route = Routing.Route.Empty.Add(Login).WithGiven(NavigationData.Empty.Add("BuildingInfo", "b1").Add("Floor", 2));
+
+        var replaced = route.ReplaceLast(BuildingData, "b2", null);
+
+        Assert.IsFalse(replaced.Given.ContainsKey("BuildingInfo"), "Expected the value that the new step writes to win over the one that was given.");
+        Assert.AreEqual(2, replaced.Given["Floor"], "Expected what the new step does not write to stay given.");
+    }
+
+    [TestMethod]
+    public void Adding_or_replacing_with_a_page_must_keep_the_value_given_under_any_name()
+    {
+        var route = Routing.Route.Empty.Add(Shell).WithGiven(NavigationData.Empty.Add("BuildingInfo", "b1"));
+
+        var added = route.Add(Profile);
+        var replaced = route.ReplaceLast(Building);
+
+        Assert.AreEqual("b1", added.Given["BuildingInfo"], "Expected a page without a value of its own to leave what was given when it is added.");
+        Assert.AreEqual("b1", replaced.Given["BuildingInfo"], "Expected a page without a value of its own to leave what was given when it replaces a step.");
+    }
+
+    [TestMethod]
     public void StartsWithSegments_must_compare_the_whole_route_by_the_names_of_the_steps()
     {
         var route = BuildingRoute().Add(Menu);
