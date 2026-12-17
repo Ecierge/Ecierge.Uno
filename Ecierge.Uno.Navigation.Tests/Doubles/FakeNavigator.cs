@@ -142,6 +142,12 @@ internal sealed class FakeSelectorNavigator : SelectorNavigator<Microsoft.UI.Xam
 
     protected override string SelectedName => Selected;
 
+    // As a navigation view does, which reads its selected item from the control to answer
+    internal override bool KeepsContent(NavigationRequest request)
+     => Dispatcher.HasThreadAccess
+        ? base.KeepsContent(request)
+        : throw new InvalidOperationException("The control is read off the thread of the user interface.");
+
     /// <summary>Does what a selector does when the user selects the item of a segment.</summary>
     public ValueTask<NavigationResponse> SelectByUserAsync(string name)
      => this.NavigateSelectedAsync(this, Region.Segment.Nested.Single(segment => segment.Name == name));

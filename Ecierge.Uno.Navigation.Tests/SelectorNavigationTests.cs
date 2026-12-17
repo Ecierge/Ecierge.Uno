@@ -3,6 +3,8 @@ namespace Ecierge.Uno.Navigation.Tests;
 using Ecierge.Uno.Navigation;
 using Ecierge.Uno.Navigation.Tests.Doubles;
 
+using Microsoft.Extensions.DependencyInjection;
+
 /// <summary>
 /// What a selector shows when the user selects one of its items: the page of the item with its default pages, or the
 /// pages that an item which was selected before still has.
@@ -124,6 +126,23 @@ public class SelectorNavigationTests
 
         Assert.IsTrue(response.Success, "Expected the item to be shown.");
         Assert.AreEqual(isOpen, dialog.IsOpen, "Expected the dialog to stay only over the page that stays.");
+    }
+
+    [TestMethod]
+    [DataRow(false, DisplayName = "no dialog is open")]
+    [DataRow(true, DisplayName = "a dialog is open")]
+    public async Task A_route_of_the_selected_item_from_another_thread_must_not_read_the_selector_on_that_thread(bool hasDialog)
+    {
+        var (host, selector) = await OpenSelector();
+        using var _ = host;
+        await selector.SelectByUserAsync("Home");
+        if (hasDialog) await host.Root.NavigateRouteAsync(this, "!Help");
+        host.Services.GetRequiredService<ImmediateDispatcher>().HasThreadAccess = false;
+
+        var response = await selector.NavigateRouteAsync(this, "Home");
+
+        Assert.IsTrue(response.Success, "Expected the item to be shown.");
+        Assert.AreEqual(hasDialog, host.Root.LeafNavigator is FakeDialogNavigator, "Expected the dialog over the item to stay.");
     }
 
     [TestMethod]

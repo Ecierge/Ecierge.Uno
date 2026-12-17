@@ -294,11 +294,13 @@ public abstract class Navigator
             return await NavigateDialogAsync(dialogRequest);
 
         // A dialog that is open must not stay over a page that is replaced
-        if (!KeepsContent(request) && DialogsBelow() is { Count: > 0 } dialogs)
+        if (DialogsBelow() is { Count: > 0 } dialogs)
         {
-            var reason = Dispatcher.HasThreadAccess
-                ? await CloseDialogsAsync(dialogs)
-                : await Dispatcher.EnqueueAsync(() => CloseDialogsAsync(dialogs));
+            // Whether the page stays can be read from the control, so it is asked on the thread of the user interface
+            var asked = request;
+            var reason = await Dispatcher.EnqueueAsync(() => KeepsContent(asked)
+                ? new ValueTask<string?>((string?)null)
+                : CloseDialogsAsync(dialogs));
             if (reason is not null) return new NavigationResult(reason);
             if (request.Superseded.IsCancellationRequested) return SupersededResult();
         }
