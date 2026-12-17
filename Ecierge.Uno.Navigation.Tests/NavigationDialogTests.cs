@@ -125,6 +125,24 @@ public class NavigationDialogTests
     }
 
     [TestMethod]
+    [DataRow(null, DisplayName = "going back")]
+    [DataRow("Building/b1/Assets", DisplayName = "going to a route of another page")]
+    public async Task A_navigation_from_another_thread_must_close_the_dialog_on_the_thread_of_the_user_interface(string? route)
+    {
+        var (host, _) = await OpenMenuWithDialog(true);
+        using var _ = host;
+        var dialog = Dialog(host);
+        host.Services.GetRequiredService<ImmediateDispatcher>().HasThreadAccess = false;
+
+        var response = route is null
+            ? await host.Root.GoBackAsync(this)
+            : await host.Root.NavigateToAsync(this, host.Root.ParseRoute(route));
+
+        Assert.IsTrue(response.Success, "Expected the page to be shown.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog to be closed.");
+    }
+
+    [TestMethod]
     [DataRow(true, "/Login", "Login", DisplayName = "a text route from the root")]
     [DataRow(false, "Assets", "Building/b1/Assets", DisplayName = "a text route of the region of the page")]
     public async Task A_route_to_another_page_must_close_the_dialog_over_the_page(bool fromRoot, string route, string shown)
