@@ -30,7 +30,6 @@ public abstract class TestBase
         var browser = await BrowserHost.GetBrowserAsync();
         context = await browser.NewContextAsync(new BrowserNewContextOptions
         {
-            BaseURL = Constants.WebAssemblyDefaultUri.AbsoluteUri,
             // The page of the sample is taller than the default viewport, a larger one keeps the controls under test on the screen
             ViewportSize = new ViewportSize { Width = 1280, Height = 1200 },
         });
@@ -39,7 +38,8 @@ public abstract class TestBase
 
         try
         {
-            await Page.GotoAsync("/");
+            // The whole address, not a path under it: a head that is served under a sub path keeps that path
+            await Page.GotoAsync(Constants.WebAssemblyDefaultUri.AbsoluteUri);
         }
         catch (PlaywrightException ex) when (ex.Message.Contains("ERR_CONNECTION_REFUSED", StringComparison.Ordinal))
         {
@@ -59,7 +59,11 @@ public abstract class TestBase
 
         try
         {
-            await TakeScreenshotAsync("teardown");
+            // The page does not exist when the set up failed before it was created, and the screenshot would hide that failure
+            if (Page is not null)
+            {
+                await TakeScreenshotAsync("teardown");
+            }
         }
         finally
         {
