@@ -32,16 +32,45 @@ public sealed class ContentDialogNavigatorTests
     public Task Going_back_over_a_dialog_that_refuses_to_close_after_a_deferral_must_keep_the_dialog_and_its_entry()
      => CheckRefusalAsync(isDeferred: true);
 
+    [TestMethod]
+    public async Task Going_back_from_another_thread_must_close_the_dialog_on_the_thread_of_the_user_interface()
+    {
+        var (navigator, services) = await CreateRootAsync();
+        using var _ = services;
+        var dialog = await OpenDialogAsync(navigator);
+        dialog.Refuses = false;
+        dialog.IsDeferred = true;
+        bool? isDetachedOnItsThread = null;
+        navigator.LeafNavigator.Parent!.ChildNavigatorChanged += (_, _) => isDetachedOnItsThread = dialog.DispatcherQueue.HasThreadAccess;
+
+        try
+        {
+            var response = await Task.Run(() => navigator.GoBackAsync(this).AsTask()).WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.IsTrue(response.Success, "Expected the dialog to close.");
+            Assert.IsTrue(dialog.IsClosingOnItsThread, "Expected the dialog to be hidden on the thread of the user interface.");
+            Assert.IsTrue(isDetachedOnItsThread, "Expected the dialog to be detached on the thread of the user interface.");
+        }
+        finally
+        {
+            dialog.Hide();
+        }
+    }
+
+    private async Task<GuardedDialog> OpenDialogAsync(Navigator navigator)
+    {
+        var opened = await navigator.NavigateRouteAsync(this, "Page/!Guarded");
+        var dialog = navigator.LeafNavigator.Target as GuardedDialog;
+        Assert.IsTrue(opened.Success, "Expected the dialog to open.");
+        Assert.IsNotNull(dialog, "Expected the navigator of the dialog.");
+        return dialog;
+    }
+
     private async Task CheckRefusalAsync(bool isDeferred)
     {
         var (navigator, services) = await CreateRootAsync();
         using var _ = services;
-        var opened = await navigator.NavigateRouteAsync(this, "Page/!Guarded");
-        var current = navigator;
-        while (current is not null and not IDialogNavigator) current = current.ChildNavigator;
-        var dialog = current?.Target as GuardedDialog;
-        Assert.IsTrue(opened.Success, "Expected the dialog to open.");
-        Assert.IsNotNull(dialog, "Expected the navigator of the dialog.");
+        var dialog = await OpenDialogAsync(navigator);
         dialog.IsDeferred = isDeferred;
 
         try
@@ -123,8 +152,14 @@ public sealed class ContentDialogNavigatorTests
         /// </summary>
         public bool IsDeferred { get; set; }
 
+        /// <summary>
+        /// Gets a value that tells whether the last closing was started on the thread of the dialog.
+        /// </summary>
+        public bool? IsClosingOnItsThread { get; private set; }
+
         private async void OnClosing(ContentDialog sender, ContentDialogClosingEventArgs args)
         {
+            IsClosingOnItsThread = DispatcherQueue.HasThreadAccess;
             if (!IsDeferred)
             {
                 args.Cancel = Refuses;

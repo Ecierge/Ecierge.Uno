@@ -739,8 +739,9 @@ public static class NavigatorExtensions
                     Retry = Retry
                 };
 
-            // A dialog that refuses to close stays over its page, and then nothing below it changes
-            if (await Navigator.CloseDialogsAsync(dialogs) is { } reason)
+            // A dialog closes on its control, so on the thread of the user interface. One that refuses to close stays over
+            // its page, and then nothing below it changes
+            if (dialogs.Count > 0 && await root.Dispatcher.EnqueueAsync(() => Navigator.CloseDialogsAsync(dialogs)) is { } reason)
             {
                 return navigation.IsSuperseded
                     ? new NavigationSupersededResponse(target, root) { Mode = mode }

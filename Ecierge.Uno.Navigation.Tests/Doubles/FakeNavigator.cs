@@ -227,6 +227,8 @@ internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
 
     public Task<bool> CloseNavigator()
     {
+        // As a content dialog, which is hidden through its control
+        if (!Dispatcher.HasThreadAccess) throw new InvalidOperationException("The dialog is closed off the thread of the user interface.");
         if (RefusesToClose) return Task.FromResult(false);
 
         if (IsOpen) CloseCount++;
