@@ -379,7 +379,7 @@ public record Route
         bool isNested = (segment is DialogSegment) || (Segments.LastOrDefault()?.Segment.Nested.Contains(segment) ?? true);
         if (!isNested) throw new InvalidOperationException("Segment is not nested.");
         var data = navigationData is null ? Data : Data.Union(navigationData);
-        return Remade(Segments.Add(CreateInstance(segment)), data);
+        return Remade(Segments.Add(CreateInstance(segment)), data, supplied: navigationData);
     }
 
     /// <summary>
@@ -408,7 +408,7 @@ public record Route
             merged = merged.Add(segment.Name, data);
         }
 
-        return Remade(segments, merged, segment.Name);
+        return Remade(segments, merged, segment.Name, navigationData);
     }
 
     /// <summary>
@@ -465,9 +465,13 @@ public record Route
     }
 
     // A route with other steps and data that is made from this one keeps what the caller gave, except for the name that a
-    // data step that it adds writes: the value that is written in the route counts over the one that was given under the name
-    private Route Remade(ImmutableArray<RouteSegmentInstance> segments, INavigationData data, string? written = null)
-     => new(segments, data) { Given = written is null ? Given : Given.Remove(written) };
+    // data step that it adds writes: the value that is written in the route counts over the one that was given under the name.
+    // The data that the caller supplies for the new step is given as well, and counts over what was given under its names
+    private Route Remade(ImmutableArray<RouteSegmentInstance> segments, INavigationData data, string? written = null, INavigationData? supplied = null)
+    {
+        var given = supplied is null ? Given : Given.RemoveRange(supplied.Keys).Union(supplied);
+        return new(segments, data) { Given = written is null ? given : given.Remove(written) };
+    }
 
     /// <summary>
     /// Gets the last step that is a named or dialog segment, or the named segment of the data segment that the route

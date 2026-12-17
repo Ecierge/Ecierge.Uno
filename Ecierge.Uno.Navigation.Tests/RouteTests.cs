@@ -223,6 +223,26 @@ public class RouteTests
     }
 
     [TestMethod]
+    public void Adding_a_value_with_data_must_replace_the_value_given_under_the_name_of_that_data()
+    {
+        var route = Routing.Route.Empty.Add(Shell).WithGiven(NavigationData.Empty.Add("BuildingInfo", "b1").Add("Floor", 2));
+
+        var added = route.Add(BuildingData, "b2", null, NavigationData.Empty.Add("Floor", 3));
+
+        Assert.AreEqual(3, added.Given["Floor"], "Expected the data that the caller gives the step to win over what was given before.");
+        Assert.IsFalse(added.Given.ContainsKey("BuildingInfo"), "Expected the value that the new step writes to win over the one that was given.");
+    }
+
+    [TestMethod]
+    public void Adding_a_page_with_data_must_replace_the_value_given_under_the_name_of_that_data()
+    {
+        var route = Routing.Route.Empty.Add(Shell).WithGiven(NavigationData.Empty.Add("BuildingInfo", "b1"));
+
+        var added = route.Add(Profile, NavigationData.Empty.Add("BuildingInfo", "b2"));
+
+        Assert.AreEqual("b2", added.Given["BuildingInfo"], "Expected the data that the caller gives the page to win over what was given before.");
+    }
+    [TestMethod]
     public void Replacing_the_last_step_with_a_value_must_drop_the_value_given_under_its_name()
     {
         var route = Routing.Route.Empty.Add(Login).WithGiven(NavigationData.Empty.Add("BuildingInfo", "b1").Add("Floor", 2));
