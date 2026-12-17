@@ -1019,14 +1019,16 @@ public static class NavigatorExtensions
                 // The user went back or forward while the dialogs closed
                 if (navigation.IsSuperseded) return new NavigationSupersededResponse(target, root) { Mode = mode };
 
+                // Also when nothing of the target is left to show and only dialogs closed: the page that was kept can have
+                // been replaced while they closed
+                if (IsReplaced()) return new NavigationSupersededResponse(target, root) { Mode = mode };
+
                 if (tail.IsEmpty)
                 {
                     return extra is null
                         ? await EmptyKeptAsync(target.Segments.Length) ?? new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode }
                         : await EmptyAsync(extra);
                 }
-
-                if (IsReplaced()) return new NavigationSupersededResponse(target, root) { Mode = mode };
 
                 // A dialog of the target is opened over the page, not over what the page shows again below it
                 if (tail[0].IsDialog && await EmptyKeptAsync(lengthBefore) is { Success: false } notEmptied) return notEmptied;

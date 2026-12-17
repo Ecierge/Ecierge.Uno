@@ -992,6 +992,31 @@ public class SelectorRegionTests
         Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected the page that was left to keep what it showed.");
     }
 
+    [TestMethod]
+    public async Task A_move_that_only_closes_a_dialog_must_be_given_up_when_another_item_replaces_the_page_before_the_dialog_closes()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        var queue = new TaskCompletionSource();
+        // The start of the move waits for the thread of the user interface, which is busy
+        dispatcher.HasThreadAccess = false;
+        dispatcher.HoldNextAction = queue.Task;
+        // Without the default item, so that the target ends with the page that the dialog is over, and only the dialog goes
+        var moving = host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical").Take(2)).AsTask();
+        dispatcher.HasThreadAccess = true;
+
+        var newer = await SelectorOf(host).SelectByUserAsync("Digital");
+        queue.SetResult();
+        var response = await moving.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(newer.Success, "Expected the newer selection to show its page.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the move whose page was replaced to be given up.");
+        Assert.AreEqual("Form/Digital/Domain", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
+    }
+
     /// <summary>
     /// Opens Form/Report/1/Details and then another item, so that the page of Report is hidden with the pages that it
     /// showed for the value 1.
