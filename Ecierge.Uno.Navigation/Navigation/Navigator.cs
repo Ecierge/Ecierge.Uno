@@ -748,10 +748,9 @@ public abstract class Navigator
         var page = Route.Add(segment);
         // Only the page of the segment and its value come from the route: a dialog over the page, or a page inside it,
         // is not what the control shows, and its own navigator shows it
-        // The history opens a dialog again with what its caller gave, so a region inside it keeps that
         Route = shownBefore is not null && page.IsPrefixOf(shownBefore)
             ? Route.Join(PageAt(shownBefore, page.Segments.Length)).WithGivenBelow(Route, shownBefore.Given)
-            : page with { Given = Route.Given };
+            : page;
         return true;
     }
 
