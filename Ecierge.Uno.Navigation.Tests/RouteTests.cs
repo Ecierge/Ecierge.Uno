@@ -15,6 +15,8 @@ public class RouteTests
     private static readonly DataSegment BuildingData = new("BuildingInfo", null, true, Menu, Details);
     private static readonly NameSegment Building = new("Building", null, BuildingData);
     private static readonly NameSegment Login = new("Login");
+    private static readonly NameSegment Profile = new("Profile");
+    private static readonly NameSegment Shell = new("Shell", nested: [Building, Profile]);
 
     private static Routing.Route BuildingRoute(string id = "3f2a", Task? entity = null)
      => Routing.Route.Empty.Add(BuildingData, id, entity);
@@ -186,6 +188,27 @@ public class RouteTests
         var joined = first.Join(second);
 
         Assert.AreSequenceEqual(new object?[] { 2, 4 }, [joined.Given.GetValueOrDefault("Floor"), joined.Given.GetValueOrDefault("Room")], "Expected what was given for both, and for the appended route over the first one.");
+    }
+
+    [TestMethod]
+    public void Joining_a_tail_that_writes_a_value_must_drop_the_value_given_to_the_prefix()
+    {
+        var prefix = Routing.Route.Empty.Add(Shell).WithGiven(NavigationData.Empty.Add("BuildingInfo", "b1").Add("Floor", 2));
+
+        var joined = prefix.Join(BuildingRoute("b2"));
+
+        Assert.IsFalse(joined.Given.ContainsKey("BuildingInfo"), "Expected the value that the appended steps write to win over the one that was given to the prefix.");
+        Assert.AreEqual(2, joined.Given["Floor"], "Expected what the appended steps do not write to stay given.");
+    }
+
+    [TestMethod]
+    public void Joining_a_tail_that_only_adds_a_page_must_keep_the_value_given_to_the_prefix()
+    {
+        var prefix = Routing.Route.Empty.Add(Shell).WithGiven(NavigationData.Empty.Add("BuildingInfo", "b1"));
+
+        var joined = prefix.Join(Routing.Route.Empty.Add(Profile));
+
+        Assert.AreEqual("b1", joined.Given["BuildingInfo"], "Expected a page without a value of its own to leave what was given.");
     }
 
     [TestMethod]

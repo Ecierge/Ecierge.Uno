@@ -116,7 +116,8 @@ public record Route
     /// Gets the data that the caller gave when the route was read from a text or built from a segment, without what
     /// the data segments of the route write. The route that a navigator shows keeps it for the history, and the one
     /// of a page inside a dialog keeps what the dialog got. A route that is made from another one, as
-    /// <see cref="Join"/> or <see cref="Take"/> make it, keeps it too; it is empty for any other route.
+    /// <see cref="Join"/> or <see cref="Take"/> make it, keeps it too, except for a name that a data step which the new
+    /// route adds writes, as <see cref="WithGiven"/> leaves it out; it is empty for any other route.
     /// <see cref="Data"/> also holds what the route took from the pages above it, and a dialog replaces that with what
     /// the pages that it is opened over hold. A dialog gets what the caller gave over both, also when the route holds
     /// another value under its name by then.
@@ -407,13 +408,19 @@ public record Route
     /// Appends the steps of another route.
     /// </summary>
     /// <param name="route">The route to append, whose first segment must be nested in the segment of the last step.</param>
-    /// <returns>A new route with the steps and the data of both routes.</returns>
+    /// <returns>
+    /// A new route with the steps and the data of both routes. What the caller gave for this route is kept, except for a
+    /// name that a data segment of the appended route writes: the value that is written in the route counts there.
+    /// </returns>
     /// <exception cref="InvalidOperationException">The first segment is not nested in the last segment of the route.</exception>
     public Route Join(Route route)
     {
         bool isNested = Segments.LastOrDefault()?.Segment.Nested.Contains(route.Segments.FirstOrDefault()?.Segment) ?? true;
         if (!isNested) throw new InvalidOperationException("Segment is not nested.");
-        return new(Segments.AddRange(route.Segments), Data.Union(route.Data)) { Given = Given.Union(route.Given) };
+
+        // What the caller gave for the appended route stays as it is: its dialog gets it over the pages before it
+        var written = route.Segments.OfType<DataSegmentInstance>().Select(step => step.DataSegment.Name);
+        return new(Segments.AddRange(route.Segments), Data.Union(route.Data)) { Given = Given.RemoveRange(written).Union(route.Given) };
     }
 
     /// <summary>
