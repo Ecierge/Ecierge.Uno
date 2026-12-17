@@ -243,8 +243,12 @@ internal static class RouteExtensions
             if (!HoldsHandleOf(data, name, map.EntityType, step.Primitive)
                 && (HandleOf(route.Data, name, map.EntityType, step.Primitive) ?? step.KeptHandle) is { } known)
                 data = data.SetItem(name, known);
+            var held = HoldsHandleOf(data, name, map.EntityType, step.Primitive);
             var seen = data.SeenOnceBy(step.DataSegment, serviceProvider, steps, looks);
-            var entity = step.Data is { } task && GetTaskResultType(task) == map.EntityType && !HoldsHandleOf(seen, name, map.EntityType, step.Primitive)
+            // The task of a step that was taken from another route loaded the entity under the parents of that route: when the
+            // handle of those parents is rejected here, the task goes with it
+            var entity = !held
+                && step.Data is { } task && GetTaskResultType(task) == map.EntityType && !HoldsHandleOf(seen, name, map.EntityType, step.Primitive)
                 ? map.CreateEntity(task, step.Primitive, seen.Remove(name))
                 : map.GetOrCreateEntity(seen, name, step.Primitive);
             data = data.SetItem(name, entity);
