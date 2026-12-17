@@ -11,7 +11,8 @@ internal sealed class ImmediateDispatcher : INavigationDispatcher
 {
     /// <summary>
     /// Gets or sets whether the calling code runs on the thread of the dispatcher. A test sets it to
-    /// <see langword="false"/> to play code that runs on another thread.
+    /// <see langword="false"/> to play code that runs on another thread: the asynchronous functions that are given to the
+    /// dispatcher run on its thread, where it is <see langword="true"/> until they end.
     /// </summary>
     public bool HasThreadAccess { get; set; } = true;
 
@@ -73,8 +74,34 @@ internal sealed class ImmediateDispatcher : INavigationDispatcher
     }
 
     public ValueTask EnqueueAsync(Func<ValueTask> function, DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
-     => function();
+     => HasThreadAccess ? function() : RunOnThread(function);
+
+    private async ValueTask RunOnThread(Func<ValueTask> function)
+    {
+        HasThreadAccess = true;
+        try
+        {
+            await function();
+        }
+        finally
+        {
+            HasThreadAccess = false;
+        }
+    }
 
     public ValueTask<T> EnqueueAsync<T>(Func<ValueTask<T>> function, DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
-     => function();
+     => HasThreadAccess ? function() : RunOnThread(function);
+
+    private async ValueTask<T> RunOnThread<T>(Func<ValueTask<T>> function)
+    {
+        HasThreadAccess = true;
+        try
+        {
+            return await function();
+        }
+        finally
+        {
+            HasThreadAccess = false;
+        }
+    }
 }
