@@ -478,6 +478,41 @@ public class NavigatorOrchestrationTests
     }
 
     [TestMethod]
+    [DataRow(false, "Building/b1/Menu", DisplayName = "another page was shown")]
+    [DataRow(true, "", DisplayName = "the region was emptied")]
+    public async Task A_skipped_repeat_whose_view_is_not_loaded_in_time_after_the_region_has_moved_on_from_the_removal_must_be_given_up(
+        bool isEmptied,
+        string shown
+    )
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        host.Plan.CanClear = _ => true;
+        var firstLoad = new TaskCompletionSource();
+        var repeatedLoad = new TaskCompletionSource();
+        var loads = new Queue<Task>([firstLoad.Task, repeatedLoad.Task]);
+        bool IsRepeat(NavigationRequest request)
+         => request.NameSegment.Name == TestRoutes.Login
+            && host.Plan.Navigated.Count(navigated => navigated.Request.NameSegment.Name == TestRoutes.Login) == 2;
+        host.Plan.Loading = segment => segment.Name == TestRoutes.Login && loads.TryDequeue(out var load) ? load : null;
+        host.Plan.Intercept = (_, request) => IsRepeat(request) ? new NavigationResult(request, isSkipped: true) : null;
+        var first = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+        var repeated = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+        firstLoad.SetException(new TimeoutException("The view of 'Login' was not loaded."));
+        await first;
+        if (isEmptied) host.Root.TryClear();
+        else await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var failures = new List<NavigationFailedResponse>();
+        host.Status.NavigationFailed += (_, failed) => failures.Add(failed);
+
+        repeatedLoad.SetException(new TimeoutException("The view of 'Login' was not loaded."));
+        var response = await repeated;
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected nobody to wait for the page of the repeat any more.");
+        Assert.IsEmpty(failures, "Expected no error about a page that was left.");
+        Assert.AreEqual(shown, host.Root.ActualRoute.ToPath(), "Expected what the region has moved on to.");
+    }
+
+    [TestMethod]
     public async Task A_page_whose_view_a_skipped_repeat_finds_loaded_must_not_be_removed_when_a_later_navigation_fails()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer());
