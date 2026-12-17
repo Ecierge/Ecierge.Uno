@@ -439,6 +439,28 @@ public class NavigationDataMapTests
     }
 
     [TestMethod]
+    [DataRow(false, DisplayName = "by the retry")]
+    [DataRow(true, DisplayName = "by the route that the failure reached")]
+    public async Task A_failed_page_inside_a_dialog_must_open_the_dialog_again_with_the_building_that_it_was_given(bool isReachedRoute)
+    {
+        using var host = CreateRoomHost([]);
+        await host.Root.NavigateRouteAsync(this, "Building/b1");
+        await host.Root.NavigateRouteAsync(this, "!EditRoom/r1", DataWith(Map.CreateEntity("b2")));
+        server.IsDown = true;
+        var failed = (NavigationFailedResponse)await host.Root.LeafNavigator.NavigateRouteAsync(this, "Photos");
+        server.IsDown = false;
+        var dialog = host.Root.LeafNavigator;
+        while (dialog is not FakeDialogNavigator) dialog = dialog.Parent!;
+        ((FakeDialogNavigator)dialog).CloseByUser();
+
+        var response = isReachedRoute ? await host.Root.NavigateToAsync(this, failed.Route!) : await failed.Retry!();
+        var room = await ((NavigationEntity<Room>)host.Root.ActualRoute.Data[RoomName]).GetAsync();
+
+        Assert.IsTrue(response.Success, "Expected the dialog to open again once the server is back.");
+        Assert.AreEqual("b2", room.BuildingId, "Expected the building that the dialog was given.");
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task A_handle_made_outside_the_pages_must_be_made_again_inside_a_parent(bool asRouteData)
