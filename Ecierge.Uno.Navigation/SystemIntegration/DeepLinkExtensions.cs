@@ -77,7 +77,7 @@ public static class DeepLinkExtensions
                 var isRead = data.TryGetValue(segment.Name, out var held)
                     && route.Data.TryGetValue(segment.Name, out var read)
                     && ReferenceEquals(held, read);
-                var seen = (isRead ? data.Remove(segment.Name) : data).AsSeenBy(segment, serviceProvider);
+                var seen = (isRead ? data.Remove(segment.Name) : data).AsSeenBy(segment, serviceProvider, route.Segments);
                 data = data.SetItem(segment.Name, map.GetOrCreateEntity(seen, segment.Name, step.Primitive));
             }
             else
