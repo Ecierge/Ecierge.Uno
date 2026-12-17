@@ -458,6 +458,71 @@ public class DeepLinkNavigationTests
         Assert.AreSequenceEqual(new object[] { "b" }, asked.Distinct(), "Expected the rules to be asked about the value of the dialog of the link only.");
     }
 
+    /// <summary>A room is loaded with the hall that the data of its route names, if it names one.</summary>
+    private sealed record Room(string? HallId, string Number);
+
+    private sealed class RoomMap : NavigationDataMap<Room>
+    {
+        public override Task<Room> LoadEntityAsync(string primitive) => Task.FromResult(new Room(null, primitive));
+
+        public override Task<Room> LoadEntityAsync(string primitive, INavigationData data)
+         => Task.FromResult(new Room(data.TryGetValue("HallInfo", out var hall) ? ((INavigationEntity)hall).Primitive : null, primitive));
+
+        protected override string ToPrimitive(Room entity) => entity.Number;
+    }
+
+    [TestMethod]
+    public async Task A_link_to_a_dialog_must_give_its_loader_the_hall_of_the_page_that_the_link_names()
+    {
+        static async Task<bool> IsInHallAsync(Routing.Route route)
+         => (await ((NavigationEntity<Room>)route.Data["RoomInfo"]).GetAsync()).HallId == "h1";
+
+        // A building has rooms, whose tables stand in halls, and halls of its own; the dialog edits a room
+        using var host = NavigationTestHost.Create(
+            (views, data, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                data.Register<BuildingMap>();
+                data.Register<RoomMap>();
+                routes.Register((v, d) => [
+                    new NameSegment(
+                        TestRoutes.Building,
+                        v[typeof(PageView)],
+                        new DataSegment(
+                            TestRoutes.BuildingData,
+                            d[typeof(Building)],
+                            true,
+                            new NameSegment(
+                                "Room",
+                                v[typeof(PageView)],
+                                new DataSegment(
+                                    "RoomInfo",
+                                    d[typeof(Room)],
+                                    true,
+                                    new NameSegment("Table", v[typeof(PageView)], new DataSegment("HallInfo", d[typeof(Building)])))),
+                            new NameSegment("Hall", v[typeof(PageView)], new DataSegment("HallInfo", d[typeof(Building)])))),
+                    new DialogSegment("EditRoom", v[typeof(PageView)], new DataSegment("RoomInfo", d[typeof(Room)]))
+                ]);
+            },
+            services =>
+            {
+                services.AddSingleton(new BuildingServer());
+                services.RemoveAll<IAuthorizationService>();
+                // The user may edit the rooms of the hall h1 only
+                services.AddSingleton<IAuthorizationService>(new GatedAuthorizationService(
+                    route => route.Segments.Any(step => step.IsDialog) ? IsInHallAsync(route) : null
+                ));
+            },
+            options => options with { DeepLinkScheme = "ecierge-console" });
+        var shown = await host.Root.NavigateRouteAsync(this, "Building/b1/Hall/h1/!EditRoom/r1");
+        Assert.IsTrue(shown.Success, "Expected the dialog of a room of the hall to open.");
+
+        var response = await host.Root.NavigateToLinkAsync(this, new Uri("ecierge-console://Building/b1/Hall/h1/!EditRoom/r2"));
+
+        Assert.IsTrue(response.Success, "Expected the rules to be asked with a room that knows the hall of the link.");
+        Assert.AreEqual("Building/b1/Hall/h1/!EditRoom/r2", host.Root.ActualRoute.ToPath(), "Expected the dialog of the link to take the place of the one that was open.");
+    }
+
     [TestMethod]
     public async Task A_link_to_a_dialog_of_the_entity_of_a_page_that_stays_must_share_its_handle()
     {
