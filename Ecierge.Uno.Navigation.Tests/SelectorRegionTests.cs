@@ -1457,6 +1457,31 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
+    public async Task A_move_whose_region_gets_a_dialog_while_its_emptying_waits_must_keep_the_region_and_the_dialog()
+    {
+        var (host, region) = await OpenReport(canClear: true);
+        using var _ = host;
+        host.Plan.Intercept = SkipShownPage;
+        var queue = new TaskCompletionSource();
+        // The dialogs over the region are closed already, and the emptying is the next work of the thread
+        host.Services.GetRequiredService<ImmediateDispatcher>().HoldNextAction = queue.Task;
+        var moving = host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2")).AsTask();
+        Assert.IsFalse(moving.IsCompleted, "Expected the move to wait for the thread.");
+        Assert.AreEqual(0, region.ClearCount, "Expected the region not to be emptied yet.");
+
+        // A newer navigation opens a dialog over the pages of the region, which does not replace the page that the move reached
+        await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+        var dialog = Assert.IsInstanceOfType<FakeDialogNavigator>(region.ChildNavigator, "Expected the dialog over the pages of the value before.");
+        queue.SetResult();
+        var response = await moving.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(dialog.IsOpen, "Expected the dialog to stay open.");
+        Assert.AreSame(dialog, region.ChildNavigator, "Expected the region not to drop a dialog that stays on the screen from the route.");
+        Assert.AreEqual(0, region.ClearCount, "Expected the region not to be emptied under a dialog.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the move to be given up.");
+    }
+
+    [TestMethod]
     public async Task A_route_to_another_value_of_a_page_whose_item_stays_selected_must_close_a_dialog_over_what_the_page_showed_for_the_value_before()
     {
         var (host, region, dialog) = await OpenReportWithDialog();
