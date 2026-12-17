@@ -5,7 +5,6 @@ using System.Diagnostics.CodeAnalysis;
 using System.Threading.Tasks;
 
 using Ecierge.Uno.Navigation;
-using Ecierge.Uno.Navigation.Navigators;
 using Ecierge.Uno.Navigation.UI;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -105,12 +104,9 @@ public static partial class WindowExtensions
             }
 #pragma warning restore CA1031 // Do not catch general exception types
 
-            // The route can fail after it opened its dialog, which must not stay over the default page. The inner dialogs
-            // close first
-            for (Navigator? current = navigator.LeafNavigator; current is not null; current = current.Parent)
-            {
-                if (current is IDialogNavigator dialog) await dialog.CloseNavigator().ConfigureAwait(true);
-            }
+            // The route can fail after it opened its dialog, which must not stay over the default page. A dialog that
+            // refuses to close keeps the dialogs around it, which it would leave the tree of the navigators with
+            await Navigator.CloseDialogsAsync(navigator.DialogsBelow()).ConfigureAwait(true);
         }
 
         await navigator.NavigateDefaultAsync(initiator, rootSegment).ConfigureAwait(true);
