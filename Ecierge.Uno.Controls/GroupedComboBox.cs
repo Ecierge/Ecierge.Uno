@@ -113,9 +113,9 @@ public partial class GroupedComboBox : ListViewBase
     private readonly List<INotifyPropertyChanged> watchedItems = [];
 
     /// <summary>
-    /// The selected item while the box watches the changes of its properties.
+    /// The objects that the text of the selected item is read from, while the box watches the changes of their properties.
     /// </summary>
-    private INotifyPropertyChanged? watchedSelection;
+    private readonly List<INotifyPropertyChanged> watchedSelection = [];
 
     private readonly BindingEvaluator bindingEvaluator = new();
 
@@ -336,7 +336,7 @@ public partial class GroupedComboBox : ListViewBase
             IsDropDownOpen = false;
             // The items can live longer than the box
             ForgetTexts();
-            WatchSelection(null);
+            Unwatch(watchedSelection, OnSelectionPropertyChanged);
         };
         Loaded += (_, _) => UpdateDisplay(keepText: true);
         Items.VectorChanged += (_, _) => ForgetTexts();
@@ -426,7 +426,7 @@ public partial class GroupedComboBox : ListViewBase
     private void UpdateDisplay(bool keepText)
     {
         var content = ContentOf(SelectedItem);
-        WatchSelection(IsLoaded ? content : null);
+        WatchSelection(IsLoaded ? SelectedItem : null);
         var text = GetItemText(SelectedItem);
         if (textBox is not null && !keepText && textBox.Text != text)
         {
@@ -506,11 +506,34 @@ public partial class GroupedComboBox : ListViewBase
     /// </summary>
     private void WatchSelection(object? selection)
     {
-        if (ReferenceEquals(selection, watchedSelection)) return;
+        // A step of the path can be another object by now
+        Unwatch(watchedSelection, OnSelectionPropertyChanged);
+        if (selection is not null) WatchTextSources(selection, OnSelectionPropertyChanged, watchedSelection);
+    }
 
-        if (watchedSelection is not null) watchedSelection.PropertyChanged -= OnSelectionPropertyChanged;
-        watchedSelection = selection as INotifyPropertyChanged;
-        if (watchedSelection is not null) watchedSelection.PropertyChanged += OnSelectionPropertyChanged;
+    /// <summary>
+    /// Subscribes to every object that the text of an item is read from: its content and the steps of <see cref="ItemsControl.DisplayMemberPath"/> before the value.
+    /// </summary>
+    private void WatchTextSources(object item, PropertyChangedEventHandler handler, List<INotifyPropertyChanged> watched)
+    {
+        var source = ContentOf(item);
+        foreach (var step in (DisplayMemberPath ?? string.Empty).Split('.'))
+        {
+            if (source is INotifyPropertyChanged observable)
+            {
+                observable.PropertyChanged += handler;
+                watched.Add(observable);
+            }
+            if (source is null || step.Length == 0) return;
+
+            source = bindingEvaluator.GetValue(source, step);
+        }
+    }
+
+    private static void Unwatch(List<INotifyPropertyChanged> watched, PropertyChangedEventHandler handler)
+    {
+        foreach (var source in watched) source.PropertyChanged -= handler;
+        watched.Clear();
     }
 
     // The text that the user typed stays. An item can report a change on any thread
@@ -588,11 +611,7 @@ public partial class GroupedComboBox : ListViewBase
         foreach (var item in Items.Where(item => item is not null))
         {
             // Watched before it is read, so that no change of it is lost
-            if (ContentOf(item) is INotifyPropertyChanged observable)
-            {
-                observable.PropertyChanged += OnItemPropertyChanged;
-                watchedItems.Add(observable);
-            }
+            WatchTextSources(item, OnItemPropertyChanged, watchedItems);
             found.TryAdd(GetItemText(item), item);
         }
 
@@ -609,8 +628,7 @@ public partial class GroupedComboBox : ListViewBase
     private void ForgetTexts()
     {
         itemsByText = null;
-        foreach (var item in watchedItems) item.PropertyChanged -= OnItemPropertyChanged;
-        watchedItems.Clear();
+        Unwatch(watchedItems, OnItemPropertyChanged);
     }
 
     private object? FindSelectableItem(string text) => Items.Where((item, index) => IsSameText(GetItemText(item), text) && CanSelectItem(index)).FirstOrDefault();

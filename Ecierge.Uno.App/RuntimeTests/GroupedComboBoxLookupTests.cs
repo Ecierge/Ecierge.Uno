@@ -217,6 +217,45 @@ public sealed class GroupedComboBoxLookupTests
         Assert.AreSame(rows[0], page.Box.SelectedItem);
     }
 
+    [TestMethod]
+    public async Task Text_of_a_closed_box_must_follow_a_step_of_the_DisplayMemberPath_of_the_selected_item()
+    {
+        var room = new Room("Hall", notifies: true);
+        Booking[] bookings = [new(room)];
+        var page = await LoadBookingsAsync(bookings);
+        page.Box.SelectedItem = bookings[0];
+        await UIHelper.WaitForIdle();
+        Assert.AreEqual("Hall", page.DisplayedText());
+
+        room.Name = "Lobby";
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual("Lobby", page.DisplayedText());
+    }
+
+    [TestMethod]
+    public async Task Typed_text_must_follow_a_step_of_the_DisplayMemberPath_of_an_item()
+    {
+        var room = new Room("Hall", notifies: true);
+        Booking[] bookings = [new(room)];
+        var page = await LoadBookingsAsync(bookings, isEditable: true);
+        await page.FocusBoxAsync();
+        await EnterAsync(page, "Hall");
+
+        room.Name = "Lobby";
+        await EnterAsync(page, string.Empty);
+        await EnterAsync(page, "Lobby");
+
+        Assert.AreSame(bookings[0], page.Box.SelectedItem);
+    }
+
+    private static Task<GroupedComboBoxPage> LoadBookingsAsync(Booking[] bookings, bool isEditable = false) =>
+        GroupedComboBoxPage.LoadAsync(isEditable, configure: box =>
+        {
+            box.ItemsSource = bookings;
+            box.DisplayMemberPath = $"{nameof(Booking.Room)}.{nameof(Room.Name)}";
+        });
+
     private static Task<GroupedComboBoxPage> LoadByBuildingAsync(bool isEditable = true) =>
         GroupedComboBoxPage.LoadAsync(isEditable, configure: box => box.DisplayMemberPath = nameof(Floor.Building));
 
@@ -260,4 +299,12 @@ internal sealed class Renamer(Room room, string name)
         room.Name = name;
         return nameof(Renamer);
     }
+}
+
+/// <summary>
+/// An item whose name is a step away from it.
+/// </summary>
+internal sealed partial class Booking(Room room)
+{
+    public Room Room { get; } = room;
 }

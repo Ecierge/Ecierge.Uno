@@ -7,7 +7,14 @@ using Microsoft.UI.Xaml.Data;
 /// </summary>
 public class BindingEvaluator
 {
-    public object? Evaluate(object source, string path)
+    public object? Evaluate(object source, string path) => Read(source, path, TextBlock.TextProperty);
+
+    /// <summary>
+    /// Reads the value of a property path of an object as it is.
+    /// </summary>
+    public object? GetValue(object source, string path) => Read(source, path, FrameworkElement.TagProperty);
+
+    private static object? Read(object source, string path, DependencyProperty property)
     {
         var tb = new TextBlock();
 
@@ -18,11 +25,11 @@ public class BindingEvaluator
             Mode = BindingMode.OneTime
         };
 
-        tb.SetBinding(TextBlock.TextProperty, binding);
+        tb.SetBinding(property, binding);
 
-        var result = tb.Text;
+        var result = tb.GetValue(property);
 
-        tb.ClearValue(TextBlock.TextProperty);
+        tb.ClearValue(property);
 
         return result;
     }
