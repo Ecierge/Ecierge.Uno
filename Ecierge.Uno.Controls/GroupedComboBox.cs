@@ -659,7 +659,7 @@ public partial class GroupedComboBox : ListViewBase
             isRebuildPending = false;
 
             var focused = IsDropDownOpen ? GetFocusedElement() as SelectorItem : null;
-            var focusedItem = focused?.Content;
+            var focusedItem = focused is null ? null : ItemFromContainer(focused);
 
             var selector = ReadLocalValue(ItemTemplateSelectorProperty);
             ItemTemplateSelector = new DataTemplateSelector();
@@ -670,7 +670,8 @@ public partial class GroupedComboBox : ListViewBase
             if (!IsDropDownOpen || IsFocusWithin(this)) return;
 
             dropDown?.UpdateLayout();
-            var index = focusedItem is null ? -1 : Items.IndexOf(focusedItem);
+            // Items of Uno does not find a row of a grouped source that is its own container
+            var index = focusedItem is null ? -1 : Items.ToList().IndexOf(focusedItem);
             FocusItem(index >= 0 ? index : FindStartItem(), focused?.FocusState ?? FocusState.Programmatic);
         });
     }
