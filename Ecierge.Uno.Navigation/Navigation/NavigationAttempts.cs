@@ -39,6 +39,12 @@ internal sealed class NavigationAttempts
         /// while it has none.
         /// </summary>
         public long? Page { get; set; }
+
+        /// <summary>
+        /// Gets or sets the place of the page of the navigation in the order in which the pages were shown (see
+        /// <see cref="Show"/>), or <see langword="null"/> while it has none.
+        /// </summary>
+        public long? Order { get; set; }
     }
 
     /// <summary>
@@ -66,6 +72,16 @@ internal sealed class NavigationAttempts
     /// older navigation can be created after that of a newer one, and then replaces it.
     /// </summary>
     private long shownPage;
+
+    /// <summary>
+    /// The number of the pages that the thread of the user interface has shown, or has found shown already.
+    /// </summary>
+    private long shows;
+
+    /// <summary>
+    /// The place in that order of the last page that was shown in place of what the region showed.
+    /// </summary>
+    private long replacing;
 
     /// <summary>
     /// Takes back a page whose view was not loaded; kept while a newer navigation, which would replace it, is under
@@ -238,16 +254,34 @@ internal sealed class NavigationAttempts
     }
 
     /// <summary>
+    /// Marks that the thread of the user interface has shown the page of a navigation, or has found it shown already. It
+    /// is called there right after that, so the calls are in the order of the pages on the screen. The navigations can
+    /// go on in another order.
+    /// </summary>
+    /// <param name="attempt">The navigation.</param>
+    /// <param name="isNewPage">Whether the page replaced what the region showed.</param>
+    public void Show(Attempt attempt, bool isNewPage)
+    {
+        lock (gate)
+        {
+            attempt.Order = ++shows;
+            if (isNewPage) replacing = shows;
+        }
+    }
+
+    /// <summary>
     /// Marks the end of a navigation that showed its page: the ones that started before it have nothing to put back.
     /// A page whose view has not loaded, or was not loaded in time, is not taken back any more, but what it would put
     /// back is kept with what the new page puts back, until the view of the new page has loaded. So is what the older
-    /// navigations that have not ended would put back, which have shown no page. A navigation that shows its page after
-    /// a newer one did replaces that page, unless it was left.
+    /// navigations that have not ended would put back, which have shown no page. A navigation whose page was shown after
+    /// that of a newer one replaces that page, unless it was left. One whose page another has replaced on the screen
+    /// takes no number for it.
     /// </summary>
     /// <param name="attempt">The navigation.</param>
     /// <param name="isLeft">Whether the navigation was superseded.</param>
     /// <returns>
-    /// <see langword="false"/> if the region keeps the page of a newer navigation, as this one was left.
+    /// <see langword="false"/> if the region keeps the page of another navigation: this one was left, or its page was
+    /// replaced before it went on.
     /// </returns>
     public bool Succeed(Attempt attempt, bool isLeft)
     {
@@ -268,7 +302,7 @@ internal sealed class NavigationAttempts
                 }
             }
             pending.RemoveAll(other => other.Number <= attempt.Number);
-            if (!isNewest && isLeft) return false;
+            if (attempt.Order < replacing || (!isNewest && isLeft)) return false;
 
             // Taken together with the number: a navigation on another thread can show its page before this one records it
             attempt.Page = ++shownPage;

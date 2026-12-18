@@ -527,8 +527,9 @@ public abstract class Navigator
         if (request.IsGivenUp) return SupersededResult();
 
         var result = await NavigateCoreAsync(request);
-        // The page that is shown already is numbered while the thread that found it runs: another navigation can replace
-        // it before this one goes on on its own thread
+        // Another navigation can show a page here before this one goes on on its own thread, so the order of the pages is
+        // taken now, and so is the number of a page that was shown already
+        if (result.Success) attempts.Show(attempt, isNewPage: !result.IsSkipped);
         if (result.IsSkipped) attempts.Record(attempt);
         return result;
     }
