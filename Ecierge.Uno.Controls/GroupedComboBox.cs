@@ -677,19 +677,22 @@ public partial class GroupedComboBox : ListViewBase
 
             var focused = IsDropDownOpen ? GetFocusedElement() as SelectorItem : null;
             var focusedItem = focused is null ? null : ItemFromContainer(focused);
+            // Uno clears the focus state of a container that the rebuild unloads
+            var focusState = focused?.FocusState ?? FocusState.Programmatic;
 
             var selector = ReadLocalValue(ItemTemplateSelectorProperty);
             ItemTemplateSelector = new DataTemplateSelector();
             if (selector == DependencyProperty.UnsetValue) ClearValue(ItemTemplateSelectorProperty);
             else SetValue(ItemTemplateSelectorProperty, selector);
 
-            // The focus was on a container that is gone, and an open drop-down has the focus on an item
-            if (!IsDropDownOpen || IsFocusWithin(this)) return;
+            // An open drop-down has the focus on an item. The containers that were rebuilt leave it on the popup, which is in the box,
+            // so only a focus that was not on an item before can stay where it is in the box
+            if (!IsDropDownOpen || focused is null && IsFocusWithin(this)) return;
 
             dropDown?.UpdateLayout();
             // Items of Uno does not find a row of a grouped source that is its own container
             var index = focusedItem is null ? -1 : Items.ToList().IndexOf(focusedItem);
-            FocusItem(index >= 0 ? index : FindStartItem(), focused?.FocusState ?? FocusState.Programmatic);
+            FocusItem(index >= 0 ? index : FindStartItem(), focusState);
         });
     }
 

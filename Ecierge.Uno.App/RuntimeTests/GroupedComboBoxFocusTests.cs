@@ -293,6 +293,20 @@ public sealed class GroupedComboBoxFocusTests
         Assert.AreSame(second, page.Focused);
     }
 
+    [TestMethod]
+    public async Task Change_of_a_group_must_keep_the_focus_on_the_focused_item()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync();
+        await page.OpenWithKeyboardAsync();
+        await page.FocusItemAsync(page.Floors[2]);
+
+        page.Groups[0].Add(new Floor("North", "N6"));
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual(page.Floors[2], page.FocusedItem);
+        Assert.AreEqual(FocusState.Keyboard, ((Control)page.Focused!).FocusState);
+    }
+
     private static string? FocusStateOf(GroupedComboBox box) =>
         VisualStateManager.GetVisualStateGroups((FrameworkElement)VisualTreeHelper.GetChild(box, 0)).Single(group => group.Name == "FocusStates").CurrentState?.Name;
 }
