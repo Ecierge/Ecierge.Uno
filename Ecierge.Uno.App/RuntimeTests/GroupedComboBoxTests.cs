@@ -707,6 +707,25 @@ public sealed class GroupedComboBoxTests
         Assert.AreEqual("N2", page.Box.SelectedItem);
     }
 
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Drop_down_must_open_at_the_bottom_of_the_field_of_a_tall_box(bool isEditable)
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable, configure: box =>
+        {
+            box.Height = 80;
+            box.Header = "Floor";
+        });
+
+        await page.SetDropDownOpenAsync(true);
+
+        var field = UIHelper.GetChild<Grid>("MainGrid", page.Box);
+        var fieldBottom = field.TransformToVisual(null).TransformPoint(new Point(0, field.ActualHeight)).Y;
+        var dropDownTop = page.DropDown.TransformToVisual(null).TransformPoint(new Point(0, 0)).Y;
+        Assert.AreEqual(fieldBottom, dropDownTop, 3.5);
+    }
+
     private static List<string> TextsOf(GroupedComboBoxPage page) => [.. UIHelper.GetChildren<TextBlock>(page.DropDown).Select(block => block.Text)];
 
     private static List<object?> CollectSelections(GroupedComboBox box)
