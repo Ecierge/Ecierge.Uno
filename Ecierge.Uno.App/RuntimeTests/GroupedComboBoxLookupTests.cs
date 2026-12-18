@@ -1,6 +1,7 @@
 namespace Ecierge.Uno.App.RuntimeTests;
 
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Threading.Tasks;
 
 using Ecierge.Uno.Controls;
@@ -124,6 +125,29 @@ public sealed class GroupedComboBoxLookupTests
         Assert.IsNull(page.Box.SelectedItem);
     }
 
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Typed_text_must_follow_an_item_that_is_renamed_while_the_text_box_has_the_focus(bool notifies)
+    {
+        var room = new Room("Hall", notifies);
+        List<Room> rooms = [room, new("Attic", notifies)];
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable: true, configure: box => box.ItemsSource = rooms);
+        await page.FocusBoxAsync();
+        await EnterAsync(page, "Hall");
+        Assert.AreSame(room, page.Box.SelectedItem);
+
+        room.Name = "Lobby";
+        await EnterAsync(page, string.Empty);
+        await EnterAsync(page, "Hall");
+        Assert.IsNull(page.Box.SelectedItem, "The box found the item by its former text.");
+
+        // An item that reports nothing is found by its new text only when the box gets the focus again
+        if (!notifies) return;
+        await EnterAsync(page, "Lobby");
+        Assert.AreSame(room, page.Box.SelectedItem);
+    }
+
     private static Task<GroupedComboBoxPage> LoadByBuildingAsync(bool isEditable = true) =>
         GroupedComboBoxPage.LoadAsync(isEditable, configure: box => box.DisplayMemberPath = nameof(Floor.Building));
 
@@ -135,4 +159,24 @@ public sealed class GroupedComboBoxLookupTests
         page.TextBox.Text = text;
         await UIHelper.WaitForIdle();
     }
+}
+
+/// <summary>
+/// An item whose name can change, with a notification or without one.
+/// </summary>
+internal sealed partial class Room(string name, bool notifies) : INotifyPropertyChanged
+{
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public string Name
+    {
+        get => name;
+        set
+        {
+            name = value;
+            if (notifies) PropertyChanged?.Invoke(this, new(nameof(Name)));
+        }
+    }
+
+    public override string ToString() => name;
 }
