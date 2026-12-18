@@ -284,6 +284,7 @@ public partial class GroupedComboBox : ListViewBase
         // An event instead of the override, because Uno does not call the override of this method in a class of another assembly
         PreviewKeyDown += OnPreviewKeyDown;
         SelectionChanged += (_, _) => UpdateDisplay(keepText: isSelectingTypedText);
+        RegisterPropertyChangedCallback(ItemTemplateSelectorProperty, (_, _) => UpdateDisplay(keepText: true));
         ItemClick += OnItemClick;
         IsEnabledChanged += (_, _) =>
         {
@@ -378,7 +379,7 @@ public partial class GroupedComboBox : ListViewBase
         if (contentPresenter is not null)
         {
             // Without content the template would show the data context that the box inherits from the page
-            contentPresenter.ContentTemplate = SelectedItem is null ? null : ItemTemplate;
+            contentPresenter.ContentTemplate = SelectedItem is null ? null : ItemTemplate ?? ItemTemplateSelector?.SelectTemplate(SelectedItem, contentPresenter);
             // An element of a row stays in the drop-down, one element cannot be in two places
             contentPresenter.Content = SelectedItem is GroupedComboBoxItem && content is UIElement ? text : content;
         }
