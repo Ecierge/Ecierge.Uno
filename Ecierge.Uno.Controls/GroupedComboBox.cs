@@ -588,7 +588,7 @@ public partial class GroupedComboBox : ListViewBase
         foreach (var item in Items.Where(item => item is not null))
         {
             // Watched before it is read, so that no change of it is lost
-            if (item is INotifyPropertyChanged observable)
+            if (ContentOf(item) is INotifyPropertyChanged observable)
             {
                 observable.PropertyChanged += OnItemPropertyChanged;
                 watchedItems.Add(observable);

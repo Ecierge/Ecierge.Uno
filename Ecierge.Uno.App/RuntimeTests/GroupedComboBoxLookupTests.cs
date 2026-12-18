@@ -197,6 +197,26 @@ public sealed class GroupedComboBoxLookupTests
         Assert.AreSame(room, page.Box.SelectedItem);
     }
 
+    [TestMethod]
+    public async Task Typed_text_must_follow_the_content_of_a_row_that_is_renamed()
+    {
+        var room = new Room("Hall", notifies: true);
+        GroupedComboBoxItem[] rows = [new() { Content = room }];
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable: true, configure: box =>
+        {
+            box.ItemsSource = rows;
+            box.DisplayMemberPath = nameof(Room.Name);
+        });
+        await page.FocusBoxAsync();
+        await EnterAsync(page, "Hall");
+
+        room.Name = "Lobby";
+        await EnterAsync(page, string.Empty);
+        await EnterAsync(page, "Lobby");
+
+        Assert.AreSame(rows[0], page.Box.SelectedItem);
+    }
+
     private static Task<GroupedComboBoxPage> LoadByBuildingAsync(bool isEditable = true) =>
         GroupedComboBoxPage.LoadAsync(isEditable, configure: box => box.DisplayMemberPath = nameof(Floor.Building));
 
