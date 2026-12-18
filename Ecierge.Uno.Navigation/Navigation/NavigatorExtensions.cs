@@ -941,6 +941,9 @@ public static class NavigatorExtensions
         {
             var length = chain[changed].Route.Segments.Length;
             if (length <= lengthBefore || chain[changed].Route.CommonPrefixLength(target) < length) break;
+            // A value belongs to the step of its page, so a navigator whose page lacks the value that the target gives
+            // it does not show its step yet. The route goes through that navigator, not below it
+            if (length < target.Segments.Length && target.Segments[length] is DataSegmentInstance) break;
             lengthBefore = length;
             changed++;
         }
