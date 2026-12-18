@@ -113,6 +113,41 @@ public record Route
     public INavigationData Data { get; init; }
 
     /// <summary>
+    /// Gets the data that the caller gave when the route was read from a text or built from a segment, without what
+    /// the data segments of the route write. The route that a navigator shows keeps it for the history, and the one
+    /// of a page inside a dialog keeps what the dialog got. A route that is made from another one, as
+    /// <see cref="Join"/> or <see cref="Take"/> make it, keeps it too, except for a name that a data step which the new
+    /// route adds writes (see <see cref="Add(DataSegment, string, Task, INavigationData)"/>), as <see cref="WithGiven"/>
+    /// leaves it out; it is empty for any other route.
+    /// <see cref="Data"/> also holds what the route took from the pages above it, and a dialog replaces that with what
+    /// the pages that it is opened over hold. A dialog gets what the caller gave over both, also when the route holds
+    /// another value under its name by then.
+    /// </summary>
+    internal INavigationData Given { get; init; } = NavigationData.Empty;
+
+    /// <summary>
+    /// Gives the route with what the caller gave for it. A name that a data segment of the route writes is left out: the
+    /// value that is written in the route counts there.
+    /// </summary>
+    /// <param name="given">The data that the caller gave, or <see langword="null"/> if none was given.</param>
+    /// <returns>The route that remembers what was given.</returns>
+    internal Route WithGiven(INavigationData? given)
+     => given is null
+        ? this
+        : this with { Given = given.RemoveRange(Segments.OfType<DataSegmentInstance>().Select(step => step.DataSegment.Name)) };
+
+    /// <summary>
+    /// Gives the route of a page below the pages of another route with what its caller gave for it. Inside a dialog the
+    /// route keeps what the caller of the dialog gave, so a page that is requested there later has no say in what the
+    /// dialog got.
+    /// </summary>
+    /// <param name="above">The route of the pages above.</param>
+    /// <param name="given">What the caller of the page gave.</param>
+    /// <returns>The route that remembers what was given.</returns>
+    internal Route WithGivenBelow(Route above, INavigationData given)
+     => this with { Given = above.Segments.Any(step => step.IsDialog) ? above.Given : given };
+
+    /// <summary>
     /// Gets the step at the index.
     /// </summary>
     /// <param name="index">The index of the step.</param>
@@ -274,7 +309,7 @@ public record Route
         if (count < 0 || count >= Segments.Length) return this;
         var dataToRemove =
             Segments.Skip(count).OfType<DataSegmentInstance>().Select(segmentInstance => segmentInstance.DataSegment.Name);
-        return new(Segments.Take(count).ToImmutableArray(), Data.RemoveRange(dataToRemove));
+        return Remade(Segments.Take(count).ToImmutableArray(), Data.RemoveRange(dataToRemove));
     }
 
     /// <summary>
@@ -287,7 +322,7 @@ public record Route
         var index = Segments.IndexOf(segment);
         if (index == -1) return this;
         var segments = Segments.Skip(index).ToImmutableArray();
-        return new(segments, Data);
+        return Remade(segments, Data);
     }
 
     /// <summary>
@@ -338,7 +373,7 @@ public record Route
         bool isNested = (segment is DialogSegment) || (Segments.LastOrDefault()?.Segment.Nested.Contains(segment) ?? true);
         if (!isNested) throw new InvalidOperationException("Segment is not nested.");
         var data = navigationData is null ? Data : Data.Union(navigationData);
-        return new(Segments.Add(CreateInstance(segment)), data);
+        return Remade(Segments.Add(CreateInstance(segment)), data, supplied: navigationData);
     }
 
     /// <summary>
@@ -367,20 +402,26 @@ public record Route
             merged = merged.Add(segment.Name, data);
         }
 
-        return new(segments, merged);
+        return Remade(segments, merged, segment.Name, navigationData);
     }
 
     /// <summary>
     /// Appends the steps of another route.
     /// </summary>
     /// <param name="route">The route to append, whose first segment must be nested in the segment of the last step.</param>
-    /// <returns>A new route with the steps and the data of both routes.</returns>
+    /// <returns>
+    /// A new route with the steps and the data of both routes. What the caller gave for this route is kept, except for a
+    /// name that a data segment of the appended route writes: the value that is written in the route counts there.
+    /// </returns>
     /// <exception cref="InvalidOperationException">The first segment is not nested in the last segment of the route.</exception>
     public Route Join(Route route)
     {
         bool isNested = Segments.LastOrDefault()?.Segment.Nested.Contains(route.Segments.FirstOrDefault()?.Segment) ?? true;
         if (!isNested) throw new InvalidOperationException("Segment is not nested.");
-        return new(Segments.AddRange(route.Segments), Data.Union(route.Data));
+
+        // What the caller gave for the appended route stays as it is: its dialog gets it over the pages before it
+        var written = route.Segments.OfType<DataSegmentInstance>().Select(step => step.DataSegment.Name);
+        return new(Segments.AddRange(route.Segments), Data.Union(route.Data)) { Given = Given.RemoveRange(written).Union(route.Given) };
     }
 
     /// <summary>
@@ -395,7 +436,7 @@ public record Route
         bool isNested = baseSegments.LastOrDefault()?.Segment.Nested.Contains(segment) ?? true;
         if (!isNested) throw new InvalidOperationException("Segment is not nested.");
         baseSegments.Add(CreateInstance(segment));
-        return new(baseSegments.ToImmutableArray(), Data);
+        return Remade(baseSegments.ToImmutableArray(), Data);
     }
 
     /// <summary>
@@ -414,7 +455,16 @@ public record Route
 
         baseSegments.Add(CreateInstance(segment.ParentNameSegment));
         baseSegments.Add(new DataSegmentInstance(segment, primitive, data));
-        return new(baseSegments.ToImmutableArray(), Data);
+        return Remade(baseSegments.ToImmutableArray(), Data, segment.Name);
+    }
+
+    // A route with other steps and data that is made from this one keeps what the caller gave, except for the name that a
+    // data step that it adds writes: the value that is written in the route counts over the one that was given under the name.
+    // The data that the caller supplies for the new step is given as well, and counts over what was given under its names
+    private Route Remade(ImmutableArray<RouteSegmentInstance> segments, INavigationData data, string? written = null, INavigationData? supplied = null)
+    {
+        var given = supplied is null ? Given : Given.RemoveRange(supplied.Keys).Union(supplied);
+        return new(segments, data) { Given = written is null ? given : given.Remove(written) };
     }
 
     /// <summary>

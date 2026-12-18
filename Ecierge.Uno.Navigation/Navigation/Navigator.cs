@@ -261,7 +261,8 @@ public abstract class Navigator
                 throw new NotSupportedException("Unsupported request type");
         }
 
-        this.Route = route;
+        // The history records this route, and opens a dialog of it again with what the caller gave for it
+        this.Route = route.WithGivenBelow(parentRoute, request.Route.Given);
     }
 
 
