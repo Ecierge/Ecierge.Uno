@@ -204,7 +204,7 @@ internal static class RouteExtensions
     /// <remarks>
     /// A step that carries the task of its entity, as <see cref="Routing.Route.Add(DataSegment, string, Task, INavigationData)"/>
     /// gives it, gets a handle that loads the entity with that task, unless the data holds a handle for the value that fits
-    /// the parents of the route, or one under other parents that was made with the task or started it.
+    /// the parents and the values of the route, or one that does not fit them and that was made with the task or started it.
     /// A task of another type is ignored.
     /// </remarks>
     /// <param name="route">The route.</param>
@@ -371,8 +371,8 @@ internal static class RouteExtensions
 
     /// <summary>
     /// Gives the data of a route as the handle of a data segment may see it: without the values of the segments that
-    /// are not above it, and without a handle of its own that was made under other parents, because that handle loads
-    /// the entity of those parents.
+    /// are not above it, and without a handle of its own that was made under other parents or with other values that no
+    /// segment is named after, because that handle loads the entity of those.
     /// </summary>
     /// <remarks>
     /// The handle keeps the data for as long as it lives. The handle of a page beside the segment would keep the page
@@ -425,11 +425,9 @@ internal static class RouteExtensions
             .ToHashSet(nameComparer);
         var pages = OnePerName(allPages.Where(page => !notAround.Contains(page.Name)).ToList(), data, steps, serviceProvider);
         List<DataSegment> around = [.. parents, .. pages];
+        var segmentNames = DataSegmentsBelow(RootOf(segment).Nested).Select(other => other.Name).ToHashSet(nameComparer);
         data = data
-            .RemoveRange(DataSegmentsBelow(RootOf(segment).Nested)
-                .Select(other => other.Name)
-                .Except(around.Select(other => other.Name).Append(segment.Name), nameComparer)
-                .ToList())
+            .RemoveRange(segmentNames.Except(around.Select(other => other.Name).Append(segment.Name), nameComparer).ToList())
             .WithHandlesOf(around, serviceProvider, steps, looks);
 
         // A handle that was made without the data of a route loads by its value alone, so it fits anywhere
@@ -444,7 +442,7 @@ internal static class RouteExtensions
             .Concat(samePages.Count > 0 ? samePages.SelectMany(DataSegmentsAbove) : pages)
             .Where(other => !nameComparer.Equals(other.Name, segment.Name));
         var normalized = made.WithHandlesOf(around, serviceProvider, steps, looks);
-        var place = PlaceOf(normalized, data, above, around);
+        var place = PlaceOf(normalized, data, above, around, segmentNames);
         // A parent that the handle holds as a task or an entity is the same parent as the handle that the data holds,
         // but the loader of the handle would not get the handle of the parent, which a loader expects. The handle is
         // made again, and keeps the entity that it has loaded.
@@ -462,8 +460,9 @@ internal static class RouteExtensions
     /// <summary>
     /// Gives the data with the handles of the entities that it holds as something else: as the entity, as its value or
     /// as a task that succeeded. A pending task does not know the value of its entity, so it stays. A handle that was
-    /// made under other values of the segments above it is made again, as <see cref="AsSeenBy"/> does for the handle of
-    /// its own segment, because it loads the entity of those values.
+    /// made under other values of the segments above it, or with other values that no segment is named after, is made
+    /// again, as <see cref="AsSeenBy"/> does for the handle of its own segment, because it loads the entity of those
+    /// values.
     /// </summary>
     /// <param name="data">The data of the route.</param>
     /// <param name="segments">The data segments of the entities, every one after the segments above it.</param>
@@ -499,7 +498,10 @@ internal static class RouteExtensions
     /// </summary>
     private sealed class Looks() : Dictionary<(DataSegment Segment, INavigationData Data), INavigationData>(new SameLook())
     {
-        /// <summary>The handles that a look found under other parents than the ones of the route.</summary>
+        /// <summary>
+        /// The handles that a look found under other parents than the ones of the route, or with other values that no
+        /// segment is named after.
+        /// </summary>
         public HashSet<INavigationEntity> UnderOtherParents { get; } = [];
 
         /// <summary>Tells whether the task loaded the entity of other parents: the handle that it is an attempt of is under them.</summary>
@@ -542,15 +544,17 @@ internal static class RouteExtensions
         Unknown,
 
         /// <summary>
-        /// Under other parents, so the handle loads another entity.
+        /// Under other parents, or with another value that no segment is named after, so the handle may load another
+        /// entity.
         /// </summary>
         Other
     }
 
     /// <summary>
     /// Compares the values that a handle was made with and the values that the data holds, together with the values
-    /// that the handles of the parents on both sides were made with. A value that only the handle knows says nothing:
-    /// the data of a nested route may leave it out.
+    /// that the handles of the parents on both sides were made with. A value that only one of them knows says nothing:
+    /// the data of a nested route may leave it out. A value that no segment is named after is compared too, as the loader
+    /// may read it.
     /// </summary>
     /// <param name="made">The data that the handle was made with.</param>
     /// <param name="data">The data of the route.</param>
@@ -559,12 +563,15 @@ internal static class RouteExtensions
     /// These segments and the ones of the other pages that a dialog may be opened over, whose values the loader may read,
     /// every one after the segments above it.
     /// </param>
+    /// <param name="segmentNames">The names of all the data segments.</param>
     /// <returns>The place.</returns>
-    private static HandlePlace PlaceOf(INavigationData made, INavigationData data, IEnumerable<DataSegment> above, IReadOnlyList<DataSegment> around)
+    private static HandlePlace PlaceOf(INavigationData made, INavigationData data, IEnumerable<DataSegment> above, IReadOnlyList<DataSegment> around, HashSet<string> segmentNames)
     {
         var madeInside = made.WithValuesAboveParents(around);
         var inside = data.WithValuesAboveParents(around);
-        if (around.Any(segment => IsAnother(segment.Name))) return HandlePlace.Other;
+        if (around.Any(segment => IsAnother(segment.Name))
+            || made.Keys.Any(name => !segmentNames.Contains(name) && IsAnother(name)))
+            return HandlePlace.Other;
         return above.Any(segment => data.ContainsKey(segment.Name) && !made.ContainsKey(segment.Name))
             ? HandlePlace.Unknown
             : HandlePlace.Same;
