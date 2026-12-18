@@ -1,6 +1,7 @@
 namespace Ecierge.Uno.Controls;
 
 using System;
+using System.ComponentModel;
 using System.Linq;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
@@ -91,6 +92,11 @@ public partial class GroupedComboBox : ListViewBase
     /// The first item of every text, ignoring case, for the search by the typed text. It is built by the first search and dropped when the items or their texts change.
     /// </summary>
     private Dictionary<string, object>? itemsByText;
+
+    /// <summary>
+    /// The items of that search which report the changes of their properties.
+    /// </summary>
+    private readonly List<INotifyPropertyChanged> watchedItems = [];
 
     private readonly BindingEvaluator bindingEvaluator = new();
 
@@ -306,8 +312,13 @@ public partial class GroupedComboBox : ListViewBase
         {
             if (!IsEnabled) IsDropDownOpen = false;
         };
-        Unloaded += (_, _) => IsDropDownOpen = false;
-        Items.VectorChanged += (_, _) => itemsByText = null;
+        Unloaded += (_, _) =>
+        {
+            IsDropDownOpen = false;
+            // The items can live longer than the box
+            ForgetTexts();
+        };
+        Items.VectorChanged += (_, _) => ForgetTexts();
 #if HAS_UNO
         // Uno reports no change of Items when the items of a group change, so the box observes the groups itself
         RegisterPropertyChangedCallback(ItemsSourceProperty, (_, _) => ObserveGroups());
@@ -486,20 +497,48 @@ public partial class GroupedComboBox : ListViewBase
 
     private object? FindItem(string text)
     {
-        if (itemsByText is null)
+        var found = ItemsByText().GetValueOrDefault(text);
+        if (found is null || IsSameText(GetItemText(found), text)) return found;
+
+        // The text of the item changed without a notification
+        ForgetTexts();
+        return ItemsByText().GetValueOrDefault(text);
+    }
+
+    private Dictionary<string, object> ItemsByText()
+    {
+        if (itemsByText is { } known) return known;
+
+        ForgetTexts();
+        Dictionary<string, object> found = new(StringComparer.InvariantCultureIgnoreCase);
+        foreach (var item in Items.Where(item => item is not null))
         {
-            itemsByText = new(StringComparer.InvariantCultureIgnoreCase);
-            foreach (var item in Items.Where(item => item is not null)) itemsByText.TryAdd(GetItemText(item), item);
+            found.TryAdd(GetItemText(item), item);
+            if (item is INotifyPropertyChanged observable)
+            {
+                observable.PropertyChanged += OnItemPropertyChanged;
+                watchedItems.Add(observable);
+            }
         }
 
-        return itemsByText.GetValueOrDefault(text);
+        return itemsByText = found;
+    }
+
+    // Only drops the search, because an item can report a change on any thread
+    private void OnItemPropertyChanged(object? sender, PropertyChangedEventArgs e) => itemsByText = null;
+
+    private void ForgetTexts()
+    {
+        itemsByText = null;
+        foreach (var item in watchedItems) item.PropertyChanged -= OnItemPropertyChanged;
+        watchedItems.Clear();
     }
 
     private static bool IsSameText(string one, string other) => string.Equals(one, other, StringComparison.InvariantCultureIgnoreCase);
 
     private void OnDisplayMemberPathChanged()
     {
-        itemsByText = null;
+        ForgetTexts();
         UpdateDisplay(keepText: SelectedItem is null);
     }
 
@@ -528,7 +567,7 @@ public partial class GroupedComboBox : ListViewBase
     {
         base.OnGotFocus(e);
         // A property of an item can change its text without a change of the items
-        itemsByText = null;
+        ForgetTexts();
         UpdateFocusState();
     }
 
@@ -745,13 +784,13 @@ public partial class GroupedComboBox : ListViewBase
 
     private void OnGroupsChanged(IObservableVector<object> sender, IVectorChangedEventArgs e)
     {
-        itemsByText = null;
+        ForgetTexts();
         ObserveGroups();
     }
 
     private void OnGroupItemsChanged(IObservableVector<object> sender, IVectorChangedEventArgs e)
     {
-        itemsByText = null;
+        ForgetTexts();
         RebuildGroupedContainers();
     }
 
