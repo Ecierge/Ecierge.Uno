@@ -307,6 +307,23 @@ public sealed class GroupedComboBoxFocusTests
         Assert.AreEqual(FocusState.Keyboard, ((Control)page.Focused!).FocusState);
     }
 
+    [TestMethod]
+    public async Task Change_of_a_group_must_keep_the_focus_on_the_second_of_two_equal_items()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(groups: [new FloorGroup("North", "N1", "N1", "N2")]);
+        var second = page.Floors[1];
+        await page.OpenWithKeyboardAsync();
+        ((Control)page.Box.ContainerFromIndex(1)).Focus(FocusState.Keyboard);
+        await UIHelper.WaitForIdle();
+
+        page.Groups[0].Add(new Floor("North", "N3"));
+        await UIHelper.WaitForIdle();
+        Assert.AreEqual(1, page.Box.IndexFromContainer((DependencyObject)page.Focused!));
+        await page.PressAsync(VirtualKey.Enter);
+
+        Assert.AreSame(second, page.Box.SelectedItem);
+    }
+
     private static string? FocusStateOf(GroupedComboBox box) =>
         VisualStateManager.GetVisualStateGroups((FrameworkElement)VisualTreeHelper.GetChild(box, 0)).Single(group => group.Name == "FocusStates").CurrentState?.Name;
 }

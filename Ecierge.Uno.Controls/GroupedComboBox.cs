@@ -730,8 +730,7 @@ public partial class GroupedComboBox : ListViewBase
             if (!IsDropDownOpen || focused is null && IsFocusWithin(this)) return;
 
             dropDown?.UpdateLayout();
-            // Items of Uno does not find a row of a grouped source that is its own container
-            var index = focusedItem is null ? -1 : Items.ToList().IndexOf(focusedItem);
+            var index = focusedItem is null ? -1 : IndexOfItem(focusedItem);
             FocusItem(index >= 0 ? index : FindStartItem(), focusState);
         });
     }
