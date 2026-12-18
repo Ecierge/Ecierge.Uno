@@ -429,11 +429,8 @@ public abstract class Navigator
         NavigationResult result;
         try
         {
-            // Asked again on the thread of the user interface, which the creation of the page may have waited for
             var queued = request;
-            result = await Dispatcher.EnqueueAsync(() => queued.IsGivenUp
-                ? new ValueTask<NavigationResult>(SupersededResult())
-                : NavigateCoreAsync(queued));
+            result = await Dispatcher.EnqueueAsync(() => ShowPageAsync(queued, attempt));
         }
         catch
         {
@@ -518,6 +515,24 @@ public abstract class Navigator
     private static NavigationResult SupersededResult() => new("The navigation was superseded");
 
     /// <summary>
+    /// Shows the page of the request on the thread of the user interface.
+    /// </summary>
+    /// <param name="request">The request to navigate.</param>
+    /// <param name="attempt">The navigation of the request in this region.</param>
+    /// <returns>The result of the navigation.</returns>
+    private async ValueTask<NavigationResult> ShowPageAsync(NavigationRequest request, NavigationAttempts.Attempt attempt)
+    {
+        // Asked again on the thread of the user interface, which the creation of the page may have waited for
+        if (request.IsGivenUp) return SupersededResult();
+
+        var result = await NavigateCoreAsync(request);
+        // The page that is shown already is numbered while the thread that found it runs: another navigation can replace
+        // it before this one goes on on its own thread
+        if (result.IsSkipped) attempts.Record(attempt);
+        return result;
+    }
+
+    /// <summary>
     /// Tells whether a navigation to the request leaves what the region shows as it is, as a selector does with the item
     /// that is selected already, so that a dialog over it can stay.
     /// </summary>
@@ -559,16 +574,19 @@ public abstract class Navigator
 
     /// <summary>
     /// Sets the route and the name of the segment on the control together, to the page of the request, unless the
-    /// navigation was superseded and a newer one has shown its page in the region since.
+    /// region has another page instead by now or was emptied, or the navigation was superseded and a newer one has shown
+    /// its page in the region since.
     /// </summary>
     /// <param name="request">The request whose page was shown.</param>
     /// <param name="attempt">The navigation of the request in this region.</param>
     /// <returns>
-    /// <see langword="false"/> if the region shows the page of a newer navigation, which keeps its route.
+    /// <see langword="false"/> if the region shows something else, whose route it keeps.
     /// </returns>
     private bool TryRecordShown(NavigationRequest request, NavigationAttempts.Attempt attempt)
     {
-        if (request.Superseded.IsCancellationRequested && attempts.IsOvertaken(attempt)) return false;
+        if (attempts.IsPageLost(attempt)
+            || (request.Superseded.IsCancellationRequested && attempts.IsOvertaken(attempt)))
+            return false;
 
         Target?.SetNestedSegmentName(request.NameSegment.Name);
         SetRoute(request);
