@@ -177,6 +177,22 @@ public sealed class GroupedComboBoxItemTests
         Assert.AreEqual("North", page.DisplayedText());
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Field_must_show_an_item_that_is_its_own_container_with_the_template_of_that_item(bool bySelector)
+    {
+        var row = new GroupedComboBoxItem { Content = new Floor("East", "E1") };
+        if (bySelector) row.ContentTemplateSelector = new BuildingTemplateSelector();
+        else row.ContentTemplate = GroupedComboBoxPage.TextTemplate(nameof(Floor.Building));
+        var page = await GroupedComboBoxPage.LoadAsync(configure: box => box.ItemsSource = new[] { row });
+
+        page.Box.SelectedItem = row;
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual("East", page.DisplayedText());
+    }
+
     private static string TextOf(DependencyObject container) => string.Concat(UIHelper.GetChildren<TextBlock>(container).Select(block => block.Text));
 
     private static string? CommonStateOf(DependencyObject container) =>

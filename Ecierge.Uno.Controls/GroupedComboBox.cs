@@ -387,7 +387,12 @@ public partial class GroupedComboBox : ListViewBase
         if (contentPresenter is not null)
         {
             // Without content the template would show the data context that the box inherits from the page
-            contentPresenter.ContentTemplate = SelectedItem is null ? null : ItemTemplate ?? ItemTemplateSelector?.SelectTemplate(SelectedItem, contentPresenter);
+            // An item that is its own container can have a template of its own, which its row in the drop-down uses too
+            var row = SelectedItem as GroupedComboBoxItem;
+            contentPresenter.ContentTemplate = SelectedItem is null
+                ? null
+                : row?.ContentTemplate ?? row?.ContentTemplateSelector?.SelectTemplate(content, contentPresenter)
+                    ?? ItemTemplate ?? ItemTemplateSelector?.SelectTemplate(SelectedItem, contentPresenter);
             // An element of a row stays in the drop-down, one element cannot be in two places
             contentPresenter.Content = SelectedItem is GroupedComboBoxItem && content is UIElement ? text : content;
         }
