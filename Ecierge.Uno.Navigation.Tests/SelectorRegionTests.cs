@@ -28,7 +28,12 @@ public class SelectorRegionTests
     /// dialog Note. The pages of Physical and Digital have a selector of their own, and Physical has the dialog Edit.
     /// The page of Report is for the report of a value, with the page Details below it.
     /// </summary>
-    private static NavigationTestHost CreateHost(FakeTimeProvider? time = null, IAuthorizationService? rules = null, bool isReportValueOptional = false)
+    private static NavigationTestHost CreateHost(
+        FakeTimeProvider? time = null,
+        IAuthorizationService? rules = null,
+        bool isReportValueOptional = false,
+        bool hasNoteOptionalValue = false
+    )
     {
         var host = NavigationTestHost.Create(
             (views, _, routes) =>
@@ -46,7 +51,9 @@ public class SelectorRegionTests
                         ]),
                         new NameSegment("Digital", nested: [new NameSegment("Domain", isDefault: true), new NameSegment("Website")]),
                         new NameSegment("Report", v[typeof(PageView)], new DataSegment("ReportId", null, !isReportValueOptional, new NameSegment("Details", v[typeof(PageView)]))),
-                        new DialogSegment("Note", v[typeof(PageView)])
+                        hasNoteOptionalValue
+                            ? new DialogSegment("Note", v[typeof(PageView)], new DataSegment("NoteId", null, false))
+                            : new DialogSegment("Note", v[typeof(PageView)])
                     ])
                 ]);
             },
@@ -1517,6 +1524,67 @@ public class SelectorRegionTests
 
         var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the move to fail.");
         Assert.AreSequenceEqual(new[] { "The region that shows 'Form/Report/1/Details' cannot be emptied to show 'Form/Report/2'" }, failed.Errors, "Expected the reason.");
+    }
+
+    [TestMethod]
+    [DataRow("Form/Report", "Form/Report/2", DisplayName = "the value is added")]
+    [DataRow("Form/Report/2", "Form/Report", DisplayName = "the value is left out")]
+    public async Task A_move_that_only_adds_or_leaves_out_the_optional_value_of_a_page_must_show_the_target(string shown, string target)
+    {
+        var time = new FakeTimeProvider();
+        using var host = CreateHost(time, isReportValueOptional: true);
+        await host.Root.NavigateRouteAsync(this, shown);
+
+        var moving = host.Root.NavigateToAsync(this, host.Root.ParseRoute(target)).AsTask();
+        // A move that waits for a region that no page attaches fails when the time is over
+        time.Advance(RegionTimeout);
+        var response = await moving;
+
+        Assert.IsTrue(response.Success, "Expected the page to be shown.");
+        Assert.AreEqual(target, response.Route.ToPath(), "Expected the response to name what is shown.");
+        Assert.AreEqual(target, host.Root.Journal.Current!.Path, "Expected the history to have it.");
+    }
+
+    [TestMethod]
+    [DataRow("Form/Mechanical/!Note", "Form/Mechanical/!Note/2", DisplayName = "the value of the dialog is added")]
+    [DataRow("Form/Mechanical/!Note/2", "Form/Mechanical/!Note", DisplayName = "the value of the dialog is left out")]
+    public async Task A_move_that_only_adds_or_leaves_out_the_optional_value_of_a_dialog_must_show_the_target(string shown, string target)
+    {
+        var time = new FakeTimeProvider();
+        using var host = CreateHost(time, hasNoteOptionalValue: true);
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute(shown));
+
+        var moving = host.Root.NavigateToAsync(this, host.Root.ParseRoute(target)).AsTask();
+        time.Advance(RegionTimeout);
+        var response = await moving;
+
+        Assert.IsTrue(response.Success, "Expected the dialog to be shown.");
+        Assert.AreEqual(target, response.Route.ToPath(), "Expected the response to name what is shown.");
+        Assert.AreEqual(target, host.Root.Journal.Current!.Path, "Expected the history to have it.");
+    }
+
+    [TestMethod]
+    public async Task A_move_that_adds_the_optional_value_of_a_page_with_a_region_must_show_the_page_below_in_that_region()
+    {
+        var time = new FakeTimeProvider();
+        using var host = CreateHost(time, isReportValueOptional: true);
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Report" => typeof(FakeNavigator),
+            _ => null
+        };
+        await host.Root.NavigateRouteAsync(this, "Form/Report");
+        var region = (FakeNavigator)SelectorOf(host).ChildNavigator!;
+
+        var moving = host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2/Details")).AsTask();
+        time.Advance(RegionTimeout);
+        var response = await moving;
+
+        Assert.IsTrue(response.Success, "Expected the page of the value and the page below it to be shown.");
+        Assert.AreEqual("Form/Report/2/Details", response.Route.ToPath(), "Expected the response to name what is shown.");
+        Assert.AreEqual("Details", region.NavigatedName, "Expected the page below in the region of the page.");
+        Assert.DoesNotContain(step => step.Navigator == region && step.Request.RouteSegment.Name == "ReportId", host.Plan.Navigated, "Expected the value to stay a value of the page.");
     }
 
     [TestMethod]
