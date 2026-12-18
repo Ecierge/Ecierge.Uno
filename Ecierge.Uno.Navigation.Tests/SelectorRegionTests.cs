@@ -851,6 +851,29 @@ public class SelectorRegionTests
         Assert.AreEqual(shown, host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
     }
 
+    [TestMethod]
+    public async Task A_selection_from_another_thread_that_is_left_once_its_page_is_recorded_must_not_give_the_selector_the_region_of_its_page()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical/Leased");
+        var selector = SelectorOf(host);
+        await selector.SelectByUserAsync("Mechanical");
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        // The user selects another item after the next work of the selection for the thread of the user interface, which
+        // records the page of the selection
+        selector.Selecting = _ =>
+        {
+            selector.Selecting = null;
+            dispatcher.AfterNextFunction = async () => await selector.SelectByUserAsync("Digital");
+        };
+        dispatcher.HasThreadAccess = false;
+
+        var response = await selector.SelectByUserAsync("Physical").AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the selection of the page that was replaced to be given up.");
+        Assert.AreEqual("Form/Digital/Domain", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection, and not the region of the page that was left.");
+    }
+
     /// <summary>
     /// Opens the dialog Note over the page Physical, which then attaches its region under the dialog and shows its page
     /// Owned there.
