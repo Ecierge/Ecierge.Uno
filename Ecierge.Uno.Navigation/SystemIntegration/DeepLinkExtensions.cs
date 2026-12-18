@@ -53,7 +53,7 @@ public static class DeepLinkExtensions
     /// network. A handle is taken from the navigator of its page, because a dialog that is open can use the name of the
     /// data of a page for another value.
     /// </summary>
-    private static Routing.Route WithShownHandles(Routing.Route route, Navigator root)
+    internal static Routing.Route WithShownHandles(Routing.Route route, Navigator root)
     {
         var shared = route.CommonPrefixLength(root.ActualRoute);
         var serviceProvider = root.ServiceProvider;
