@@ -116,6 +116,17 @@ public sealed class GroupedComboBoxItemTests
         Assert.AreSame(groupStyle, Assert.ContainsSingle(page.Box.GroupStyle));
     }
 
+    [TestMethod]
+    public async Task Boxes_without_a_GroupStyle_must_not_share_one()
+    {
+        var first = await GroupedComboBoxPage.LoadAsync(configure: box => box.GroupStyle.Clear());
+        var firstStyle = Assert.ContainsSingle(first.Box.GroupStyle);
+
+        var second = await GroupedComboBoxPage.LoadAsync(configure: box => box.GroupStyle.Clear());
+
+        Assert.AreNotSame(firstStyle, Assert.ContainsSingle(second.Box.GroupStyle));
+    }
+
     private static string TextOf(DependencyObject container) => string.Concat(UIHelper.GetChildren<TextBlock>(container).Select(block => block.Text));
 
     private static string? CommonStateOf(DependencyObject container) =>
