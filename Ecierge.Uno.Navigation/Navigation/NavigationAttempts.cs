@@ -92,9 +92,10 @@ internal sealed class NavigationAttempts
     private Action? putBackUnloaded;
 
     /// <summary>
-    /// The number of the page that was taken back last because its view was not loaded.
+    /// The number of the page that was taken back last because its view was not loaded, or <see langword="null"/> while
+    /// none was. A page that the control restored has the first number, which no navigation gave it.
     /// </summary>
-    private long takenBack;
+    private long? takenBack;
 
     /// <summary>
     /// Gets the number of the page that the region records as shown. Every page has its own; a navigation that finds its
