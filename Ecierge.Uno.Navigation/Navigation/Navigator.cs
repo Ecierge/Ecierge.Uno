@@ -363,7 +363,8 @@ public abstract class Navigator
                 : await Dispatcher.EnqueueAsync(() => TryRecordShown(page, attempt));
             if (!isRecorded) return result;
 
-            await WaitForVisualTree();
+            // The view is a control, which is read on the thread of the user interface only
+            await Dispatcher.EnqueueAsync(() => WaitForVisualTree());
         }
         else
         {
