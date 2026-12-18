@@ -82,6 +82,12 @@ public interface INavigationEntity
 internal interface IRouteBoundEntity
 {
     INavigationData? Context { get; }
+
+    /// <summary>
+    /// Gets the task that the handle was made with, or <see langword="null"/> if it was made without one. A reload does
+    /// not replace it.
+    /// </summary>
+    Task? GivenTask { get; }
 }
 
 /// <summary>
@@ -92,6 +98,7 @@ public sealed class NavigationEntity<TEntity> : INavigationEntity, IRouteBoundEn
 {
     private readonly Func<string, Task<TEntity>> loader;
     private readonly object gate = new();
+    private readonly Task<TEntity>? given;
     private Task<TEntity>? task;
 
     /// <summary>
@@ -100,6 +107,8 @@ public sealed class NavigationEntity<TEntity> : INavigationEntity, IRouteBoundEn
     internal INavigationData? Context { get; init; }
 
     INavigationData? IRouteBoundEntity.Context => Context;
+
+    Task? IRouteBoundEntity.GivenTask => given;
 
     /// <summary>
     /// Creates a handle of an entity that is not loaded yet.
@@ -133,7 +142,7 @@ public sealed class NavigationEntity<TEntity> : INavigationEntity, IRouteBoundEn
     public NavigationEntity(string primitive, Task<TEntity> task, Func<string, Task<TEntity>> loader)
         : this(primitive, loader)
     {
-        this.task = task ?? throw new ArgumentNullException(nameof(task));
+        this.task = given = task ?? throw new ArgumentNullException(nameof(task));
     }
 
     /// <inheritdoc/>
