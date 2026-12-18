@@ -75,7 +75,7 @@
                 <VisualState x:Name="FocusedNotEditable">
                   <VisualState.Setters>
                     <Setter Target="FocusedLine.Visibility" Value="Visible" />
-                    <Setter Target="PopupBorder.Margin" Value="0,30,0,0" />
+                    <Setter Target="PopupBorder.Margin" Value="0,-2,0,0" />
                   </VisualState.Setters>
                 </VisualState>
                 <VisualState x:Name="FocusedEditable">
