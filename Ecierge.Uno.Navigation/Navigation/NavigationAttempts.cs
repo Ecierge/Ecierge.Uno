@@ -40,6 +40,12 @@ internal sealed class NavigationAttempts
         /// before it is loaded never loads, so nobody may wait for it any more.
         /// </summary>
         public CancellationTokenSource Removed { get; } = new();
+
+        /// <summary>
+        /// Gets or sets the number of the page that the region recorded as shown for the navigation (see
+        /// <see cref="Shown"/>), or <see langword="null"/> while it has recorded none.
+        /// </summary>
+        public long? Page { get; set; }
     }
 
     /// <summary>
@@ -59,6 +65,7 @@ internal sealed class NavigationAttempts
     /// The ones that have not ended, the oldest first.
     /// </summary>
     private readonly List<Attempt> pending = new();
+    private Attempt? latest;
     private long started;
     private long succeeded;
     private Attempt page = new(0, static () => { }, static () => { });
@@ -159,16 +166,17 @@ internal sealed class NavigationAttempts
     }
 
     /// <summary>
-    /// Gets the number of the newest navigation that has started. A request that a page makes while it is created reads
-    /// it to know the navigation that creates the page, which is the newest one unless another has started since.
+    /// Gets the newest navigation that has started, or <see langword="null"/> if none has. A request that a page makes
+    /// while it is created reads it to know the navigation that creates the page, which is the newest one unless another
+    /// has started since.
     /// </summary>
-    public long Latest
+    public Attempt? Latest
     {
         get
         {
             lock (gate)
             {
-                return started;
+                return latest;
             }
         }
     }
@@ -287,6 +295,7 @@ internal sealed class NavigationAttempts
         {
             var attempt = new Attempt(++started, undo, putBack);
             pending.Add(attempt);
+            latest = attempt;
             return attempt;
         }
     }
@@ -340,23 +349,45 @@ internal sealed class NavigationAttempts
     }
 
     /// <summary>
+    /// Takes the page that the region records as shown for that of the navigation, which has shown it or found it shown
+    /// already.
+    /// </summary>
+    /// <param name="attempt">The navigation.</param>
+    /// <returns>The value of <see cref="Shown"/>.</returns>
+    public long Record(Attempt attempt)
+    {
+        lock (gate)
+        {
+            attempt.Page = shownPage;
+            return shownPage;
+        }
+    }
+
+    /// <summary>
     /// Tells whether a newer navigation has shown its page, or the region was taken over, after the navigation started.
     /// </summary>
     /// <param name="attempt">The navigation.</param>
     /// <returns><see langword="true"/> if the region shows what a newer navigation or a takeover put there.</returns>
-    public bool IsOvertaken(Attempt attempt) => IsOvertaken(attempt.Number);
-
-    /// <summary>
-    /// Tells whether a newer navigation has shown its page, or the region was taken over, after the navigation with the
-    /// number started.
-    /// </summary>
-    /// <param name="number">The number of the navigation, as <see cref="Latest"/> gave it.</param>
-    /// <returns><see langword="true"/> if the region shows what a newer navigation or a takeover put there.</returns>
-    public bool IsOvertaken(long number)
+    public bool IsOvertaken(Attempt attempt)
     {
         lock (gate)
         {
-            return succeeded > number;
+            return succeeded > attempt.Number;
+        }
+    }
+
+    /// <summary>
+    /// Tells whether the region does not show the page of the navigation any more, or will not show it. Once the region
+    /// has recorded that page, any other page replaces it, also one of a navigation that started before, and so does
+    /// emptying the region. Until then only a newer navigation or a takeover does (see <see cref="IsOvertaken"/>).
+    /// </summary>
+    /// <param name="attempt">The navigation.</param>
+    /// <returns><see langword="true"/> if the region has something else instead of the page of the navigation.</returns>
+    public bool IsPageLost(Attempt attempt)
+    {
+        lock (gate)
+        {
+            return attempt.Page is { } page ? page != shownPage : succeeded > attempt.Number;
         }
     }
 
