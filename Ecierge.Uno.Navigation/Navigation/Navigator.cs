@@ -821,7 +821,7 @@ public abstract class Navigator
 
     /// <summary>
     /// Gets a value that tells whether the region and the regions around it still show the route, so that no newer
-    /// navigation has replaced its page.
+    /// navigation has replaced its page. A page that got a value since, also one that had none before, is another page.
     /// </summary>
     /// <param name="route">The route from the root to the page of this region.</param>
     /// <param name="shownPage">
@@ -834,7 +834,7 @@ public abstract class Navigator
     /// </param>
     /// <returns><see langword="true"/> if the page of the route is shown.</returns>
     internal bool IsShowing(Routing.Route route, long shownPage, bool isStartedOnScreen = true)
-     => ShownPage == shownPage && route.IsPrefixOf(Route) && (!isStartedOnScreen || IsOnScreen);
+     => ShownPage == shownPage && route.IsSameLocationAs(Route) && (!isStartedOnScreen || IsOnScreen);
 
     /// <summary>
     /// Gets a value that tells whether the region is on the screen: every region around it has the next one as its
@@ -911,7 +911,7 @@ public abstract class Navigator
         // A region that was attached already can be the one of a page that replaced the page of the caller, and a dialog
         // over the page, which ends the wait too, is not the region inside it
         return superseded.IsCancellationRequested
-               || Route.CommonPrefixLength(shown) < shown.Segments.Length
+               || !shown.IsSameLocationAs(Route)
                || ChildNavigator is IDialogNavigator
             ? null
             : ChildNavigator;
