@@ -479,8 +479,8 @@ public abstract class Navigator
             // asked again there
             var recorded = request;
             var isRecorded = Target is null
-                ? TryRecordShown(recorded, page)
-                : await Dispatcher.EnqueueAsync(() => TryRecordShown(recorded, page));
+                ? TryRecordShown(recorded, attempt)
+                : await Dispatcher.EnqueueAsync(() => TryRecordShown(recorded, attempt));
             if (!isRecorded) return SupersededResult();
 
             if (!result.IsSkipped) FindChildNavigator(request.NameSegment);
@@ -545,6 +545,7 @@ public abstract class Navigator
         NavigationAttempts.Attempt attempt
     )
     {
+        // Asked again on the thread of the user interface, which the creation of the page may have waited for
         if (request.IsGivenUp || attempts.IsOvertaken(attempt)) return (SupersededResult(), attempts.Page);
 
         NavigationResult result;
@@ -558,6 +559,9 @@ public abstract class Navigator
             attempts.Close(attempt);
         }
 
+        // The page that is shown already is numbered while the thread that found it runs: another navigation can replace
+        // it before this one goes on on its own thread
+        if (result.IsSkipped) attempts.Record(attempt);
         if (!result.Success || result.IsSkipped) return (result, attempts.Page);
 
         // A navigation that was left while its page was created, and after which a newer one has shown a page, records
@@ -620,13 +624,13 @@ public abstract class Navigator
     /// navigation has shown its page in the region since, or the region was emptied.
     /// </summary>
     /// <param name="request">The request whose page was shown.</param>
-    /// <param name="page">The navigation whose page the region showed for the request.</param>
+    /// <param name="attempt">The navigation of the request in this region.</param>
     /// <returns>
-    /// <see langword="false"/> if the region shows another page, which keeps its route, or none.
+    /// <see langword="false"/> if the region shows something else, whose route it keeps, or none.
     /// </returns>
-    private bool TryRecordShown(NavigationRequest request, NavigationAttempts.Attempt page)
+    private bool TryRecordShown(NavigationRequest request, NavigationAttempts.Attempt attempt)
     {
-        if (attempts.Page != page) return false;
+        if (attempts.IsPageLost(attempt)) return false;
 
         Target?.SetNestedSegmentName(request.NameSegment.Name);
         SetRoute(request);
