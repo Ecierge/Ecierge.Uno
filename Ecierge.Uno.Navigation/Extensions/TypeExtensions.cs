@@ -237,8 +237,8 @@ internal static class TypeExtensions
             var taskProperty = tcsType.GetProperty("Task")!;
 
             // The continuation runs at once for a task that is complete already, so the converted task is complete too when
-            // it is returned. The constructor of a view model may read its result, and the single thread of WebAssembly
-            // cannot wait for a continuation that is only queued
+            // it is returned. The constructor of a view model may read its result, and WebAssembly without multithreading,
+            // which is the default, cannot wait for a continuation that is only queued
             var _ = originalTask.ContinueWith(t =>
             {
 #pragma warning disable CA1031 // Do not catch general exception types

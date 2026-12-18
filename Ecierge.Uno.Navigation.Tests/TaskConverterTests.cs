@@ -19,8 +19,8 @@ public class TaskConverterTests
         return converted.GetType().GetProperty(nameof(Task<object>.Result))!.GetValue(converted);
     }
 
-    // The scheduler runs one task at a time, as the single thread of WebAssembly does: whatever the function queues there
-    // cannot start before the function ends
+    // The scheduler runs one task at a time, as WebAssembly without multithreading does: whatever the function queues
+    // there cannot start before the function ends
     private static Task<T> OnSingleThread<T>(Func<T> function)
      => Task.Factory.StartNew(
             function,
@@ -64,8 +64,9 @@ public class TaskConverterTests
     }
 
     /// <summary>
-    /// The constructor of a view model may read the result of the task that it is given. The single thread of WebAssembly
-    /// cannot wait, so the task of an entity that is loaded already has to be complete when the constructor gets it.
+    /// The constructor of a view model may read the result of the task that it is given. WebAssembly without
+    /// multithreading cannot wait, so the task of an entity that is loaded already has to be complete when the
+    /// constructor gets it.
     /// </summary>
     [TestMethod]
     public async Task A_complete_task_must_give_a_converted_task_that_is_complete_at_once()
