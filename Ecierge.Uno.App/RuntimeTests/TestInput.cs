@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Threading.Tasks;
 
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using Windows.Foundation;
@@ -67,6 +68,43 @@ internal static class TestInput
         keyboard.Send(key, VirtualKeyModifiers.None, character: null, down: false);
 #endif
         await UIHelper.WaitForIdle();
+    }
+
+    /// <summary>
+    /// Holds a modifier key down while <paramref name="action"/> runs.
+    /// </summary>
+    public static async Task HoldAsync(XamlRoot root, VirtualKey key, VirtualKeyModifiers modifiers, Func<Task> action)
+    {
+#if __WASM__
+        await Task.CompletedTask;
+        throw new AssertInconclusiveException("The browser head cannot hold a key down.");
+#else
+        var keyboard = RequireKeyboard(root);
+
+        keyboard.Send(key, modifiers, character: null, down: true);
+        try
+        {
+            await action();
+        }
+        finally
+        {
+            keyboard.Send(key, VirtualKeyModifiers.None, character: null, down: false);
+        }
+#endif
+    }
+
+    /// <summary>
+    /// Reports a click on an item to the list, with the modifier keys that the event of the pointer carries, the way the release of a pointer does.
+    /// </summary>
+    /// <remarks>
+    /// The injected pointer of Uno carries no modifier keys, whatever keys are held down, so this calls the internal method that the release of a pointer ends in.
+    /// </remarks>
+    public static void Click(ListViewBase list, int index, VirtualKeyModifiers modifiers)
+    {
+        var click = typeof(ListViewBase).GetMethod("OnItemClicked", BindingFlags.Instance | BindingFlags.NonPublic, [typeof(int), typeof(VirtualKeyModifiers)]);
+        if (click is null) throw new AssertInconclusiveException("This version of Uno has no entry point for a click that the tests know.");
+
+        click.Invoke(list, BindingFlags.DoNotWrapExceptions, binder: null, [index, modifiers], culture: null);
     }
 
     /// <summary>

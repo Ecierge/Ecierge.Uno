@@ -284,7 +284,7 @@ public partial class GroupedComboBox : ListViewBase
         // An event instead of the override, because Uno does not call the override of this method in a class of another assembly
         PreviewKeyDown += OnPreviewKeyDown;
         SelectionChanged += (_, _) => UpdateDisplay(keepText: isSelectingTypedText);
-        ItemClick += (_, e) => AcceptItem(IndexOfClickedItem(e.ClickedItem));
+        ItemClick += OnItemClick;
         IsEnabledChanged += (_, _) =>
         {
             if (!IsEnabled) IsDropDownOpen = false;
@@ -563,6 +563,15 @@ public partial class GroupedComboBox : ListViewBase
         if (index >= 0) SelectedIndex = index;
         IsDropDownOpen = false;
         UpdateDisplay(keepText: false);
+    }
+
+    private void OnItemClick(object sender, ItemClickEventArgs e)
+    {
+        var index = IndexOfClickedItem(e.ClickedItem);
+
+        // The base class selects the clicked item after this event, and with Ctrl down it clears the selection of an item that is selected already, so the box accepts the item after that
+        if (IsKeyDown(VirtualKey.Control)) DispatcherQueue.TryEnqueue(() => AcceptItem(index));
+        else AcceptItem(index);
     }
 
     /// <summary>
