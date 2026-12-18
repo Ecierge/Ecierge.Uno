@@ -14,6 +14,9 @@
     <ResourceDictionary Source="ms-appx:///Ecierge.Uno.Controls/GroupedComboBoxItemStyle.xaml" />
   </ResourceDictionary.MergedDictionaries>
 
+  <!-- The accessible name of the drop-down button: an app can override it by key, for example to translate it. -->
+  <x:String x:Key="GroupedComboBoxDropDownButtonName">Toggle drop-down</x:String>
+
   <Style x:Key="DefaultGroupedComboBoxStyle" TargetType="comp:GroupedComboBox">
     <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
     <win:Setter Property="IsSwipeEnabled" Value="True" />
@@ -145,6 +148,7 @@
                                                          Converter={StaticResource InverseBoolToVisibilityConverter}}" />
 
                   <Button x:Name="DropDownButton"
+                          AutomationProperties.Name="{ThemeResource GroupedComboBoxDropDownButtonName}"
                           Grid.Column="1"
                           Width="20"
                           MinWidth="20"

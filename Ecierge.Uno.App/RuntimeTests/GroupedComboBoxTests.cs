@@ -766,6 +766,16 @@ public sealed class GroupedComboBoxTests
         Assert.AreSame(second, page.Box.SelectedItem);
     }
 
+    [TestMethod]
+    public async Task Drop_down_button_must_have_a_name_for_screen_readers()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync();
+
+        var peer = FrameworkElementAutomationPeer.CreatePeerForElement(page.DropDownButton)!;
+
+        Assert.AreEqual("Toggle drop-down", peer.GetName());
+    }
+
     private static List<string> TextsOf(GroupedComboBoxPage page) => [.. UIHelper.GetChildren<TextBlock>(page.DropDown).Select(block => block.Text)];
 
     private static List<object?> CollectSelections(GroupedComboBox box)
