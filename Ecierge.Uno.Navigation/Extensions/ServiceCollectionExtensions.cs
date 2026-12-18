@@ -6,6 +6,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.UI.Dispatching;
 
@@ -56,6 +57,9 @@ public static class ServiceCollectionExtensions
                 provider.GetServices<IValidateOptions<NavigationOptions>>()));
         }
 
+        // An application that has its own rule may register it before or after this call
+        services.TryAddSingleton<IDeepLinkTargetSelector, FirstWindowDeepLinkTargetSelector>();
+
         return
             services
                 .AddSingleton<IPostConfigureOptions<NavigationOptions>, PostConfigureNavigationOptions>()
@@ -77,6 +81,7 @@ public static class ServiceCollectionExtensions
                 .AddScopedInstance<Navigator>()
                 .AddScopedInstance<NameSegment>()
                 .AddSingleton<INavigationStatus, NavigationStatus>()
+                .AddSingleton<IPendingNavigation, PendingNavigation>()
 
                 .AddScopedInstance<INavigationData>()
 
@@ -119,7 +124,10 @@ public static class ServiceCollectionExtensions
                 .AddSingleton<IViewRegistry>(sp => (IViewRegistry)sp.GetRequiredService(views.GetType()))
 
                 .AddSingleton(routes.GetType(), routes)
-                .AddSingleton<IRouteRegistry>(sp => (RouteRegistry)sp.GetRequiredService(routes.GetType()));
+                .AddSingleton<IRouteRegistry>(sp => (RouteRegistry)sp.GetRequiredService(routes.GetType()))
+
+                // The deep link source and the browser history exist only on the platforms that have them
+                .AddPlatformServices();
     }
 
     /// <summary>

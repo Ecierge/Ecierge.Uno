@@ -602,6 +602,19 @@ public class NavigationDataMapTests
     }
 
     [TestMethod]
+    public async Task A_link_below_the_shown_pages_must_load_with_their_handles()
+    {
+        using var host = CreateRoomHost([]);
+        await host.Root.NavigateRouteAsync(this, "Building/b1");
+        var shown = host.Root.ActualRoute.Data[Name];
+
+        await host.Root.NavigateToLinkAsync(this, new Uri("https://console.example.com/Building/b1/Room/r1"));
+        var room = (IRouteBoundEntity)host.Root.ActualRoute.Data[RoomName];
+
+        Assert.AreSame(shown, room.Context![Name], "Expected the loader of the room to get the building that is shown, not one of its own.");
+    }
+
+    [TestMethod]
     public void A_handle_must_not_keep_the_handle_that_it_replaces()
     {
         var map = new RoomMap([]);
@@ -1074,6 +1087,22 @@ public class NavigationDataMapTests
 
         Assert.IsTrue(room.Context!.ContainsKey(HallName), "Expected the loader to get the hall that the dialog is opened over.");
         Assert.AreNotSame(first.Route.Data[RoomName], second.Route.Data[RoomName], "Expected the handle that was made without the hall to be made again.");
+    }
+
+    [TestMethod]
+    public async Task A_link_to_a_dialog_must_give_its_handle_the_building_that_is_shown_and_the_hall_that_it_is_opened_over()
+    {
+        using var host = CreateRoomHost([]);
+        await host.Root.NavigateRouteAsync(this, "Building/b1/!EditRoom/r1");
+        var building = host.Root.ActualRoute.Data[Name];
+
+        var response = await host.Root.NavigateToLinkAsync(this, new Uri("https://console.example.com/Building/b1/Hall/h1/!EditRoom/r1"));
+        var context = ((IRouteBoundEntity)host.Root.ActualRoute.Data[RoomName]).Context!;
+
+        Assert.IsTrue(response.Success, "Expected the dialog to open.");
+        Assert.AreSame(building, context[Name], "Expected the loader to get the handle of the building that the window shows, so that it is not loaded again.");
+        Assert.AreSame(host.Root.ActualRoute.Data[HallName], context[HallName], "Expected the loader to get the hall that the dialog is opened over.");
+        Assert.AreSequenceEqual(new[] { "b1" }, server.Requests, "Expected the building to be loaded once.");
     }
 
     [TestMethod]

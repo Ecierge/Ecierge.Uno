@@ -9,6 +9,7 @@ using Ecierge.Uno.Navigation.UI;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml.Controls;
 
 public static partial class WindowExtensions
@@ -27,11 +28,8 @@ public static partial class WindowExtensions
 
         bool requiresDelayedActivation = false;
         // TODO: Implement schema activation check
-#if WINDOWS10_0_17763_0_OR_GREATER
-        requiresDelayedActivation = Activation.IsAppInstanceActivationSupported() && Activation.GetProtocolActivationUriWithWindowsRuntime() is Uri;
-#elif DESKTOP
-        requiresDelayedActivation = Activation.GetProtocolActivationUriFromCommandLineArguments(Environment.GetCommandLineArgs()) is Uri;
-#else
+#if WINDOWS10_0_17763_0_OR_GREATER || DESKTOP
+        requiresDelayedActivation = Activation.GetProtocolActivationUri() is Uri;
 #endif
         var hostLifetime = serviceProvider.GetRequiredService<IHostApplicationLifetime>();
         if (!requiresDelayedActivation) window.Activate();
@@ -66,13 +64,52 @@ public static partial class WindowExtensions
         }
         else
         {
-            await navigator.NavigateDefaultAsync(Application.Current, rootSegment);
+            await OpenFirstPageAsync(navigator, rootSegment, Application.Current).ConfigureAwait(true);
         }
 
         if (navRoot is LoadingView loadingView)
         {
             loadingView.Source = new LoadingTask(hostLifetime.ApplicationStarted, navRoot);
         }
+    }
+
+    /// <summary>
+    /// Opens the page that a link asked for, or the default page of the application when there is no link, the link
+    /// names no page or its page cannot be shown, so that the application never starts empty because of a link. A link
+    /// that going back or forward gave up has not failed, and what the user went to stays.
+    /// </summary>
+    /// <param name="navigator">The root navigator of the window.</param>
+    /// <param name="rootSegment">The segment whose default nested segment is the default page.</param>
+    /// <param name="initiator">The object that starts the navigation.</param>
+    /// <returns>The task that ends when a page is shown.</returns>
+    internal static async Task OpenFirstPageAsync(Navigator navigator, RouteSegment rootSegment, object initiator)
+    {
+        var pending = navigator.ServiceProvider.GetRequiredService<IPendingNavigation>();
+        if (pending.Consume() is { } path)
+        {
+#pragma warning disable CA1031 // Do not catch general exception types
+            try
+            {
+                // Reading the route creates the data maps of its values, which can fail too
+                if (navigator.TryParseRoute(path, null, out var route))
+                {
+                    var response = await navigator.NavigateRouteAsync(initiator, route, HistoryMode.Replace).ConfigureAwait(true);
+                    if (response is { Success: true } or NavigationSupersededResponse) return;
+                }
+            }
+            catch (Exception ex)
+            {
+                var logger = navigator.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(WindowExtensions));
+                logger.LogError(ex, "Failed to open the page {Path} that the application was started with", path);
+            }
+#pragma warning restore CA1031 // Do not catch general exception types
+
+            // The route can fail after it opened its dialog, which must not stay over the default page. A dialog that
+            // refuses to close keeps the dialogs around it, which it would leave the tree of the navigators with
+            await Navigator.CloseDialogsAsync(navigator.DialogsBelow()).ConfigureAwait(true);
+        }
+
+        await navigator.NavigateDefaultAsync(initiator, rootSegment).ConfigureAwait(true);
     }
 
     public static Navigator GetRootNavigator([NotNull] this Window window)
