@@ -906,14 +906,13 @@ public abstract class Navigator
                 ChildNavigatorChanged -= OnChildNavigatorChanged;
                 for (var current = this; current is not null; current = current.Parent) current.ShownPageChanged -= OnShownPageChanged;
             }
-
-            if (!IsShowing(shown, shownPage, isStartedOnScreen)) return null;
         }
 
-        // A region that was attached already can be the one of a page that replaced the page of the caller, and a dialog
-        // over the page, which ends the wait too, is not the region inside it
+        // The page of the caller can have been replaced, also by one at the same route, when the region was attached
+        // already, during the wait or while this waits for the thread of the user interface. A dialog over the page,
+        // which ends the wait too, is not the region inside it
         Navigator? Read()
-         => superseded.IsCancellationRequested || !shown.IsSameLocationAs(Route) || ChildNavigator is IDialogNavigator
+         => superseded.IsCancellationRequested || !IsShowing(shown, shownPage, isStartedOnScreen) || ChildNavigator is IDialogNavigator
             ? null
             : ChildNavigator;
         // The control of a region takes over what it shows right after the region is attached, on the thread of the user
