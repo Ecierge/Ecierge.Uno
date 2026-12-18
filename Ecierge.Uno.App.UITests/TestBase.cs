@@ -39,7 +39,7 @@ public abstract class TestBase
 
         try
         {
-            await Page.GotoAsync("/");
+            await Page.GotoAsync(Constants.WebAssemblyDefaultUri.AbsoluteUri);
         }
         catch (PlaywrightException ex) when (ex.Message.Contains("ERR_CONNECTION_REFUSED", StringComparison.Ordinal))
         {
