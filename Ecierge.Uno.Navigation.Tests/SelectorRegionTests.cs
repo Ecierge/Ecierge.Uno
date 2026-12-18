@@ -823,6 +823,34 @@ public class SelectorRegionTests
         Assert.AreEqual("Form/Physical/Owned", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
     }
 
+    [TestMethod]
+    [DataRow("Digital", "Form/Digital", "Form/Digital/Domain")]
+    [DataRow("Digital,Physical", "Form/Physical", "Form/Physical/Owned")]
+    public async Task A_selection_from_another_thread_that_finds_its_item_selected_must_be_given_up_when_the_item_is_left_before_it_goes_on(
+        string items,
+        string recorded,
+        string shown
+    )
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical");
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        var selector = SelectorOf(host);
+        // The user selects other items after the thread of the user interface has found the item of the selection
+        // selected already
+        dispatcher.AfterNextFunction = async () =>
+        {
+            foreach (var item in items.Split(',')) await selector.SelectByUserAsync(item);
+        };
+        dispatcher.HasThreadAccess = false;
+
+        var response = await selector.SelectByUserAsync("Physical").AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the selection of the page that was replaced to be given up.");
+        Assert.AreEqual(recorded, selector.Route.ToPath(), "Expected the page of the newer selection to stay recorded.");
+        Assert.AreEqual(shown, host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
+    }
+
     /// <summary>
     /// Opens the dialog Note over the page Physical, which then attaches its region under the dialog and shows its page
     /// Owned there.

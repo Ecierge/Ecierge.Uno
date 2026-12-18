@@ -42,7 +42,13 @@ internal sealed class ImmediateDispatcher : INavigationDispatcher
     /// </summary>
     public Task? HoldNextAction { get; set; }
 
-    public ValueTask EnqueueAsync(Action action, DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
+    /// <summary>
+    /// Gets or sets what the thread of the user interface does right after the next function with a result that another
+    /// thread gives it, before that thread goes on.
+    /// </summary>
+    public Func<Task>? AfterNextFunction { get; set; }
+
+    public ValueTask EnqueueAsync(Action action,DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
     {
         if (HoldNextAction is { } hold)
         {
@@ -62,6 +68,7 @@ internal sealed class ImmediateDispatcher : INavigationDispatcher
 
     public ValueTask<T> EnqueueAsync<T>(Func<T> function, DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
     {
+        if (!HasThreadAccess && AfterNextFunction is not null) return RunOnThread(() => new ValueTask<T>(function()));
         if (HoldNextAction is not { } hold) return ValueTask.FromResult(function());
 
         HoldNextAction = null;
@@ -95,6 +102,9 @@ internal sealed class ImmediateDispatcher : INavigationDispatcher
 
     private async ValueTask<T> RunOnThread<T>(Func<ValueTask<T>> function)
     {
+        // Taken before the function runs, so that one that the function sets is for the next one
+        var after = AfterNextFunction;
+        AfterNextFunction = null;
         if (HoldNextAction is { } hold)
         {
             HoldNextAction = null;
@@ -104,7 +114,9 @@ internal sealed class ImmediateDispatcher : INavigationDispatcher
         HasThreadAccess = true;
         try
         {
-            return await function();
+            var result = await function();
+            if (after is not null) await after();
+            return result;
         }
         finally
         {
