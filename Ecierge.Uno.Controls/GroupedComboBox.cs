@@ -397,8 +397,8 @@ public partial class GroupedComboBox : ListViewBase
                 ? null
                 : row?.ContentTemplate ?? row?.ContentTemplateSelector?.SelectTemplate(content, contentPresenter)
                     ?? ItemTemplate ?? ItemTemplateSelector?.SelectTemplate(SelectedItem, contentPresenter);
-            // An element of a row stays in the drop-down, one element cannot be in two places
-            contentPresenter.Content = SelectedItem is GroupedComboBoxItem && content is UIElement ? text : content;
+            // An element stays in its row of the drop-down, one element cannot be in two places
+            contentPresenter.Content = content is UIElement ? text : content;
         }
         UpdatePlaceholder();
     }

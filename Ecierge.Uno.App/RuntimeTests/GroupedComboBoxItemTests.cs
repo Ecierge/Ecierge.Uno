@@ -193,6 +193,22 @@ public sealed class GroupedComboBoxItemTests
         Assert.AreEqual("East", page.DisplayedText());
     }
 
+    [TestMethod]
+    public async Task Closed_box_must_show_the_text_of_a_TextBlock_item_and_leave_the_element_to_its_row()
+    {
+        TextBlock[] items = [new() { Text = "One" }, new() { Text = "Two" }];
+        var page = await GroupedComboBoxPage.LoadAsync(configure: box => box.ItemsSource = items);
+        await page.SetDropDownOpenAsync(true);
+        await page.SetDropDownOpenAsync(false);
+
+        page.Box.SelectedItem = items[1];
+        await UIHelper.WaitForIdle();
+        Assert.AreEqual("Two", page.DisplayedText());
+        await page.SetDropDownOpenAsync(true);
+
+        Assert.AreEqual("Two", TextOf(page.ContainerOf(items[1])));
+    }
+
     private static string TextOf(DependencyObject container) => string.Concat(UIHelper.GetChildren<TextBlock>(container).Select(block => block.Text));
 
     private static string? CommonStateOf(DependencyObject container) =>
