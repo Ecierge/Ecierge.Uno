@@ -193,6 +193,7 @@
                               VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                               Content="{TemplateBinding Content}"
                               ContentTemplate="{TemplateBinding ContentTemplate}"
+                              ContentTemplateSelector="{TemplateBinding ContentTemplateSelector}"
                               ContentTransitions="{TemplateBinding ContentTransitions}"
                               Foreground="{TemplateBinding Foreground}" />
             <Rectangle x:Name="Pill"

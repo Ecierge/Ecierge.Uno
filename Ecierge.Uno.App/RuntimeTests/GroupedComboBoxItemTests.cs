@@ -162,10 +162,37 @@ public sealed class GroupedComboBoxItemTests
         Assert.DoesNotContain("Disabled", CurrentStates().ToList());
     }
 
+    [TestMethod]
+    public async Task ItemTemplateSelector_must_give_the_items_and_the_field_their_template()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(configure: box =>
+        {
+            box.ItemTemplateSelector = new BuildingTemplateSelector();
+            box.SelectedIndex = 0;
+        });
+
+        await page.SetDropDownOpenAsync(true);
+
+        Assert.AreEqual("North", TextOf(page.ContainerOf(page.Floors[0])));
+        Assert.AreEqual("North", page.DisplayedText());
+    }
+
     private static string TextOf(DependencyObject container) => string.Concat(UIHelper.GetChildren<TextBlock>(container).Select(block => block.Text));
 
     private static string? CommonStateOf(DependencyObject container) =>
         VisualTreeHelper.GetChildrenCount(container) == 0
             ? null
             : VisualStateManager.GetVisualStateGroups((FrameworkElement)VisualTreeHelper.GetChild(container, 0)).SingleOrDefault(group => group.Name == "CommonStates")?.CurrentState?.Name;
+}
+
+/// <summary>
+/// Shows the building of a floor instead of its name.
+/// </summary>
+internal sealed partial class BuildingTemplateSelector : DataTemplateSelector
+{
+    private readonly DataTemplate template = GroupedComboBoxPage.TextTemplate(nameof(Floor.Building));
+
+    protected override DataTemplate SelectTemplateCore(object item) => template;
+
+    protected override DataTemplate SelectTemplateCore(object item, DependencyObject container) => template;
 }
