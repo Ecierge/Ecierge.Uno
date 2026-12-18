@@ -380,6 +380,22 @@ public sealed class GroupedComboBoxKeyboardTests
         Assert.IsTrue(page.Box.IsDropDownOpen);
     }
 
+    [TestMethod]
+    [DataRow(VirtualKey.Enter)]
+    [DataRow(VirtualKey.Tab)]
+    public async Task Accept_key_must_keep_the_typed_text_when_the_drop_down_has_no_item(VirtualKey key)
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable: true, groups: []);
+        await page.FocusBoxAsync();
+        await page.TypeAsync("XYZ");
+        await page.PressAsync(VirtualKey.F4);
+
+        await page.PressAsync(key);
+
+        Assert.IsFalse(page.Box.IsDropDownOpen);
+        Assert.AreEqual("XYZ", page.TextBox.Text);
+    }
+
     private static async Task<List<object?>> WalkAsync(GroupedComboBoxPage page, VirtualKey key, int steps)
     {
         var visited = new List<object?>();

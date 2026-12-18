@@ -573,7 +573,9 @@ public partial class GroupedComboBox : ListViewBase
     {
         if (index >= 0) SelectedIndex = index;
         IsDropDownOpen = false;
-        UpdateDisplay(keepText: false);
+
+        // Without an item to accept the typed text stays
+        if (index >= 0) UpdateDisplay(keepText: false);
     }
 
     private void OnItemClick(object sender, ItemClickEventArgs e)
