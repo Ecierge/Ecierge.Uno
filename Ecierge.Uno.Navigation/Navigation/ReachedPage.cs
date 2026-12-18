@@ -11,14 +11,14 @@ namespace Ecierge.Uno.Navigation;
 /// <param name="creating">
 /// The navigator of the region that creates a page which the navigation is requested from, as a page that asks for a
 /// dialog while it is created does, or <see langword="null"/> if no page is created. The page is not shown yet, so the
-/// navigation can not go on from it, but a newer navigation that shows another page in the region replaces it, and
-/// then the navigation is given up.
+/// navigation can not go on from it, but the region can show another page instead, also one of an older navigation
+/// after it showed this one, and then the navigation is given up.
 /// </param>
 internal sealed class ReachedPage(Navigator? navigator, Navigator? creating = null)
 {
     private Navigator? navigator = navigator;
     private Navigator? creating = creating;
-    private readonly long creatingAttempt = creating?.LatestAttempt ?? 0;
+    private readonly NavigationAttempts.Attempt? creatingAttempt = creating?.LatestAttempt;
     private Routing.Route route = navigator?.Route ?? Routing.Route.Empty;
     private long shownPage = navigator?.ShownPage ?? 0;
 
@@ -43,7 +43,7 @@ internal sealed class ReachedPage(Navigator? navigator, Navigator? creating = nu
 
     /// <summary>
     /// Gets a value that tells whether the page is still shown. A page that a newer navigation shows again at the same
-    /// route is another page, and so is the page that a newer navigation shows in the region of the page that was
+    /// route is another page, and so is the page that another navigation shows in the region of the page that was
     /// created.
     /// </summary>
     /// <param name="isStartedOnScreen">
@@ -52,5 +52,5 @@ internal sealed class ReachedPage(Navigator? navigator, Navigator? creating = nu
     /// <returns><see langword="true"/> if the page is shown, or if there is no page to go on from.</returns>
     public bool IsShown(bool isStartedOnScreen)
      => (navigator?.IsShowing(route, shownPage, isStartedOnScreen) ?? true)
-        && !(creating?.IsOvertakenSince(creatingAttempt) ?? false);
+        && (creatingAttempt is null || !(creating?.IsPageLost(creatingAttempt) ?? false));
 }
