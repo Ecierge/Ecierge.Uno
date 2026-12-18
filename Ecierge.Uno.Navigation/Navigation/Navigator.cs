@@ -632,9 +632,15 @@ public abstract class Navigator
 
         Target?.SetNestedSegmentName(request.NameSegment.Name);
         Route = route;
+        OnPageRecorded();
         if (isNewPage) FindChildNavigator(request.NameSegment);
         return true;
     }
+
+    /// <summary>
+    /// Called once <see cref="Route"/> is that of the page that a navigation has shown, or has found shown.
+    /// </summary>
+    private protected virtual void OnPageRecorded() { }
 
     /// <summary>
     /// Removes a page whose view was not loaded, once no navigation that may replace it is under way.

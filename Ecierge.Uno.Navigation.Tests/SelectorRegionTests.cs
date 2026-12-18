@@ -690,7 +690,7 @@ public class SelectorRegionTests
     /// Does what a region does when its control has a selection already: it takes the page of the selection as shown.
     /// </summary>
     private static void RestoreShown(Navigator region, string name)
-     => region.TryRestoreShown(region.Region.Segment.Nested.Single(s => s.Name == name));
+     => region.TryRestoreShown(region.Region.Segment.NestedAfterData.Single(s => s.Name == name));
 
     [TestMethod]
     public async Task A_region_that_is_attached_under_a_dialog_must_keep_the_page_that_its_control_shows_in_the_route_of_its_page()
@@ -722,6 +722,25 @@ public class SelectorRegionTests
         Assert.IsTrue(response.Success, "Expected the item to be selected.");
         Assert.AreEqual("Form/Digital/Website", host.Root.ActualRoute.ToPath(), "Expected the page that the region shows, and no default page over it.");
         Assert.AreEqual("Form/Digital/Website", host.Root.Journal.Current!.Path, "Expected the history to have it too.");
+    }
+
+    [TestMethod]
+    public async Task A_region_that_is_attached_while_its_page_is_hidden_must_get_the_value_that_the_page_was_shown_for()
+    {
+        using var host = CreateHost();
+        // The page of Report has a region too, for the page below its value
+        host.Plan.ChildNavigatorType = segment => segment.NestedAfterData.Length > 0 ? typeof(FakeSelectorNavigator) : null;
+        host.Plan.AttachesLate = segment => segment.Name == "Report";
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1");
+        var selector = SelectorOf(host);
+        await selector.SelectByUserAsync("Mechanical");
+        RestoreShown(selector.AttachRegion("Report"), "Details");
+
+        var response = await selector.NavigateRouteAsync(selector, "Report/1");
+
+        Assert.IsTrue(response.Success, "Expected the page to be shown.");
+        Assert.AreEqual("Form/Report/1/Details", host.Root.ActualRoute.ToPath(), "Expected the page that the region shows below the value.");
+        Assert.AreEqual("Form/Report/1/Details", host.Root.Journal.Current!.Path, "Expected the history to have it too.");
     }
 
     [TestMethod]

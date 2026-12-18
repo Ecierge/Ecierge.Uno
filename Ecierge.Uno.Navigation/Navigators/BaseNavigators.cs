@@ -187,6 +187,12 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
     private readonly Dictionary<string, WeakReference<Navigator>> childNavigators = new();
 
     /// <summary>
+    /// The routes from the root to the pages of the items as they were shown last, by the names of their segments. A page
+    /// that is hidden still shows the value that it was shown for.
+    /// </summary>
+    private readonly Dictionary<string, Routing.Route> pageRoutes = new();
+
+    /// <summary>
     /// Gets the name of the segment that is selected.
     /// </summary>
     protected abstract string SelectedName { get; }
@@ -228,9 +234,16 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
             navigator.StartAt(RouteOfPage(navigator.Region.Segment));
     }
 
+    /// <inheritdoc/>
+    private protected override void OnPageRecorded()
+    {
+        if (Route.LastNamedSegment?.NameSegment is { } item) pageRoutes[item.Name] = Route;
+    }
+
     /// <summary>
     /// Gets the route from the root to the page of an item. The selector has it for the selected item; for another one
-    /// it is the route of the page around the selector followed by the item.
+    /// it is the route of the page around the selector followed by the item, and by the value that the page of the item
+    /// was shown for last.
     /// </summary>
     private Routing.Route RouteOfPage(NameSegment item)
     {
@@ -240,7 +253,11 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
         // step of its own in the route
         var own = (RouteSegment?)Region.Segment.DataSegment ?? Region.Segment;
         var around = Route.Segments.Any(step => step.Segment == own) ? Route.TrimTill(own) : Route.Take(0);
-        return around.CanAdd(item) ? around.Add(item) : around;
+        if (!around.CanAdd(item)) return around;
+
+        var page = around.Add(item);
+        // The pages around the selector can have changed since the page of the item was shown, and then it is shown anew
+        return pageRoutes.TryGetValue(item.Name, out var shown) && page.IsPrefixOf(shown) ? shown : page;
     }
 
     /// <inheritdoc/>
