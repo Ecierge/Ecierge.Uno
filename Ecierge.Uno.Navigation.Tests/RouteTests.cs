@@ -72,6 +72,17 @@ public class RouteTests
     }
 
     [TestMethod]
+    public void CanAdd_must_tell_which_segment_may_follow_the_last_one()
+    {
+        var route = Routing.Route.Empty.Add(Details);
+
+        Assert.IsTrue(route.CanAdd(Floors), "Expected a nested segment to follow the last one.");
+        Assert.IsTrue(route.CanAdd(AddAsset), "Expected a dialog to follow any segment.");
+        Assert.IsFalse(route.CanAdd(Menu), "Expected a segment of another branch to be refused.");
+        Assert.IsTrue(Routing.Route.Empty.CanAdd(Login), "Expected any segment to start a route.");
+    }
+
+    [TestMethod]
     public void CommonPrefixLength_must_compare_data_segments_by_value_without_regard_to_case()
     {
         var a = BuildingRoute("ABC").Add(Menu);

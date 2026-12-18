@@ -9,6 +9,8 @@ using Ecierge.Uno.Navigation;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Markup;
@@ -157,6 +159,327 @@ public sealed class NavigationRegionTests
         Assert.AreSame(tree.RootRegion, RegionOf(part)?.Parent, $"Parent of the template part: {part.Parent?.GetType().Name ?? "null"}");
     }
 
+    [TestMethod]
+    public async Task The_back_button_of_a_view_that_is_attached_again_must_go_back_once()
+    {
+        var tree = await CreateTreeAsync();
+        var view = await ShowInHostAsync(tree, new NavigationView { IsBackButtonVisible = NavigationViewBackButtonVisible.Visible });
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(view, MainSegment);
+        var first = RegionOf(view);
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(view, "Second");
+        var second = RegionOf(view);
+
+        var started = await ClickBackAsync(tree, view);
+
+        Assert.AreNotSame(first, second, "Expected the view to get a region of the other segment.");
+        Assert.AreSame(tree.RootRegion, second?.Parent, "Expected the region not to nest under the one that it replaced.");
+        Assert.AreEqual(1, started, "Expected one navigation for one click.");
+    }
+
+    [TestMethod]
+    public async Task The_back_button_of_a_view_that_was_detached_must_not_go_back()
+    {
+        var tree = await CreateTreeAsync();
+        var view = await ShowInHostAsync(tree, new NavigationView { IsBackButtonVisible = NavigationViewBackButtonVisible.Visible });
+        view.AttachRegion(MainSegment);
+        view.DetachRegion();
+        view.IsBackEnabled = true;
+
+        var started = await ClickBackAsync(tree, view);
+
+        Assert.AreEqual(0, started, "Expected the view to be let go by the region that it had.");
+    }
+
+    [TestMethod]
+    public async Task A_selection_in_a_view_that_is_attached_again_must_navigate_once()
+    {
+        var tree = await CreateTreeAsync();
+        var item = new NavigationViewItem { Content = "Tab2" };
+        global::Ecierge.Uno.Navigation.Route.SetSegmentName(item, "Tab2");
+        var view = new NavigationView { PaneDisplayMode = NavigationViewPaneDisplayMode.Top, MenuItems = { item } };
+        await ShowInHostAsync(tree, view);
+        view.AttachRegion(MainSegment);
+        view.DetachRegion();
+        view.AttachRegion(MainSegment);
+        await UIHelper.WaitForIdle();
+
+        var started = await CountNavigationsAsync(tree, () => view.SelectedItem = item);
+
+        Assert.AreEqual(1, started, "Expected one navigation for one selection.");
+    }
+
+    [TestMethod]
+    public async Task A_selection_in_a_selector_bar_that_is_attached_again_must_navigate_once()
+    {
+        var tree = await CreateTreeAsync();
+        var item = new SelectorBarItem { Text = "Tab2" };
+        var bar = new SelectorBar { Items = { item } };
+        await ShowInHostAsync(tree, bar);
+        bar.AttachRegion(MainSegment);
+        bar.DetachRegion();
+        bar.AttachRegion(MainSegment);
+        await UIHelper.WaitForIdle();
+
+        var started = await CountNavigationsAsync(tree, () => bar.SelectedItem = item);
+
+        Assert.AreEqual(1, started, "Expected one navigation for one selection.");
+    }
+
+    [TestMethod]
+    public async Task An_element_that_is_loaded_again_must_attach_the_region_of_its_segment_again()
+    {
+        var tree = await CreateTreeAsync();
+        var element = new ContentControl();
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(element, MainSegment);
+        await ShowInHostAsync(tree, element);
+        var first = RegionOf(element);
+        await RemoveFromHostAsync(tree, element);
+
+        await ShowInHostAsync(tree, element);
+        await UIHelper.WaitForIdle();
+
+        Assert.IsNotNull(first, "Expected the element to attach a region when it was loaded first.");
+        Assert.AreSame(tree.RootRegion, RegionOf(element)?.Parent, "Expected the element to attach a region under the region above the host again.");
+    }
+
+    [TestMethod]
+    public async Task An_element_that_is_put_back_at_once_must_keep_a_region_of_its_segment()
+    {
+        var tree = await CreateTreeAsync();
+        var element = new ContentControl();
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(element, MainSegment);
+        await ShowInHostAsync(tree, element);
+
+        tree.Host.Content = null;
+        tree.Host.Content = element;
+        await Task.Delay(200);
+        await UIHelper.WaitForIdle();
+
+        Assert.IsTrue(element.IsLoaded, "Expected the element to be in the tree.");
+        Assert.AreSame(tree.RootRegion, RegionOf(element)?.Parent, "Expected the element to have a region under the region above the host.");
+    }
+
+    // WinUI raises Loaded for an element that is moved at once before its late Unloaded, so the element still has the
+    // region of the old place then. Uno raises Unloaded first, so these tests give an element its region themselves,
+    // before it is loaded.
+    [TestMethod]
+    public async Task An_element_that_is_loaded_under_another_region_with_its_old_one_must_attach_a_region_under_the_new_one()
+    {
+        var tree = await CreateTreeAsync();
+        var (first, second) = await ShowTwoRegionsAsync(tree);
+        var element = new ContentControl();
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(element, "Tab1");
+        first.Panel.Children.Add(element);
+        element.AttachRegion("Tab1");
+
+        first.Panel.Children.Remove(element);
+        second.Panel.Children.Add(element);
+        await UIHelper.WaitForLoaded(element);
+        await UIHelper.WaitForIdle();
+
+        Assert.AreSame(RegionOf(second.Control), RegionOf(element)?.Parent, "Expected the region of the element to be under the region around the element.");
+        Assert.IsNull(RegionOf(first.Panel), "Expected the place that the element has left to keep no mark of its region.");
+    }
+
+    [TestMethod]
+    public async Task An_element_that_is_loaded_with_the_region_of_its_place_must_keep_that_region()
+    {
+        var tree = await CreateTreeAsync();
+        var (first, _) = await ShowTwoRegionsAsync(tree);
+        var element = new ContentControl();
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(element, "Tab1");
+        first.Panel.Children.Add(element);
+        element.AttachRegion("Tab1");
+        var attached = RegionOf(element);
+
+        await UIHelper.WaitForLoaded(element);
+        await UIHelper.WaitForIdle();
+
+        Assert.IsNotNull(attached, "Expected the element to have a region before it is loaded.");
+        Assert.AreSame(attached, RegionOf(element), "Expected the element to keep the region that is under the region around it.");
+    }
+
+    [TestMethod]
+    public async Task Regions_inside_an_element_that_is_loaded_under_another_region_must_be_attached_under_its_new_region()
+    {
+        var tree = await CreateTreeAsync();
+        var (first, second) = await ShowTwoRegionsAsync(tree);
+        var inner = new ContentControl();
+        var element = new ContentControl { Content = inner };
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(element, "Dialog");
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(inner, "Tab1");
+        first.Panel.Children.Add(element);
+        // The inner element is in the tree only after the template of the outer one is applied
+        element.ApplyTemplate();
+        element.Measure(new global::Windows.Foundation.Size(100, 100));
+        element.AttachRegion("Dialog");
+        inner.AttachRegion("Tab1");
+
+        first.Panel.Children.Remove(element);
+        second.Panel.Children.Add(element);
+        await UIHelper.WaitForLoaded(inner);
+        await UIHelper.WaitForIdle();
+
+        Assert.AreSame(RegionOf(second.Control), RegionOf(element)?.Parent, "Expected the region of the outer element to be under the region around it.");
+        Assert.AreSame(RegionOf(element), RegionOf(inner)?.Parent, "Expected the region of the inner element to be under the region of the outer one.");
+    }
+
+    // Uno raises Loaded for the elements of a tree that is loaded again from the inside out
+    [TestMethod]
+    public async Task Nested_elements_that_are_loaded_again_must_attach_their_regions_one_inside_the_other_again()
+    {
+        var tree = await CreateTreeAsync();
+        var inner = new ContentControl();
+        var element = new ContentControl { Content = inner };
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(element, MainSegment);
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(inner, "Tab1");
+        await ShowInHostAsync(tree, element);
+        await UIHelper.WaitForIdle();
+        await RemoveFromHostAsync(tree, element);
+        var errors = new List<Exception>();
+        void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
+        {
+            errors.Add(e.Exception);
+            e.Handled = true;
+        }
+
+        Application.Current.UnhandledException += OnUnhandledException;
+        try
+        {
+            await ShowInHostAsync(tree, element);
+            await Task.Delay(200);
+            await UIHelper.WaitForIdle();
+        }
+        finally
+        {
+            Application.Current.UnhandledException -= OnUnhandledException;
+        }
+
+        Assert.IsEmpty(errors, $"Errors: {string.Join(" | ", errors)}");
+        Assert.AreSame(tree.RootRegion, RegionOf(element)?.Parent, "Expected the region of the outer element to be under the region above the host.");
+        Assert.AreSame(RegionOf(element), RegionOf(inner)?.Parent, "Expected the region of the inner element to be under the region of the outer one.");
+    }
+
+    [TestMethod]
+    public async Task A_selector_bar_that_is_loaded_again_must_report_the_route_of_the_item_that_it_still_shows()
+    {
+        var tree = await CreateTreeAsync();
+        var item = new SelectorBarItem { Text = "Tab2" };
+        var bar = new SelectorBar { Items = { item } };
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(bar, MainSegment);
+        await ShowInHostAsync(tree, bar);
+        await CountNavigationsAsync(tree, () => bar.SelectedItem = item);
+        var shown = tree.RootRegion.Navigator.ActualRoute.ToPath();
+        await RemoveFromHostAsync(tree, bar);
+
+        await ShowInHostAsync(tree, bar);
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual("Tab2", shown, "Expected the selection of the item to be the route that is shown before the bar is loaded again.");
+        Assert.AreSame(item, bar.SelectedItem, "Expected the bar to keep its selection.");
+        Assert.AreEqual(shown, tree.RootRegion.Navigator.ActualRoute.ToPath(), "Expected the region of the bar to report the item that the bar still shows.");
+    }
+
+    [TestMethod]
+    public async Task A_selector_bar_that_is_loaded_again_must_navigate_to_the_item_that_is_selected_after_it()
+    {
+        var tree = await CreateTreeAsync();
+        var first = new SelectorBarItem { Text = "Tab1" };
+        var second = new SelectorBarItem { Text = "Tab2" };
+        var bar = new SelectorBar { Items = { first, second } };
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(bar, MainSegment);
+        await ShowInHostAsync(tree, bar);
+        await CountNavigationsAsync(tree, () => bar.SelectedItem = second);
+        await RemoveFromHostAsync(tree, bar);
+        await ShowInHostAsync(tree, bar);
+        await UIHelper.WaitForIdle();
+
+        var started = await CountNavigationsAsync(tree, () => bar.SelectedItem = first);
+
+        Assert.AreEqual(1, started, "Expected one navigation for one selection.");
+        Assert.AreEqual("Tab1", tree.RootRegion.Navigator.ActualRoute.ToPath(), "Expected the route of the item that was selected.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_view_that_shows_an_item_when_its_region_is_attached_must_report_the_route_of_the_item()
+    {
+        var tree = await CreateTreeAsync();
+        var item = new NavigationViewItem { Content = "Tab2" };
+        global::Ecierge.Uno.Navigation.Route.SetSegmentName(item, "Tab2");
+        var view = new NavigationView { PaneDisplayMode = NavigationViewPaneDisplayMode.Top, MenuItems = { item } };
+        await ShowInHostAsync(tree, view);
+        view.SelectedItem = item;
+        await UIHelper.WaitForIdle();
+
+        view.AttachRegion(MainSegment);
+        await UIHelper.WaitForIdle();
+
+        Assert.AreSame(item, view.SelectedItem, "Expected the view to keep its selection.");
+        Assert.AreEqual("Tab2", tree.RootRegion.Navigator.ActualRoute.ToPath(), "Expected the region of the view to report the item that the view shows.");
+    }
+
+    /// <summary>
+    /// Clicks the back button of the view while the history of the window has two entries to go back to, and gives the
+    /// number of the navigations that the click has started.
+    /// </summary>
+    private static async Task<int> ClickBackAsync(TestTree tree, NavigationView view)
+    {
+        var navigator = tree.RootRegion.Navigator;
+        foreach (var path in new[] { "Main/Tab1", "Main/Tab2", "Main/Tab1" })
+        {
+            Assert.IsTrue(navigator.TryResolveRoute(path, null, out var resolved, out var error), $"The route '{path}' is not read: {error}");
+            navigator.Journal.Record(resolved.Route, HistoryMode.Push);
+        }
+
+        await UIHelper.WaitForIdle();
+        var button = FindDescendant<Button>(view, "NavigationViewBackButton") ?? throw new InvalidOperationException("The view has no back button.");
+        return await CountNavigationsAsync(tree, () => ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke());
+    }
+
+    /// <summary>
+    /// Runs the action and gives the number of the navigations that it has started.
+    /// </summary>
+    private static async Task<int> CountNavigationsAsync(TestTree tree, Action action)
+    {
+        var status = tree.RootRegion.Navigator.ServiceProvider.GetRequiredService<INavigationStatus>();
+        var started = 0;
+        void OnStarted(object? sender, object route) => started++;
+        status.NavigationStarted += OnStarted;
+        try
+        {
+            action();
+            await Task.Delay(200);
+            await UIHelper.WaitForIdle();
+        }
+        finally
+        {
+            status.NavigationStarted -= OnStarted;
+        }
+
+        return started;
+    }
+
+    /// <summary>
+    /// Takes the content out of the host and waits until it is unloaded.
+    /// </summary>
+    private static async Task RemoveFromHostAsync(TestTree tree, FrameworkElement content)
+    {
+        var unloaded = new TaskCompletionSource();
+        void OnUnloaded(object sender, RoutedEventArgs e) => unloaded.TrySetResult();
+        content.Unloaded += OnUnloaded;
+        try
+        {
+            tree.Host.Content = null;
+            await unloaded.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            content.Unloaded -= OnUnloaded;
+        }
+
+        await UIHelper.WaitForIdle();
+    }
+
     private sealed record TestTree(ContentControl Root, Region RootRegion, StackPanel Panel, ContentControl Host);
 
     private static async Task<TestTree> CreateTreeAsync()
@@ -178,6 +501,35 @@ public sealed class NavigationRegionTests
         var scope = new NavigationScope(services.CreateScope(), app.MainWindow ?? throw new InvalidOperationException("The app has no window."), rootSegment, root);
         root.AttachRootNavigationRegion(scope);
         return new TestTree(root, RegionOf(root) ?? throw new InvalidOperationException("The root region is not attached."), panel, host);
+    }
+
+    private sealed record RegionHost(ContentControl Control, StackPanel Panel);
+
+    /// <summary>
+    /// Shows two regions of the <c>Main</c> segment side by side in the host, each with a panel for the content of the
+    /// test.
+    /// </summary>
+    private static async Task<(RegionHost First, RegionHost Second)> ShowTwoRegionsAsync(TestTree tree)
+    {
+        var panel = new StackPanel();
+        RegionHost AddHost()
+        {
+            var content = new StackPanel();
+            var control = new ContentControl { Content = content };
+            // Without the boundary the second region would find the marks of the first one and nest under it
+            var boundary = new Border { Child = control };
+            global::Ecierge.Uno.Navigation.NavigationRegion.SetIsBoundary(boundary, true);
+            panel.Children.Add(boundary);
+            return new RegionHost(control, content);
+        }
+
+        var first = AddHost();
+        var second = AddHost();
+        await ShowInHostAsync(tree, panel);
+        await UIHelper.WaitForIdle();
+        first.Control.AttachRegion(MainSegment);
+        second.Control.AttachRegion(MainSegment);
+        return (first, second);
     }
 
     private static async Task<T> ShowInHostAsync<T>(TestTree tree, T content)

@@ -39,6 +39,7 @@ public static class Navigation
 
         // Elements that stored the region keep it, but GetNavigationRegion ignores it from now on, so their next lookup searches again.
         navigationRegion.IsDetached = true;
+        navigationRegion.Navigator.OnRegionDetached();
     }
 
     /// <summary>
@@ -122,9 +123,17 @@ public static class Navigation
             // DetachRegion removes these marks again.
             navigationRegion.MarkedAncestors = markedAncestors.ToArray();
         }
+
+        // A control that was loaded again shows what it showed before, and the new region reports that, not the route of the region around it
+        navigationRegion.Navigator.RestoreShown();
     }
 
-    public static void DetachRegion([NotNull] this FrameworkElement element) => element.ResetNavigationRegion();
+    public static void DetachRegion([NotNull] this FrameworkElement element)
+    {
+        // Before the region is looked up: a region nested below can have put its mark on the element
+        if (element is NavigationView view) NavigationViewBackButton.Detach(view);
+        element.ResetNavigationRegion();
+    }
 
     #endregion NavigationInfo
 
