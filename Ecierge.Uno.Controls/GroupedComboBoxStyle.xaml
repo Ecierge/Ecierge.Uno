@@ -113,7 +113,6 @@
                   </Grid.ColumnDefinitions>
 
                   <TextBox x:Name="EditableText"
-                           AutomationProperties.Name="{TemplateBinding AutomationProperties.Name}"
                            Grid.Column="0"
                            Grid.ColumnSpan="2"
                            Width="{TemplateBinding Width}"
@@ -132,7 +131,6 @@
                                     Width="{TemplateBinding Width}"
                                     MinHeight="32"
                                     VerticalContentAlignment="Center"
-                                    AutomationProperties.Name="{TemplateBinding AutomationProperties.Name}"
                                     BorderBrush="{StaticResource TextControlElevationBorderBrush}"
                                     BorderThickness="0.5"
                                     Background="Transparent"

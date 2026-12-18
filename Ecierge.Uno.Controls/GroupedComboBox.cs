@@ -4,6 +4,7 @@ using System;
 using System.Linq;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 #if HAS_UNO
@@ -289,6 +290,8 @@ public partial class GroupedComboBox : ListViewBase
         // An event instead of the override, because Uno does not call the override of this method in a class of another assembly
         PreviewKeyDown += OnPreviewKeyDown;
         SelectionChanged += (_, _) => UpdateDisplay(keepText: isSelectingTypedText);
+        RegisterPropertyChangedCallback(HeaderProperty, (_, _) => UpdateFieldNames());
+        RegisterPropertyChangedCallback(AutomationProperties.NameProperty, (_, _) => UpdateFieldNames());
         RegisterPropertyChangedCallback(ItemTemplateSelectorProperty, (_, _) => UpdateDisplay(keepText: true));
         ItemClick += OnItemClick;
         IsEnabledChanged += (_, _) =>
@@ -327,6 +330,7 @@ public partial class GroupedComboBox : ListViewBase
 
         UpdateTabStop();
         UpdateDisplay(keepText: false);
+        UpdateFieldNames();
         UpdateFocusState();
         if (popup is not null) popup.IsOpen = IsDropDownOpen;
     }
@@ -404,6 +408,26 @@ public partial class GroupedComboBox : ListViewBase
     {
         base.OnItemTemplateChanged(oldItemTemplate, newItemTemplate);
         UpdateDisplay(keepText: true);
+    }
+
+    /// <summary>
+    /// The fields have no header of their own, so they are named after the header of the box unless the app names the box.
+    /// </summary>
+    private void UpdateFieldNames()
+    {
+        var name = AutomationProperties.GetName(this);
+        if (string.IsNullOrEmpty(name))
+        {
+            name = Header switch
+            {
+                string text => text,
+                TextBlock block => block.Text,
+                _ => string.Empty,
+            };
+        }
+
+        if (textBox is not null) AutomationProperties.SetName(textBox, name);
+        if (contentPresenter is not null) AutomationProperties.SetName(contentPresenter, name);
     }
 
     private void UpdatePlaceholder()
