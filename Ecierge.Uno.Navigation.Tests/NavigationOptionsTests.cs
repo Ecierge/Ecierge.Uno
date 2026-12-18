@@ -35,6 +35,7 @@ public class NavigationOptionsTests
         Assert.AreEqual("Close", options.DialogCloseButtonText, "Expected a dialog built around a plain view to get a close button.");
         Assert.AreEqual(1d, options.DialogBorderThickness, "Expected a dialog built around a plain view to get a thin outline.");
         Assert.AreEqual(TimeSpan.FromSeconds(30), options.StaleNavigationTimeout, "Expected a navigation to be given up after half a minute.");
+        Assert.AreEqual(TimeSpan.FromSeconds(5), options.RegionTimeout, "Expected the region inside a page to be waited for, but not for long.");
         Assert.AreEqual("/", options.BasePath, "Expected the application to be hosted at the root.");
         Assert.IsNull(options.DeepLinkScheme, "Expected no custom scheme to be followed unless one is set.");
         Assert.IsTrue(options.AddressBarUpdateEnabled, "Expected the browser history to follow the history of the application.");

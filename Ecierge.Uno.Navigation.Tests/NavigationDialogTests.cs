@@ -4,6 +4,7 @@ using Ecierge.Uno.Navigation;
 using Ecierge.Uno.Navigation.Tests.Doubles;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 /// <summary>
 /// Dialogs and the history. By default an open dialog is an entry of the history, so going back closes it; with
@@ -613,6 +614,94 @@ public class NavigationDialogTests
         Assert.IsTrue(response.Success, "Expected the page and the dialog to open.");
         Assert.IsTrue(Dialog(host).IsOpen, "Expected the dialog over the page.");
         Assert.AreEqual("Building/b1/Menu/!AddAsset", host.Root.Journal.Current!.Path, "Expected the dialog to be in the location.");
+    }
+
+    /// <summary>
+    /// Creates a host whose page Login asks for the dialog Welcome while it is created, and whose rules hold the dialog
+    /// back until the test completes them. The page Other is a page that can replace Login.
+    /// </summary>
+    /// <param name="rules">What the rules of the dialog wait for.</param>
+    /// <returns>The host and the request of the dialog, which exists once Login is created.</returns>
+    private static (NavigationTestHost Host, Func<Task<NavigationResponse>> Asking) CreateHostWhereLoginAsksForWelcome(TaskCompletionSource<bool> rules)
+    {
+        var host = NavigationTestHost.Create(
+            (views, _, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                routes.Register((v, _) => [
+                    new NameSegment("Login", v[typeof(PageView)]),
+                    new NameSegment("Other", v[typeof(PageView)]),
+                    new DialogSegment("Welcome", v[typeof(PageView)])
+                ]);
+            },
+            services => services.RemoveAll<IAuthorizationService>().AddSingleton<IAuthorizationService>(
+                new GatedAuthorizationService(asked => asked.ToPath() == "!Welcome" ? rules.Task : null)
+            )
+        );
+        Task<NavigationResponse>? asking = null;
+        // The view model of a page is created before the region records the page
+        host.Plan.Hold = (navigator, request) =>
+        {
+            if (request.NameSegment.Name == "Login") asking = navigator.NavigateDialogSegmentAsync(typeof(NavigationDialogTests), "Welcome").AsTask();
+            return null;
+        };
+        return (host, () => asking!);
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_a_page_asks_for_while_it_is_created_must_be_opened_over_the_page()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var (host, asking) = CreateHostWhereLoginAsksForWelcome(rules);
+        using var _ = host;
+        await host.Root.NavigateRouteAsync(this, "Login");
+
+        rules.SetResult(true);
+        var response = await asking();
+
+        Assert.IsTrue(response.Success, "Expected the dialog to be opened.");
+        Assert.AreEqual("Login/!Welcome", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_a_page_asks_for_while_it_is_created_must_be_given_up_when_another_page_replaces_the_page_meanwhile()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var (host, asking) = CreateHostWhereLoginAsksForWelcome(rules);
+        using var _ = host;
+        await host.Root.NavigateRouteAsync(this, "Login");
+        var replaced = await host.Root.NavigateRouteAsync(this, "Other");
+
+        rules.SetResult(true);
+        var response = await asking();
+
+        Assert.IsTrue(replaced.Success, "Expected the other page to be shown.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the dialog of the page that was replaced to be given up.");
+        Assert.IsNull(host.Root.ChildNavigator, "Expected no dialog over the other page.");
+        Assert.AreEqual("Other", host.Root.ActualRoute.ToPath(), "Expected the other page to stay.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_a_page_asks_for_while_it_is_created_must_be_given_up_when_an_older_navigation_replaces_the_page()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var (host, asking) = CreateHostWhereLoginAsksForWelcome(rules);
+        using var _ = host;
+        var creation = new TaskCompletionSource();
+        var askForWelcome = host.Plan.Hold!;
+        host.Plan.Hold = (navigator, request) => request.NameSegment.Name == "Other" ? creation.Task : askForWelcome(navigator, request);
+        var slow = host.Root.NavigateRouteAsync(this, "Other").AsTask();
+        await host.Root.NavigateRouteAsync(this, "Login");
+        creation.SetResult();
+        var replaced = await slow;
+
+        rules.SetResult(true);
+        var response = await asking();
+
+        Assert.IsTrue(replaced.Success, "Expected the other page to be shown.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the dialog of the page that was replaced to be given up.");
+        Assert.IsNull(host.Root.ChildNavigator, "Expected no dialog over the other page.");
+        Assert.AreEqual("Other", host.Root.ActualRoute.ToPath(), "Expected the other page to stay.");
     }
 
     [TestMethod]

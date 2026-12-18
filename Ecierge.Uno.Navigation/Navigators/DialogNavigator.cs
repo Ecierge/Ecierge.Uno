@@ -108,13 +108,7 @@ public abstract class DialogNavigator<TTarget, TResult> : FactoryNavigator<TTarg
     /// Detaches the navigator of the dialog from the navigator it was requested through, so that the page below the
     /// dialog is the last region again.
     /// </summary>
-    protected void DetachFromParent()
-    {
-        if (Parent is { } parent && ReferenceEquals(parent.ChildNavigator, this))
-        {
-            parent.ChildNavigator = null;
-        }
-    }
+    protected void DetachFromParent() => Parent?.DetachDialog(this);
 }
 
 /// <summary>

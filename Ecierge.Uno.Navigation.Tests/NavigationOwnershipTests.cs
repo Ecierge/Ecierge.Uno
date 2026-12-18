@@ -340,7 +340,7 @@ public class NavigationOwnershipTests
     [TestMethod]
     public async Task A_page_without_a_region_must_not_be_replaced_by_the_page_below_it()
     {
-        using var host = TestRoutes.CreateHost(new BuildingServer());
+        using var host = TestRoutes.CreateHost(new BuildingServer(), configureOptions: options => options with { RegionTimeout = TimeSpan.Zero });
         var childOf = host.Plan.ChildNavigatorType;
         host.Plan.ChildNavigatorType = segment => segment.Name == "Details" ? null : childOf(segment);
 

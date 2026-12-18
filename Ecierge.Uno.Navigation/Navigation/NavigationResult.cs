@@ -32,6 +32,18 @@ public readonly record struct NavigationResult
     public bool IsDenied { get; private init; }
 
     /// <summary>
+    /// Gets a value that tells that the view of the page was not loaded and that, by then, another page had replaced it
+    /// or its region had been emptied, so nobody waits for it any more.
+    /// </summary>
+    internal bool IsReplaced { get; init; }
+
+    /// <summary>
+    /// Gets the number of the page that the region recorded as shown (see <see cref="Navigator.ShownPage"/>) when the
+    /// navigation succeeded, which is the page that it already showed when the navigation was skipped.
+    /// </summary>
+    internal long ShownPage { get; init; }
+
+    /// <summary>
     /// Gets the reasons why the navigation failed, or an empty list if it did not.
     /// </summary>
     public IReadOnlyList<string> Errors => errors ?? [];

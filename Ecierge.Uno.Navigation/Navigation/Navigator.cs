@@ -13,6 +13,7 @@ using Ecierge.Uno.Navigation.Routing;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Microsoft.UI.Dispatching;
 
 /// <summary>
@@ -124,6 +125,48 @@ public abstract class Navigator
     public event EventHandler<NavigatorChangedEventArgs>? ChildNavigatorChanged;
 
     /// <summary>
+    /// Raised when the navigator has shown a page or has been emptied, after its <see cref="Route"/> was set.
+    /// </summary>
+    internal event EventHandler? ShownPageChanged;
+
+    /// <summary>
+    /// Gets a value that tells whether the region shows what it showed when its page was hidden, or what its control had
+    /// selected already when the region was attached, and no navigation has shown a page in it since. A move to a whole
+    /// route empties what such a region and the regions inside it show below the route.
+    /// </summary>
+    internal bool IsRestored { get; set; }
+
+    /// <summary>
+    /// Takes the navigator of a region that was just attached inside the content of this region.
+    /// </summary>
+    /// <param name="navigator">The navigator of the new region.</param>
+    internal virtual void AttachChildNavigator(Navigator navigator) => ChildNavigator = navigator;
+
+    /// <summary>
+    /// Gives the navigator of a region that does not become a <see cref="ChildNavigator"/> yet the route of its page,
+    /// as becoming one does.
+    /// </summary>
+    /// <param name="page">The route from the root to the page that the region is in.</param>
+    internal void StartAt(Routing.Route page) => Route = page;
+
+    /// <summary>
+    /// Lets go of the navigator of a dialog that was shown over the content of this region, so that the content is the
+    /// last thing that the region shows again.
+    /// </summary>
+    /// <param name="dialog">The navigator of the dialog.</param>
+    internal virtual void DetachDialog(Navigator dialog)
+    {
+        if (ReferenceEquals(ChildNavigator, dialog)) ChildNavigator = null;
+    }
+
+    /// <summary>
+    /// Finds the region of the page that was just shown. The default does nothing: a page that is created for a
+    /// navigation attaches its region when it is loaded.
+    /// </summary>
+    /// <param name="segment">The segment of the page.</param>
+    private protected virtual void FindChildNavigator(NameSegment segment) { }
+
+    /// <summary>
     /// Gets the navigator of the region inside the content of this region.
     /// </summary>
     /// <returns>The child navigator.</returns>
@@ -174,6 +217,32 @@ public abstract class Navigator
     /// selected. A navigation that was skipped keeps what was shown.
     /// </summary>
     internal object? Content { get; private set; }
+
+    /// <summary>
+    /// Gets a value that tells whether the navigator is creating or selecting a page that the region does not record
+    /// yet, so that its <see cref="Route"/> is still that of the page before.
+    /// </summary>
+    internal bool IsNavigating => attempts.HasPending;
+
+    /// <summary>
+    /// Gets the number of the page that the region records as shown. A navigation that shows a page gives the region
+    /// the next number, also when the page has the route of the one before, as a view that a navigator creates for every
+    /// navigation does; a navigation that finds its page shown already leaves it as it is.
+    /// </summary>
+    internal long ShownPage => attempts.Shown;
+
+    /// <summary>
+    /// Gets the newest navigation of the region that has started, or <see langword="null"/> if none has. While a page is
+    /// created it is the navigation that creates it, unless a newer one has started meanwhile.
+    /// </summary>
+    internal NavigationAttempts.Attempt? LatestAttempt => attempts.Latest;
+
+    /// <summary>
+    /// Tells whether the region does not show the page of a navigation any more, or will not show it.
+    /// </summary>
+    /// <param name="attempt">The navigation, as <see cref="LatestAttempt"/> gave it.</param>
+    /// <returns><see langword="true"/> if the region has something else instead of the page of the navigation.</returns>
+    internal bool IsPageLost(NavigationAttempts.Attempt attempt) => attempts.IsPageLost(attempt);
 
     /// <summary>
     /// Gets the route of the innermost navigator, which is the route that is shown.
@@ -239,10 +308,14 @@ public abstract class Navigator
     }
 
     /// <summary>
-    /// Sets the route of the navigator from the request that it navigated.
+    /// Gets the route that the navigator has once it has shown the page of the request, from the route of the region
+    /// around it as it is now.
     /// </summary>
+    /// <param name="request">The request to navigate.</param>
+    /// <returns>The route from the root to the page.</returns>
+    /// <exception cref="InvalidOperationException">The segment of the request is not nested in the segment of the region around.</exception>
     /// <exception cref="NotSupportedException">The request is of a kind that the navigator does not know.</exception>
-    private void SetRoute(NavigationRequest request)
+    internal Routing.Route RouteOf(NavigationRequest request)
     {
         var parentRoute =
             Parent?.Route
@@ -275,7 +348,7 @@ public abstract class Navigator
         }
 
         // The history records this route, and opens a dialog of it again with what the caller gave for it
-        this.Route = route.WithGivenBelow(parentRoute, request.Route.Given);
+        return route.WithGivenBelow(parentRoute, request.Route.Given);
     }
 
 
@@ -306,8 +379,9 @@ public abstract class Navigator
             return NavigationResult.Denied(navigationRuleResult.Reasons);
         }
 
-        // The user can go back or forward while the rules are asked; no page of the navigation that was left is created
-        if (request.Superseded.IsCancellationRequested) return SupersededResult();
+        // The user can go back or forward, or on to another page, while the rules are asked; no page of the navigation
+        // that was left is created
+        if (request.IsGivenUp) return SupersededResult();
 
         if (request is DialogSegmentNavigationRequest dialogRequest && !dialogRequest.Handle)
             return await NavigateDialogAsync(dialogRequest);
@@ -349,11 +423,8 @@ public abstract class Navigator
         NavigationResult result;
         try
         {
-            // Asked again on the thread of the user interface, which the creation of the page may have waited for
             var queued = request;
-            result = await Dispatcher.EnqueueAsync(() => queued.Superseded.IsCancellationRequested
-                ? new ValueTask<NavigationResult>(SupersededResult())
-                : NavigateCoreAsync(queued));
+            result = await Dispatcher.EnqueueAsync(() => ShowPageAsync(queued, attempt));
         }
         catch
         {
@@ -371,31 +442,30 @@ public abstract class Navigator
         }
         if (result.Success)
         {
-            // A navigation that was left, and whose page a newer one has replaced, records nothing in the region
-            if (!result.IsSkipped
-                && !attempts.Succeed(attempt, isLeft: request.Superseded.IsCancellationRequested))
-                return result;
+            // A navigation whose page the region does not have any more, or that was left and took no number for it,
+            // records nothing in the region
+            if (!result.IsSkipped && !attempts.End(attempt)) return result;
 
-            // A skipped navigation leaves the content that is shown
-            if (!result.IsSkipped)
-            {
-                Content = result.Result;
-            }
-
-            // The page that the region records now, which a newer navigation may replace while the view loads
-            var shown = attempts.Shown;
+            // The page that the region records now, which a newer navigation may replace while the view loads. The caller
+            // goes on from this page, so it gets the number of the page, not the one that the region has by then. A dialog
+            // that the page asked for while it was created is given up once the region records another page
+            var shown = attempts.Record(attempt);
+            result = result with { ShownPage = shown };
 
             // If it is data requests save new request with data load task
             request = result.Request;
-            // The route and the name of the segment on the control change together, on the thread of the user
-            // interface. A move back or forward can show its page while this waits for the thread, so whether the user
-            // went on is asked again there
+            // The route, the name of the segment on the control and the region inside a new page change together, on the
+            // thread of the user interface. A move back or forward, or a selection, can show its page while this waits
+            // for the thread, so whether the user went on is asked again there. A control is written on through the
+            // dispatcher, which runs the action at once on its own thread
             var page = request;
-            var isRecorded = Target is null
-                ? TryRecordShown(page, attempt)
-                : await Dispatcher.EnqueueAsync(() => TryRecordShown(page, attempt));
+            var isNewPage = !result.IsSkipped;
+            var isRecorded = Target is null && Dispatcher.HasThreadAccess
+                ? TryRecordShown(page, attempt, isNewPage)
+                : await Dispatcher.EnqueueAsync(() => TryRecordShown(page, attempt, isNewPage));
             if (!isRecorded) return result;
 
+            ShownPageChanged?.Invoke(this, EventArgs.Empty);
             try
             {
                 // The view is a control, which is read on the thread of the user interface only
@@ -415,7 +485,8 @@ public abstract class Navigator
                     }
                 );
                 await TakeBackUnloadedPageAsync();
-                return new NavigationResult(ex.Message);
+                // Asked after the wait for the thread, during which a newer navigation can show its page
+                return new NavigationResult(ex.Message) { IsReplaced = attempts.IsReplaced(shown) };
             }
 
             attempts.Loaded(shown);
@@ -429,6 +500,37 @@ public abstract class Navigator
     }
 
     private static NavigationResult SupersededResult() => new("The navigation was superseded");
+
+    /// <summary>
+    /// Shows the page of the request on the thread of the user interface.
+    /// </summary>
+    /// <param name="request">The request to navigate.</param>
+    /// <param name="attempt">The navigation of the request in this region.</param>
+    /// <returns>The result of the navigation.</returns>
+    private async ValueTask<NavigationResult> ShowPageAsync(NavigationRequest request, NavigationAttempts.Attempt attempt)
+    {
+        // Asked again on the thread of the user interface, which the creation of the page may have waited for
+        if (request.IsGivenUp) return SupersededResult();
+
+        var result = await NavigateCoreAsync(request);
+        if (!result.Success) return result;
+
+        // Another navigation can show a page here, or find this one shown, before this one goes on on its own thread, so
+        // the order of the pages and the number of the page are taken now
+        attempts.Show(attempt, result.Request);
+        if (result.IsSkipped)
+        {
+            // The content that is shown stays
+            attempts.Record(attempt);
+        }
+        else if (attempts.Succeed(attempt, isLeft: request.Superseded.IsCancellationRequested))
+        {
+            Content = result.Result;
+            IsRestored = false;
+        }
+
+        return result;
+    }
 
     /// <summary>
     /// Tells whether a navigation to the request leaves what the region shows as it is, as a selector does with the item
@@ -471,22 +573,41 @@ public abstract class Navigator
     }
 
     /// <summary>
-    /// Sets the route and the name of the segment on the control together, to the page of the request, unless the
-    /// navigation was superseded and a newer one has shown its page in the region since.
+    /// Sets the route and the name of the segment on the control together, to the page of the request, and takes the
+    /// region inside a new page, unless another page was shown in its place or the region was emptied, or the navigation
+    /// was superseded and a newer one has shown its page in the region since. A page that was found shown again meanwhile
+    /// for another value gets the route of the newer request, and only the navigation that showed the page records it.
     /// </summary>
     /// <param name="request">The request whose page was shown.</param>
     /// <param name="attempt">The navigation of the request in this region.</param>
+    /// <param name="isNewPage">Whether the navigation showed the page, rather than found it shown already.</param>
     /// <returns>
-    /// <see langword="false"/> if the region shows the page of a newer navigation, which keeps its route.
+    /// <see langword="false"/> if the region shows something else, whose route and region it keeps.
     /// </returns>
-    private bool TryRecordShown(NavigationRequest request, NavigationAttempts.Attempt attempt)
+    private bool TryRecordShown(NavigationRequest request, NavigationAttempts.Attempt attempt, bool isNewPage)
     {
-        if (request.Superseded.IsCancellationRequested && attempts.IsOvertaken(attempt)) return false;
+        if (attempts.IsPageLost(attempt)
+            || (request.Superseded.IsCancellationRequested && attempts.IsOvertaken(attempt)))
+            return false;
+
+        var route = RouteOf(request);
+        if (attempts.ShownAfter(attempt) is { } later && RouteOf(later) is var newer && !newer.IsSameLocationAs(route))
+        {
+            if (!isNewPage) return false;
+            route = newer;
+        }
 
         Target?.SetNestedSegmentName(request.NameSegment.Name);
-        SetRoute(request);
+        Route = route;
+        OnPageRecorded();
+        if (isNewPage) FindChildNavigator(request.NameSegment);
         return true;
     }
+
+    /// <summary>
+    /// Called once <see cref="Route"/> is that of the page that a navigation has shown, or has found shown.
+    /// </summary>
+    private protected virtual void OnPageRecorded() { }
 
     /// <summary>
     /// Removes a page whose view was not loaded, once no navigation that may replace it is under way.
@@ -503,7 +624,7 @@ public abstract class Navigator
     /// give it the route of this navigator, which loses the pages below it from the route and from the history.
     /// </summary>
     /// <param name="navigator">The child navigator, if there was one.</param>
-    private void RestoreChildNavigator(Navigator? navigator)
+    private protected void RestoreChildNavigator(Navigator? navigator)
     {
         child.TryGetTarget(out var current);
         child.SetTarget(navigator);
@@ -563,7 +684,9 @@ public abstract class Navigator
         RequestedRoute = Routing.Route.Empty;
         // What was shown is gone, so nobody asks it to load its data again
         Content = null;
+        IsRestored = false;
         Target?.ClearNestedSegmentName();
+        ShownPageChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
@@ -589,6 +712,7 @@ public abstract class Navigator
 
         Target?.SetNestedSegmentName(segment.Name);
         Route = Route.Add(segment);
+        IsRestored = true;
         return true;
     }
 
@@ -620,6 +744,105 @@ public abstract class Navigator
         {
             await tcs.Task;
         }
+    }
+
+    /// <summary>
+    /// Gets a value that tells whether the region and the regions around it still show the route, so that no newer
+    /// navigation has replaced its page. A page that got a value since, also one that had none before, is another page.
+    /// </summary>
+    /// <param name="route">The route from the root to the page of this region.</param>
+    /// <param name="shownPage">
+    /// The number that the region gave the page (see <see cref="ShownPage"/>). A navigator that creates a view for every
+    /// navigation can replace the page with a view of its own at the same route, so the route does not tell the page.
+    /// </param>
+    /// <param name="isStartedOnScreen">
+    /// Whether the navigation that asks was started on the screen, so that the region must be on it still (see
+    /// <see cref="IsOnScreen"/>). A navigation that was started in a hidden or covered page goes on there.
+    /// </param>
+    /// <returns><see langword="true"/> if the page of the route is shown.</returns>
+    internal bool IsShowing(Routing.Route route, long shownPage, bool isStartedOnScreen = true)
+     => ShownPage == shownPage && route.IsSameLocationAs(Route) && (!isStartedOnScreen || IsOnScreen);
+
+    /// <summary>
+    /// Gets a value that tells whether the region is on the screen: every region around it has the next one as its
+    /// child. It is not when a newer page has replaced a page around it, when a selector hides such a page or when a
+    /// dialog is over one.
+    /// </summary>
+    internal bool IsOnScreen
+    {
+        get
+        {
+            for (var current = this; current.Parent is { } parent; current = parent)
+            {
+                if (!ReferenceEquals(parent.ChildNavigator, current)) return false;
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Waits for the region inside the page that was shown. A page attaches its region when it is laid out, and a page
+    /// of a selector is laid out only after its item was selected, so the region can come later than the page.
+    /// </summary>
+    /// <param name="shown">The route from the root to the page of this region.</param>
+    /// <param name="shownPage">The number that the region gave the page (see <see cref="ShownPage"/>).</param>
+    /// <param name="isStartedOnScreen">
+    /// Whether the navigation that waits was started on the screen, so that the wait ends also when the region leaves it
+    /// (see <see cref="IsShowing"/>).
+    /// </param>
+    /// <param name="superseded">Ends the wait when the navigation is given up.</param>
+    /// <returns>
+    /// The navigator of the region, or <see langword="null"/> if the page has attached none in
+    /// <see cref="NavigationOptions.RegionTimeout"/>, another page has replaced it, also with a view at the same route,
+    /// the region was emptied, a dialog was opened over the page or the navigation was given up.
+    /// </returns>
+    internal async ValueTask<Navigator?> WaitForChildNavigatorAsync(Routing.Route shown, long shownPage, bool isStartedOnScreen, CancellationToken superseded)
+    {
+        if (ChildNavigator is null)
+        {
+            // Continues later than the events: the region that is announced is not attached to its control yet
+            var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnChildNavigatorChanged(object? sender, NavigatorChangedEventArgs e)
+            {
+                if (ChildNavigator is not null) ended.TrySetResult();
+            }
+            void OnShownPageChanged(object? sender, EventArgs e)
+            {
+                if (!IsShowing(shown, shownPage, isStartedOnScreen)) ended.TrySetResult();
+            }
+
+            ChildNavigatorChanged += OnChildNavigatorChanged;
+            for (var current = this; current is not null; current = current.Parent) current.ShownPageChanged += OnShownPageChanged;
+            try
+            {
+                // A page that was replaced already is not waited for: nothing may announce it again
+                if (ChildNavigator is null && IsShowing(shown, shownPage, isStartedOnScreen))
+                {
+                    var timeout = ServiceProvider.GetRequiredService<IOptions<NavigationOptions>>().Value.RegionTimeout;
+                    var timeProvider = ServiceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
+                    await ended.Task
+                        .WaitAsync(timeout, timeProvider, superseded)
+                        .ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+                }
+            }
+            finally
+            {
+                ChildNavigatorChanged -= OnChildNavigatorChanged;
+                for (var current = this; current is not null; current = current.Parent) current.ShownPageChanged -= OnShownPageChanged;
+            }
+        }
+
+        // The page of the caller can have been replaced, also by one at the same route, when the region was attached
+        // already, during the wait or while this waits for the thread of the user interface. A dialog over the page,
+        // which ends the wait too, is not the region inside it
+        Navigator? Read()
+         => superseded.IsCancellationRequested || !IsShowing(shown, shownPage, isStartedOnScreen) || ChildNavigator is IDialogNavigator
+            ? null
+            : ChildNavigator;
+        // The control of a region takes over what it shows right after the region is attached, on the thread of the user
+        // interface (see RestoreShown). A caller on another thread reads the region there, which is after that
+        return Dispatcher.HasThreadAccess ? Read() : await Dispatcher.EnqueueAsync(Read);
     }
 
     /// <summary>

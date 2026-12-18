@@ -1,0 +1,1907 @@
+namespace Ecierge.Uno.Navigation.Tests;
+
+using Ecierge.Uno.Navigation;
+using Ecierge.Uno.Navigation.Navigators;
+using Ecierge.Uno.Navigation.Tests.Doubles;
+
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Time.Testing;
+
+/// <summary>
+/// A selector shows and hides the pages of its items. A page attaches the region inside it once, when it is laid out
+/// for the first time, which can be after the navigation has selected its item.
+/// </summary>
+[TestClass, UnitTestCategory, NavigationTestCategory]
+public class SelectorRegionTests
+{
+    public TestContext TestContext { get; set; } = null!;
+
+    private static readonly TimeSpan RegionTimeout = TimeSpan.FromSeconds(3);
+
+    private static string[] Paths(NavigationTestHost host) => host.Root.Journal.Entries.Select(e => e.Path).ToArray();
+
+    private static FakeSelectorNavigator SelectorOf(NavigationTestHost host) => (FakeSelectorNavigator)host.Root.ChildNavigator!;
+
+    /// <summary>
+    /// Creates a host with the page Form, whose selector has the items Mechanical, Physical, Digital and Report and the
+    /// dialog Note. The pages of Physical and Digital have a selector of their own, and Physical has the dialog Edit.
+    /// The page of Report is for the report of a value, with the page Details below it.
+    /// </summary>
+    private static NavigationTestHost CreateHost(
+        FakeTimeProvider? time = null,
+        IAuthorizationService? rules = null,
+        bool isReportValueOptional = false,
+        bool hasNoteOptionalValue = false
+    )
+    {
+        var host = NavigationTestHost.Create(
+            (views, _, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                routes.Register((v, _) => [
+                    new NameSegment("Login", v[typeof(PageView)]),
+                    new NameSegment("Form", v[typeof(PageView)], nested: [
+                        new NameSegment("Mechanical", isDefault: true),
+                        new NameSegment("Physical", nested: [
+                            new NameSegment("Owned", isDefault: true),
+                            new NameSegment("Leased", nested: [new NameSegment("Contract")]),
+                            new NameSegment("Rented", nested: [new NameSegment("Terms", isDefault: true)]),
+                            new DialogSegment("Edit", v[typeof(PageView)])
+                        ]),
+                        new NameSegment("Digital", nested: [new NameSegment("Domain", isDefault: true), new NameSegment("Website")]),
+                        new NameSegment("Report", v[typeof(PageView)], new DataSegment("ReportId", null, !isReportValueOptional, new NameSegment("Details", v[typeof(PageView)]))),
+                        hasNoteOptionalValue
+                            ? new DialogSegment("Note", v[typeof(PageView)], new DataSegment("NoteId", null, false))
+                            : new DialogSegment("Note", v[typeof(PageView)])
+                    ])
+                ]);
+            },
+            services =>
+            {
+                services.AddSingleton<TimeProvider>(time ?? new FakeTimeProvider());
+                if (rules is not null) services.RemoveAll<IAuthorizationService>().AddSingleton(rules);
+            },
+            options => options with { RegionTimeout = RegionTimeout }
+        );
+        host.Plan.ChildNavigatorType = segment => segment.Nested.Length > 0 ? typeof(FakeSelectorNavigator) : null;
+        return host;
+    }
+
+    /// <summary>
+    /// Selects the item of a page with a route of one segment, which names nothing below the page.
+    /// </summary>
+    private static ValueTask<NavigationResponse> SelectAsync(FakeSelectorNavigator selector, string name)
+     => selector.NavigateRouteAsync(selector, Routing.Route.Empty.Add(selector.Region.Segment.Nested.Single(s => s.Name == name)));
+
+    [TestMethod]
+    public async Task A_page_that_attaches_its_region_late_must_show_the_rest_of_the_route()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+
+        var pending = host.Root.NavigateRouteAsync(this, "Form/Physical/Leased").AsTask();
+        var isWaiting = !pending.IsCompleted;
+        SelectorOf(host).AttachRegion("Physical");
+        var response = await pending;
+
+        Assert.IsTrue(isWaiting, "Expected the navigation to wait for the region.");
+        Assert.IsTrue(response.Success, "Expected the rest of the route to be shown in the region.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected the whole route to be shown.");
+        Assert.AreSequenceEqual(new[] { "Form/Physical/Leased" }, Paths(host), "Expected the whole route to be recorded.");
+    }
+
+    [TestMethod]
+    public async Task A_page_whose_item_is_selected_must_get_its_default_pages_when_it_attaches_its_region_late()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Mechanical");
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+
+        var pending = SelectorOf(host).SelectByUserAsync("Physical").AsTask();
+        var isWaiting = !pending.IsCompleted;
+        SelectorOf(host).AttachRegion("Physical");
+        var response = await pending;
+
+        Assert.IsTrue(isWaiting, "Expected the selection to wait for the region.");
+        Assert.IsTrue(response.Success, "Expected the item to be selected.");
+        Assert.AreEqual("Form/Physical/Owned", host.Root.ActualRoute.ToPath(), "Expected the default page in the region.");
+    }
+
+    [TestMethod]
+    public async Task A_selected_item_whose_page_never_attaches_a_region_must_fail_the_selection_after_the_time()
+    {
+        var time = new FakeTimeProvider();
+        using var host = CreateHost(time);
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        var failures = new List<NavigationFailedResponse>();
+        host.Status.NavigationFailed += (_, failed) => failures.Add(failed);
+
+        var pending = SelectorOf(host).SelectByUserAsync("Physical").AsTask();
+        time.Advance(RegionTimeout);
+        var response = await pending;
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the selection to fail.");
+        Assert.AreSequenceEqual(new[] { "The page 'Form/Physical' has no region to show 'Owned'" }, failed.Errors, "Expected the reason.");
+        Assert.AreEqual("Form/Physical/Owned", failed.RequestedRoute!.ToPath(), "Expected the item with its default page to be kept for the retry.");
+        Assert.HasCount(1, failures, "Expected the failure to be announced.");
+        Assert.AreEqual("Form/Physical", host.Root.ActualRoute.ToPath(), "Expected the page without a region to stay.");
+    }
+
+    [TestMethod]
+    [DataRow("Form/Mechanical", DisplayName = "by the selector")]
+    [DataRow("Login", DisplayName = "by the region around it")]
+    public async Task A_selected_item_whose_page_is_replaced_while_its_region_is_waited_for_must_give_the_selection_up(string newer)
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        var failures = new List<NavigationFailedResponse>();
+        host.Status.NavigationFailed += (_, failed) => failures.Add(failed);
+        var pending = SelectorOf(host).SelectByUserAsync("Physical").AsTask();
+
+        var shown = await host.Root.NavigateToAsync(this, host.Root.ParseRoute(newer));
+        var response = await pending;
+
+        Assert.IsTrue(shown.Success, "Expected the newer page to be shown.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected nobody to wait for the region of a page that was left.");
+        Assert.IsEmpty(failures, "Expected no error about a page that the user left.");
+        Assert.AreEqual(newer, host.Root.ActualRoute.ToPath(), "Expected the newer page to stay.");
+        Assert.AreEqual(newer, host.Root.Journal.Current!.Path, "Expected the newer page to be recorded.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_while_the_region_of_a_selected_item_is_waited_for_must_give_the_selection_up()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Login");
+        await host.Root.NavigateRouteAsync(this, "Form");
+        var pending = SelectorOf(host).SelectByUserAsync("Physical").AsTask();
+
+        var back = await host.Root.GoBackAsync(this);
+        var response = await pending;
+
+        Assert.IsTrue(back.Success, "Expected the move to show its page.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the selection that waited to be given up.");
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the page of the move.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_never_attaches_a_region_must_fail_the_navigation_after_the_time()
+    {
+        var time = new FakeTimeProvider();
+        using var host = CreateHost(time);
+        host.Plan.AttachesLate = _ => true;
+
+        var pending = host.Root.NavigateRouteAsync(this, "Form/Physical/Leased").AsTask();
+        time.Advance(RegionTimeout - TimeSpan.FromSeconds(1));
+        var isWaiting = !pending.IsCompleted;
+        time.Advance(TimeSpan.FromSeconds(1));
+        var response = await pending;
+
+        Assert.IsTrue(isWaiting, "Expected the navigation to wait for the time of the options.");
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the navigation to fail.");
+        Assert.AreSequenceEqual(new[] { "The page 'Form/Physical' has no region to show 'Leased'" }, failed.Errors, "Expected the reason.");
+        Assert.AreEqual("Form/Physical", host.Root.ActualRoute.ToPath(), "Expected the page without a region to stay.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_to_a_page_that_the_selector_shows_again_must_show_the_rest_of_the_route()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical/Leased");
+        var region = SelectorOf(host).ChildNavigator;
+        await SelectorOf(host).NavigateRouteAsync(this, "Digital/Website");
+
+        var response = await host.Root.GoBackAsync(this);
+
+        Assert.IsTrue(response.Success, "Expected the region that the page attached before to be used again.");
+        Assert.AreSame(region, SelectorOf(host).ChildNavigator, "Expected the region of the page.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected the whole route to be shown.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_the_user_selects_again_must_keep_what_is_shown_below_it()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical/Leased");
+        await SelectorOf(host).NavigateRouteAsync(this, "Digital/Website");
+
+        var response = await SelectorOf(host).SelectByUserAsync("Physical");
+
+        Assert.IsTrue(response.Success, "Expected the page to be shown.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected the route to have what the region of the page shows.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.Journal.Current!.Path, "Expected the history to have it too.");
+    }
+
+    [TestMethod]
+    public async Task A_region_of_a_page_that_is_hidden_must_not_replace_the_region_that_is_shown()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Digital";
+        await host.Root.NavigateRouteAsync(this, "Form/Physical/Leased");
+
+        var hidden = SelectorOf(host).AttachRegion("Digital");
+        var routeAfterAttach = host.Root.ActualRoute.ToPath();
+        var response = await SelectorOf(host).NavigateRouteAsync(this, "Digital/Website");
+
+        Assert.AreEqual("Form/Physical/Leased", routeAfterAttach, "Expected the page that is shown to stay the one of the route.");
+        Assert.IsTrue(response.Success, "Expected the region to be found when its page is shown.");
+        Assert.AreSame(hidden, SelectorOf(host).ChildNavigator, "Expected the region that was attached while the page was hidden.");
+        Assert.AreEqual("Form/Digital/Website", host.Root.ActualRoute.ToPath(), "Expected the whole route to be shown.");
+    }
+
+    [TestMethod]
+    public async Task A_region_that_is_attached_while_its_item_is_selected_must_get_the_route_of_its_page()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Form");
+        var selector = SelectorOf(host);
+        selector.Selecting = segment => selector.AttachRegion(segment.Name);
+
+        var response = await SelectAsync(selector, "Physical");
+
+        Assert.IsTrue(response.Success, "Expected the page to be shown.");
+        Assert.IsNotNull(selector.ChildNavigator, "Expected the region to be the one of the page.");
+        Assert.AreEqual("Form/Physical", host.Root.ActualRoute.ToPath(), "Expected the route of the page.");
+    }
+
+    [TestMethod]
+    public async Task A_region_that_the_page_before_attaches_while_another_item_is_selected_must_not_be_the_one_of_the_new_page()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Form");
+        var selector = SelectorOf(host);
+        await SelectAsync(selector, "Physical");
+        selector.Selecting = _ => selector.AttachRegion("Physical");
+
+        await SelectAsync(selector, "Mechanical");
+
+        Assert.IsNull(selector.ChildNavigator, "Expected the new page to have no region.");
+        Assert.AreEqual("Form/Mechanical", host.Root.ActualRoute.ToPath(), "Expected the route of the new page.");
+    }
+
+    [TestMethod]
+    public async Task A_region_that_was_detached_must_not_be_used_again()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical/Leased");
+        var detached = SelectorOf(host).ChildNavigator;
+        await SelectorOf(host).NavigateRouteAsync(this, "Digital/Website");
+        SelectorOf(host).DetachRegion("Physical");
+        host.Plan.AttachesLate = _ => true;
+
+        var pending = host.Root.GoBackAsync(this).AsTask();
+        var isWaiting = !pending.IsCompleted;
+        SelectorOf(host).AttachRegion("Physical");
+        var response = await pending;
+
+        Assert.IsTrue(isWaiting, "Expected the page to have no region until it attaches a new one.");
+        Assert.IsTrue(response.Success, "Expected the rest of the route to be shown in the new region.");
+        Assert.AreNotSame(detached, SelectorOf(host).ChildNavigator, "Expected the region that the page attached anew.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected the whole route to be shown.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_while_a_region_is_waited_for_must_give_the_navigation_up()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Login");
+        await host.Root.NavigateRouteAsync(this, "Form");
+        var pending = host.Root.NavigateRouteAsync(this, "Form/Physical/Leased").AsTask();
+
+        var back = await host.Root.GoBackAsync(this);
+        var response = await pending;
+
+        Assert.IsTrue(back.Success, "Expected the move to show its page.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation that waited to be given up.");
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the page of the move.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_that_a_move_supersedes_must_stop_waiting_before_the_move_shows_its_page()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Login");
+        await host.Root.NavigateRouteAsync(this, "Form");
+        var pending = host.Root.NavigateRouteAsync(this, "Form/Physical/Leased").AsTask();
+        var creation = new TaskCompletionSource();
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == "Login" ? creation.Task : null;
+
+        var back = host.Root.GoBackAsync(this).AsTask();
+        var response = await pending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        var isMoveOpen = !back.IsCompleted;
+        creation.SetResult();
+        var moved = await back;
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation that waited to be given up.");
+        Assert.IsTrue(isMoveOpen, "Expected it to be given up while the move had not shown its page.");
+        Assert.IsTrue(moved.Success, "Expected the move to show its page.");
+    }
+
+    [TestMethod]
+    [DataRow("Form/Mechanical", DisplayName = "by the selector")]
+    [DataRow("Login", DisplayName = "by the region around it")]
+    public async Task A_page_that_is_replaced_while_its_region_is_waited_for_must_give_the_navigation_up(string newer)
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Form");
+        var failures = new List<NavigationFailedResponse>();
+        host.Status.NavigationFailed += (_, failed) => failures.Add(failed);
+        var pending = SelectorOf(host).NavigateRouteAsync(this, "Physical/Leased").AsTask();
+
+        var shown = await host.Root.NavigateToAsync(this, host.Root.ParseRoute(newer));
+        var response = await pending;
+
+        Assert.IsTrue(shown.Success, "Expected the newer page to be shown.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected nobody to wait for the region of a page that was left.");
+        Assert.IsEmpty(failures, "Expected no error about a page that the user left.");
+        Assert.AreEqual(newer, host.Root.ActualRoute.ToPath(), "Expected the newer page to stay.");
+        Assert.AreEqual(newer, host.Root.Journal.Current!.Path, "Expected the newer page to be recorded.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_a_newer_navigation_shows_again_while_its_region_is_waited_for_must_give_the_navigation_up()
+    {
+        using var host = CreateHost();
+        // The view of the page Form attaches its region only when the test says so, as a view that is laid out late
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => null,
+            _ => segment.Nested.Length > 0 ? typeof(FakeSelectorNavigator) : null
+        };
+        var form = host.Root.Region.Segment.Nested.Single(segment => segment.Name == "Form");
+        var pending = host.Root.NavigateRouteAsync(this, "Form/Physical/Leased").AsTask();
+
+        // A navigator that creates a view for every navigation shows the page again with a view of its own
+        var newer = await host.Root.NavigateRouteAsync(this, host.Root.ParseRoute("Form").Take(1));
+        host.Root.Region.Scope.CreateScope(host.Root, form, typeof(FakeSelectorNavigator));
+        var response = await pending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(newer.Success, "Expected the newer navigation to show the page.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation that waited for the region of the view before to be given up.");
+        Assert.AreEqual(string.Empty, SelectorOf(host).Selected, "Expected no page of the route in the region of the new view.");
+        Assert.AreEqual("Form", host.Root.ActualRoute.ToPath(), "Expected the route of the newer navigation to stay.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_that_finds_the_item_selected_already_while_its_region_is_waited_for_must_not_give_the_navigation_up()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        var pending = host.Root.NavigateRouteAsync(this, "Form/Physical/Leased").AsTask();
+
+        // The page of the item is shown already, so this navigation changes nothing and the page stays the one that is waited for
+        var selected = await SelectAsync(SelectorOf(host), "Physical");
+        SelectorOf(host).AttachRegion("Physical");
+        var response = await pending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(selected.Success, "Expected the item to be selected.");
+        Assert.IsTrue(response.Success, "Expected the rest of the route to be shown in the region of the page that stays.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected the whole route to be shown.");
+    }
+
+    [TestMethod]
+    public async Task A_route_below_a_page_that_is_shown_must_wait_for_the_region_of_the_page()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+
+        var pending = host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical/Leased")).AsTask();
+        SelectorOf(host).AttachRegion("Physical");
+        var response = await pending;
+
+        Assert.IsTrue(response.Success, "Expected the rest of the route to be shown in the region.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected the whole route to be shown.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_was_replaced_must_not_get_the_region_of_the_new_page()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical");
+        var selector = SelectorOf(host);
+        var shown = selector.Route;
+        var shownPage = selector.ShownPage;
+        await selector.NavigateRouteAsync(this, "Digital/Website");
+
+        var region = await selector.WaitForChildNavigatorAsync(shown, shownPage, isStartedOnScreen: true, CancellationToken.None);
+
+        Assert.IsNull(region, "Expected the region of the new page to be left alone.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_was_replaced_already_must_not_be_waited_for()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical");
+        var selector = SelectorOf(host);
+        var shown = selector.Route;
+        var shownPage = selector.ShownPage;
+        // The page of this item has no region, so nothing is announced after it is shown
+        await SelectAsync(selector, "Mechanical");
+
+        var wait = selector.WaitForChildNavigatorAsync(shown, shownPage, isStartedOnScreen: true, CancellationToken.None).AsTask();
+
+        Assert.IsTrue(wait.IsCompleted, "Expected nobody to wait for the region of a page that is gone.");
+        Assert.IsNull(await wait, "Expected no region.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_that_was_given_up_must_not_get_the_region_of_its_page()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical");
+        var selector = SelectorOf(host);
+
+        var region = await selector.WaitForChildNavigatorAsync(selector.Route, selector.ShownPage, isStartedOnScreen: true, new CancellationToken(true));
+
+        Assert.IsNull(region, "Expected nothing to be shown for a navigation that was given up.");
+    }
+
+    [TestMethod]
+    public async Task A_region_that_is_emptied_while_a_region_is_waited_for_must_give_the_navigation_up_at_once()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Form");
+        var pending = SelectorOf(host).NavigateRouteAsync(this, "Physical/Leased").AsTask();
+
+        // Without the default item, so that the target ends above the pages of the items
+        var emptied = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form").Take(1));
+        var response = await pending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(emptied.Success, "Expected the region of the selector to be emptied.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected nobody to wait for the region of a page that is gone.");
+        Assert.AreEqual("Form", host.Root.ActualRoute.ToPath(), "Expected the page without the items.");
+    }
+
+    [TestMethod]
+    public async Task A_move_to_a_page_that_the_selector_shows_again_must_empty_what_the_target_does_not_have()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(this, "Physical/Leased");
+        await SelectorOf(host).NavigateRouteAsync(this, "Digital/Website");
+
+        var response = await host.Root.GoAsync(this, -2);
+
+        Assert.IsTrue(response.Success, "Expected the page of the entry to be shown.");
+        Assert.AreEqual("Form/Physical", host.Root.ActualRoute.ToPath(), "Expected only what the entry has.");
+        Assert.AreEqual("Form/Physical", host.Root.Journal.Current!.Path, "Expected the history to stand at the entry.");
+    }
+
+    [TestMethod]
+    public async Task A_move_must_empty_what_a_region_inside_a_restored_region_shows_below_the_target()
+    {
+        using var host = CreateHost();
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Physical" or "Leased" or "Digital" => typeof(FakeNavigator),
+            _ => null
+        };
+        // A page that is shown already is skipped, so the region inside it is not looked for again
+        host.Plan.Intercept = (navigator, request) => navigator.NavigatedName == request.NameSegment.Name
+            ? new NavigationResult(request, isSkipped: true)
+            : null;
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(this, "Physical/Leased");
+        await SelectorOf(host).NavigateRouteAsync(this, "Physical/Leased/Contract");
+        await SelectorOf(host).NavigateRouteAsync(this, "Digital/Website");
+
+        var response = await host.Root.GoAsync(this, -2);
+
+        Assert.IsTrue(response.Success, "Expected the page of the entry to be shown.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected only what the entry has.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.Journal.Current!.Path, "Expected the history to stand at the entry.");
+    }
+
+    [TestMethod]
+    public async Task A_move_must_empty_what_the_controls_of_a_late_region_show_below_the_target()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        // Subscribed before the move waits, so the controls restore what they showed before the move goes on
+        SelectorOf(host).ChildNavigatorChanged += (_, e) =>
+        {
+            if (e.NewNavigator is not FakeSelectorNavigator region) return;
+
+            region.RestoreSelection("Leased");
+            ((FakeSelectorNavigator)region.AttachRegion("Leased")).RestoreSelection("Contract");
+        };
+        var pending = host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical/Leased")).AsTask();
+
+        SelectorOf(host).AttachRegion("Physical");
+        var response = await pending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(response.Success, "Expected the page of the target to be shown.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected only what the target has.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.Journal.Current!.Path, "Expected the history to have it too.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_of_a_page_whose_controls_restored_a_page_must_be_opened_over_the_page()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        ((FakeSelectorNavigator)SelectorOf(host).AttachRegion("Physical")).RestoreSelection("Leased");
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical/!Edit"));
+
+        Assert.IsTrue(response.Success, "Expected the dialog to be opened.");
+        Assert.AreEqual("Form/Physical/!Edit", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page, without what the controls restored below it.");
+    }
+
+    [TestMethod]
+    public async Task A_move_must_fail_when_what_the_target_does_not_have_cannot_be_emptied()
+    {
+        using var host = CreateHost();
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Physical" or "Digital" => typeof(FakeNavigator),
+            _ => null
+        };
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(this, "Physical/Leased");
+        await SelectorOf(host).NavigateRouteAsync(this, "Digital/Website");
+
+        var response = await host.Root.GoAsync(this, -2);
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the move to fail.");
+        Assert.AreSequenceEqual(new[] { "The region that shows 'Form/Physical/Leased' cannot be emptied to show 'Form/Physical'" }, failed.Errors, "Expected the reason.");
+        Assert.AreEqual("Form/Digital/Website", host.Root.Journal.Current!.Path, "Expected the history to stay.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_of_a_page_that_the_selector_shows_again_must_be_opened_over_the_page()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical/Leased");
+        await SelectorOf(host).NavigateRouteAsync(this, "Digital/Website");
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical/!Edit"));
+
+        Assert.IsTrue(response.Success, "Expected the dialog to be opened.");
+        Assert.AreEqual("Form/Physical/!Edit", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page, without what the page showed when it was hidden.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_of_a_page_that_is_shown_already_inside_a_page_that_the_selector_shows_again_must_be_opened_over_the_page()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical/Leased/Contract");
+        await SelectorOf(host).NavigateRouteAsync(this, "Digital/Website");
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical/Leased/!Edit"));
+
+        Assert.IsTrue(response.Success, "Expected the dialog to be opened.");
+        Assert.AreEqual("Form/Physical/Leased/!Edit", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page, without what the page inside it showed when it was hidden.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_is_opened_while_the_region_of_a_page_is_waited_for_must_not_get_the_rest_of_the_route()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        var pending = host.Root.NavigateRouteAsync(this, "Form/Physical/Leased").AsTask();
+
+        var dialog = await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+        var response = await pending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(dialog.Success, "Expected the dialog to be opened.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation that waited for the region to be given up.");
+        Assert.AreEqual("Form/Physical/!Note", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page and nothing inside the dialog.");
+    }
+
+    [TestMethod]
+    public async Task A_region_that_a_page_attaches_while_a_dialog_is_open_over_it_must_not_replace_the_dialog()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+
+        SelectorOf(host).AttachRegion("Physical");
+
+        Assert.IsInstanceOfType<FakeDialogNavigator>(SelectorOf(host).ChildNavigator, "Expected the dialog to stay over the page.");
+        Assert.AreEqual("Form/Physical/!Note", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page.");
+    }
+
+    [TestMethod]
+    public async Task A_region_that_a_page_attached_while_a_dialog_was_open_over_it_must_be_the_region_of_the_page_after_the_dialog_closed()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+        var dialog = (FakeDialogNavigator)SelectorOf(host).ChildNavigator!;
+        var region = SelectorOf(host).AttachRegion("Physical");
+
+        dialog.CloseByUser();
+
+        Assert.AreSame(region, SelectorOf(host).ChildNavigator, "Expected the region of the page under the closed dialog.");
+        Assert.AreEqual("Form/Physical", host.Root.ActualRoute.ToPath(), "Expected the page without the dialog.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_to_a_page_must_empty_what_the_page_showed_in_its_region_while_a_dialog_was_open_over_it()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+        // The page is laid out under the dialog and shows its own page in its region
+        var region = SelectorOf(host).AttachRegion("Physical");
+        await region.NavigateRouteAsync(this, "Owned");
+
+        var response = await host.Root.GoBackAsync(this);
+
+        Assert.IsTrue(response.Success, "Expected the page of the entry to be shown.");
+        Assert.AreEqual("Form/Physical", host.Root.ActualRoute.ToPath(), "Expected only what the entry has.");
+        Assert.AreEqual("Form/Physical", host.Root.Journal.Current!.Path, "Expected the history to stand at the entry.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_to_a_page_must_fail_when_what_the_page_showed_in_its_region_while_a_dialog_was_open_over_it_cannot_be_emptied()
+    {
+        using var host = CreateHost();
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Physical" => typeof(FakeNavigator),
+            _ => null
+        };
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+        var region = SelectorOf(host).AttachRegion("Physical");
+        await region.NavigateRouteAsync(this, "Owned");
+
+        var response = await host.Root.GoBackAsync(this);
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the move to fail.");
+        Assert.AreSequenceEqual(new[] { "The region that shows 'Form/Physical/Owned' cannot be emptied to show 'Form/Physical'" }, failed.Errors, "Expected the reason.");
+    }
+
+    /// <summary>
+    /// Does what a region does when its control has a selection already: it takes the page of the selection as shown.
+    /// </summary>
+    private static void RestoreShown(Navigator region, string name)
+     => region.TryRestoreShown(region.Region.Segment.NestedAfterData.Single(s => s.Name == name));
+
+    [TestMethod]
+    public async Task A_region_that_is_attached_under_a_dialog_must_keep_the_page_that_its_control_shows_in_the_route_of_its_page()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+        var dialog = (FakeDialogNavigator)SelectorOf(host).ChildNavigator!;
+        var region = SelectorOf(host).AttachRegion("Physical");
+        RestoreShown(region, "Leased");
+
+        dialog.CloseByUser();
+
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected the page that the region shows below the page around it.");
+    }
+
+    [TestMethod]
+    public async Task A_region_that_is_attached_while_its_page_is_hidden_must_keep_the_page_that_its_control_shows_when_the_page_is_selected()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Digital";
+        await host.Root.NavigateRouteAsync(this, "Form/Physical");
+        RestoreShown(SelectorOf(host).AttachRegion("Digital"), "Website");
+
+        var response = await SelectorOf(host).SelectByUserAsync("Digital");
+
+        Assert.IsTrue(response.Success, "Expected the item to be selected.");
+        Assert.AreEqual("Form/Digital/Website", host.Root.ActualRoute.ToPath(), "Expected the page that the region shows, and no default page over it.");
+        Assert.AreEqual("Form/Digital/Website", host.Root.Journal.Current!.Path, "Expected the history to have it too.");
+    }
+
+    [TestMethod]
+    public async Task A_region_that_is_attached_while_its_page_is_hidden_must_get_the_value_that_the_page_was_shown_for()
+    {
+        using var host = CreateHost();
+        // The page of Report has a region too, for the page below its value
+        host.Plan.ChildNavigatorType = segment => segment.NestedAfterData.Length > 0 ? typeof(FakeSelectorNavigator) : null;
+        host.Plan.AttachesLate = segment => segment.Name == "Report";
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1");
+        var selector = SelectorOf(host);
+        await selector.SelectByUserAsync("Mechanical");
+        RestoreShown(selector.AttachRegion("Report"), "Details");
+
+        var response = await selector.NavigateRouteAsync(selector, "Report/1");
+
+        Assert.IsTrue(response.Success, "Expected the page to be shown.");
+        Assert.AreEqual("Form/Report/1/Details", host.Root.ActualRoute.ToPath(), "Expected the page that the region shows below the value.");
+        Assert.AreEqual("Form/Report/1/Details", host.Root.Journal.Current!.Path, "Expected the history to have it too.");
+    }
+
+    [TestMethod]
+    public async Task A_region_that_is_attached_inside_a_hidden_page_must_get_the_route_of_its_own_page()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Form/Mechanical");
+        var hidden = (FakeSelectorNavigator)SelectorOf(host).AttachRegion("Physical");
+
+        var inner = hidden.AttachRegion("Leased");
+        RestoreShown(inner, "Contract");
+
+        Assert.AreEqual("Form/Physical/Leased/Contract", inner.Route.ToPath(), "Expected the route through the hidden page, not through the page that is shown.");
+        Assert.AreEqual("Form/Mechanical", host.Root.ActualRoute.ToPath(), "Expected the page that is shown to stay the one of the route.");
+    }
+
+    [TestMethod]
+    public async Task A_selected_item_whose_region_shows_a_page_when_it_is_attached_late_must_answer_with_that_page()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form/Mechanical");
+        // Subscribed before the selection waits, so the region shows its page before the selection goes on
+        SelectorOf(host).ChildNavigatorChanged += (_, e) =>
+        {
+            if (e.NewNavigator is { } region) RestoreShown(region, "Leased");
+        };
+        var finished = new List<NavigationResponse>();
+        host.Status.NavigationFinished += (_, response) => finished.Add(response);
+        var pending = SelectorOf(host).SelectByUserAsync("Physical").AsTask();
+
+        SelectorOf(host).AttachRegion("Physical");
+        var response = await pending;
+
+        Assert.IsTrue(response.Success, "Expected the item to be selected.");
+        Assert.AreEqual("Form/Physical/Leased", response.Route.ToPath(), "Expected the page that the region shows.");
+        Assert.AreEqual("Form/Physical/Leased", finished.Single().Route.ToPath(), "Expected the announced route to have it too.");
+    }
+
+    [TestMethod]
+    public async Task A_selection_from_another_thread_must_read_a_late_region_after_its_control_has_restored_it()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form/Mechanical");
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        // The selection is made on another thread, and goes on there when the region is attached
+        dispatcher.HasThreadAccess = false;
+        var pending = SelectorOf(host).SelectByUserAsync("Physical").AsTask();
+        var restored = new TaskCompletionSource();
+        // The next work of the selection for the thread of the user interface runs after the control has restored what
+        // it showed, as the thread runs it after the attaching of the region
+        dispatcher.HoldNextAction = restored.Task;
+
+        var region = SelectorOf(host).AttachRegion("Physical");
+        var isAsked = SpinWait.SpinUntil(() => dispatcher.HoldNextAction is null, TimeSpan.FromSeconds(10));
+        // The control restores what it showed on the thread of the user interface
+        dispatcher.HasThreadAccess = true;
+        RestoreShown(region, "Leased");
+        restored.SetResult();
+        var response = await pending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(isAsked, "Expected the selection to go on once the region was attached.");
+        Assert.IsTrue(response.Success, "Expected the item to be selected.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected the page that the region shows, and no default page over it.");
+    }
+
+    [TestMethod]
+    public async Task A_selection_from_another_thread_whose_item_is_left_and_selected_again_while_its_region_is_read_must_be_given_up()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical");
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        var selector = SelectorOf(host);
+        var read = new TaskCompletionSource();
+        // The work that reads the region, which is the next for the thread of the user interface once the item is
+        // recorded as shown, waits in the queue of that thread
+        void HoldRead(object? sender, EventArgs args)
+        {
+            selector.ShownPageChanged -= HoldRead;
+            dispatcher.HoldNextAction = read.Task;
+        }
+
+        selector.ShownPageChanged += HoldRead;
+        dispatcher.HasThreadAccess = false;
+        var pending = selector.SelectByUserAsync("Physical").AsTask();
+        var isWaiting = dispatcher.HoldNextAction is null && !pending.IsCompleted;
+
+        // The user goes to another item and back meanwhile, on the thread of the user interface
+        dispatcher.HasThreadAccess = true;
+        await selector.SelectByUserAsync("Digital");
+        await selector.SelectByUserAsync("Physical");
+        read.SetResult();
+        var response = await pending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(isWaiting, "Expected the selection to wait for the thread to read the region.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the selection of the page that was replaced to be given up.");
+        Assert.AreEqual("Form/Physical/Owned", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
+    }
+
+    [TestMethod]
+    [DataRow("Digital", "Form/Digital", "Form/Digital/Domain")]
+    [DataRow("Digital,Physical", "Form/Physical", "Form/Physical/Owned")]
+    public async Task A_selection_from_another_thread_that_finds_its_item_selected_must_be_given_up_when_the_item_is_left_before_it_goes_on(
+        string items,
+        string recorded,
+        string shown
+    )
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical");
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        var selector = SelectorOf(host);
+        // The user selects other items after the thread of the user interface has found the item of the selection
+        // selected already
+        dispatcher.AfterNextFunction = async () =>
+        {
+            foreach (var item in items.Split(',')) await selector.SelectByUserAsync(item);
+        };
+        dispatcher.HasThreadAccess = false;
+
+        var response = await selector.SelectByUserAsync("Physical").AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the selection of the page that was replaced to be given up.");
+        Assert.AreEqual(recorded, selector.Route.ToPath(), "Expected the page of the newer selection to stay recorded.");
+        Assert.AreEqual(shown, host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
+    }
+
+    [TestMethod]
+    public async Task A_selection_from_another_thread_whose_item_is_left_before_it_goes_on_must_not_record_its_page()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Mechanical");
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        var selector = SelectorOf(host);
+        // The user selects another item right after the thread of the user interface has selected the item
+        dispatcher.AfterNextFunction = async () => await selector.SelectByUserAsync("Digital");
+        dispatcher.HasThreadAccess = false;
+
+        var response = await selector.SelectByUserAsync("Physical").AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the selection of the page that was replaced to be given up.");
+        Assert.AreEqual("Form/Digital/Domain", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
+    }
+
+    [TestMethod]
+    public async Task A_selection_that_finds_its_item_selected_by_one_that_has_not_gone_on_must_not_be_given_up()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Mechanical");
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        var selector = SelectorOf(host);
+        Task<NavigationResponse>? again = null;
+        // The user selects the item again right after the thread of the user interface has selected it
+        dispatcher.AfterNextFunction = () =>
+        {
+            again = selector.SelectByUserAsync("Physical").AsTask();
+            return Task.CompletedTask;
+        };
+        dispatcher.HasThreadAccess = false;
+        var first = selector.SelectByUserAsync("Physical").AsTask();
+
+        // The page attaches its region on the thread of the user interface
+        dispatcher.HasThreadAccess = true;
+        selector.AttachRegion("Physical");
+        var responses = await Task.WhenAll(first, again!).WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(responses[0].Success, "Expected the item to be selected.");
+        Assert.IsTrue(responses[1].Success, "Expected the page that stays selected not to count as replaced.");
+        Assert.AreEqual("Form/Physical/Owned", host.Root.ActualRoute.ToPath(), "Expected the default page of the item.");
+    }
+
+    [TestMethod]
+    [DataRow("Form/Report/1", DisplayName = "the item selected already")]
+    [DataRow("Form/Mechanical", DisplayName = "the item selected by the older navigation")]
+    public async Task A_navigation_from_another_thread_must_be_given_up_when_its_page_gets_another_value_before_it_goes_on(string start)
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, start);
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        var selector = SelectorOf(host);
+        // The page gets another value right after the thread of the user interface has shown or found it for the first one
+        dispatcher.AfterNextFunction = async () => await selector.NavigateRouteAsync(selector, "Report/2");
+        dispatcher.HasThreadAccess = false;
+
+        var response = await selector.NavigateRouteAsync(selector, "Report/1").AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation to the value that was replaced to be given up.");
+        Assert.AreEqual("Form/Report/2", host.Root.ActualRoute.ToPath(), "Expected the value of the newer navigation.");
+    }
+
+    [TestMethod]
+    public async Task A_selection_from_another_thread_that_is_left_once_its_page_is_recorded_must_not_give_the_selector_the_region_of_its_page()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical/Leased");
+        var selector = SelectorOf(host);
+        await selector.SelectByUserAsync("Mechanical");
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        // The user selects another item after the next work of the selection for the thread of the user interface, which
+        // records the page of the selection
+        selector.Selecting = _ =>
+        {
+            selector.Selecting = null;
+            dispatcher.AfterNextFunction = async () => await selector.SelectByUserAsync("Digital");
+        };
+        dispatcher.HasThreadAccess = false;
+
+        var response = await selector.SelectByUserAsync("Physical").AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the selection of the page that was replaced to be given up.");
+        Assert.AreEqual("Form/Digital/Domain", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection, and not the region of the page that was left.");
+    }
+
+    /// <summary>
+    /// Opens the dialog Note over the page Physical, which then attaches its region under the dialog and shows its page
+    /// Owned there.
+    /// </summary>
+    private static async Task ShowPageUnderDialogAsync(NavigationTestHost host)
+    {
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(typeof(SelectorRegionTests), "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(typeof(SelectorRegionTests), "!Note");
+        var region = SelectorOf(host).AttachRegion("Physical");
+        await region.NavigateRouteAsync(typeof(SelectorRegionTests), "Owned");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_replaces_a_dialog_of_a_page_must_not_be_opened_over_what_the_page_showed_under_the_dialog_before()
+    {
+        using var host = CreateHost();
+        await ShowPageUnderDialogAsync(host);
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical/!Edit"));
+
+        Assert.IsTrue(response.Success, "Expected the dialog to be opened.");
+        Assert.AreEqual("Form/Physical/!Edit", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page, without what the page showed under the other dialog.");
+        Assert.AreEqual("Form/Physical/!Edit", host.Root.Journal.Current!.Path, "Expected the history to have it too.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_replaces_a_dialog_of_a_page_must_fail_when_what_the_page_showed_under_the_dialog_before_cannot_be_emptied()
+    {
+        using var host = CreateHost();
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Physical" => typeof(FakeNavigator),
+            _ => null
+        };
+        await ShowPageUnderDialogAsync(host);
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical/!Edit"));
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the move to fail.");
+        Assert.AreSequenceEqual(new[] { "The region that shows 'Form/Physical/Owned' cannot be emptied to show 'Form/Physical/!Edit'" }, failed.Errors, "Expected the reason.");
+        Assert.DoesNotContain(step => step.Request.NameSegment.Name == "Edit", host.Plan.Navigated, "Expected no dialog.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_replaces_a_dialog_of_a_page_that_is_replaced_while_the_page_waits_to_be_emptied_must_not_be_opened()
+    {
+        using var host = CreateHost();
+        await ShowPageUnderDialogAsync(host);
+        var queue = new TaskCompletionSource();
+        // The emptying of what the page showed under the dialog is the first work of the thread
+        host.Services.GetRequiredService<ImmediateDispatcher>().HoldNextAction = queue.Task;
+        var moving = host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical/!Edit")).AsTask();
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Mechanical"));
+
+        queue.SetResult();
+        var response = await moving;
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the move whose page was replaced to be given up.");
+        Assert.DoesNotContain(step => step.Request.NameSegment.Name == "Edit", host.Plan.Navigated, "Expected no dialog over the new page.");
+        Assert.AreEqual("Form/Mechanical", host.Root.ActualRoute.ToPath(), "Expected the newer page to stay.");
+    }
+
+    [TestMethod]
+    public async Task A_move_to_a_dialog_of_a_page_must_empty_what_the_selector_shows_again_below_the_page()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical/Leased");
+        await SelectorOf(host).NavigateRouteAsync(this, "Digital/Website");
+        await SelectorOf(host).SelectByUserAsync("Physical");
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical/!Edit"));
+
+        Assert.IsTrue(response.Success, "Expected the dialog to be opened.");
+        Assert.AreEqual("Form/Physical/!Edit", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page, without what the page showed when it was hidden.");
+    }
+
+    [TestMethod]
+    public async Task A_selected_item_whose_page_another_item_replaces_while_the_page_loads_must_not_get_its_default_pages_in_the_region_of_the_new_page()
+    {
+        using var host = CreateHost();
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Physical" or "Digital" => typeof(FakeNavigator),
+            _ => null
+        };
+        await host.Root.NavigateRouteAsync(this, "Form/Mechanical");
+        var loading = new TaskCompletionSource();
+        host.Plan.Loading = segment => segment.Name == "Physical" ? loading.Task : null;
+        var selecting = SelectorOf(host).SelectByUserAsync("Physical").AsTask();
+        // The newer selection has the region of its page, and its default page is still to be shown
+        var domain = new TaskCompletionSource();
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == "Domain" ? domain.Task : null;
+        var newer = SelectorOf(host).SelectByUserAsync("Digital").AsTask();
+
+        loading.SetResult();
+        var response = await selecting.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        domain.SetResult();
+        var shown = await newer;
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the selection of the page that was replaced to be given up.");
+        Assert.DoesNotContain(step => step.Request.NameSegment.Name == "Owned", host.Plan.Navigated, "Expected no default page of the replaced page in the region of the new one.");
+        Assert.IsTrue(shown.Success, "Expected the newer selection to show its page.");
+        Assert.AreEqual("Form/Digital/Domain", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection with its default page.");
+    }
+
+    [TestMethod]
+    public async Task A_route_below_an_item_whose_page_another_item_replaces_while_the_page_loads_must_not_get_the_rest_of_the_route_in_the_region_of_the_new_page()
+    {
+        using var host = CreateHost();
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Physical" or "Digital" => typeof(FakeNavigator),
+            _ => null
+        };
+        await host.Root.NavigateRouteAsync(this, "Form/Mechanical");
+        var loading = new TaskCompletionSource();
+        host.Plan.Loading = segment => segment.Name == "Physical" ? loading.Task : null;
+        var navigating = SelectorOf(host).NavigateRouteAsync(this, "Physical/Owned").AsTask();
+        // The newer selection has the region of its page, and its default page is still to be shown
+        var domain = new TaskCompletionSource();
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == "Domain" ? domain.Task : null;
+        var newer = SelectorOf(host).SelectByUserAsync("Digital").AsTask();
+
+        loading.SetResult();
+        var response = await navigating.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        domain.SetResult();
+        var shown = await newer;
+
+        var superseded = Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation below the page that was replaced to be given up.");
+        Assert.AreEqual("Form/Physical/Owned", superseded.Route.ToPath(), "Expected the route that the navigation asked for.");
+        Assert.DoesNotContain(step => step.Request.NameSegment.Name == "Owned", host.Plan.Navigated, "Expected no page of the route in the region of the new page.");
+        Assert.IsTrue(shown.Success, "Expected the newer selection to show its page.");
+        Assert.AreEqual("Form/Digital/Domain", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection with its default page.");
+    }
+
+    [TestMethod]
+    public async Task A_selected_item_whose_page_is_replaced_while_its_region_is_waited_for_must_keep_the_route_that_it_asked_for()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        var pending = SelectorOf(host).SelectByUserAsync("Physical").AsTask();
+
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Login"));
+        var response = await pending;
+
+        var superseded = Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected nobody to wait for the region of a page that was left.");
+        Assert.AreEqual("Form/Physical/Owned", superseded.Route.ToPath(), "Expected the route from the root that the selection asked for, with the page around the selector.");
+    }
+
+    [TestMethod]
+    public async Task A_route_with_a_dialog_whose_page_another_item_replaces_while_the_page_loads_must_leave_the_new_page_alone()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Digital/Website");
+        await SelectorOf(host).NavigateRouteAsync(this, "Mechanical");
+        var loading = new TaskCompletionSource();
+        host.Plan.Loading = segment => segment.Name == "Physical" ? loading.Task : null;
+        var navigating = SelectorOf(host).NavigateRouteAsync(this, "Physical/!Edit").AsTask();
+        // The page of the item is shown again with what it showed when it was hidden
+        var newer = await SelectorOf(host).SelectByUserAsync("Digital");
+
+        loading.SetResult();
+        var response = await navigating;
+
+        Assert.IsTrue(newer.Success, "Expected the newer selection to show its page.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation whose page was replaced to be given up.");
+        Assert.DoesNotContain(step => step.Request.NameSegment.Name == "Edit", host.Plan.Navigated, "Expected no dialog over the new page.");
+        Assert.AreEqual("Form/Digital/Website", host.Root.ActualRoute.ToPath(), "Expected the new page to keep what it shows.");
+    }
+
+    [TestMethod]
+    public async Task A_route_with_a_dialog_whose_page_the_region_around_it_replaces_while_the_page_loads_must_not_open_the_dialog()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form");
+        var loading = new TaskCompletionSource();
+        host.Plan.Loading = segment => segment.Name == "Physical" ? loading.Task : null;
+        var navigating = SelectorOf(host).NavigateRouteAsync(this, "Physical/!Edit").AsTask();
+        var newer = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Login"));
+
+        loading.SetResult();
+        var response = await navigating;
+
+        Assert.IsTrue(newer.Success, "Expected the newer page to be shown.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation whose page was replaced to be given up.");
+        Assert.DoesNotContain(step => step.Request.NameSegment.Name == "Edit", host.Plan.Navigated, "Expected no dialog over the new page.");
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the newer page to stay.");
+    }
+
+    [TestMethod]
+    public async Task A_route_with_a_dialog_whose_page_is_replaced_while_what_the_page_showed_waits_to_be_emptied_must_change_nothing()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical/Leased");
+        await SelectorOf(host).NavigateRouteAsync(this, "Mechanical");
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        var queue = new TaskCompletionSource();
+        // The page of Physical is loaded, and the emptying of what it showed is the next work of the thread
+        host.Plan.Loading = segment =>
+        {
+            if (segment.Name == "Physical") dispatcher.HoldNextAction = queue.Task;
+            return null;
+        };
+        var navigating = SelectorOf(host).NavigateRouteAsync(this, "Physical/!Edit").AsTask();
+        host.Plan.Loading = null;
+        await SelectorOf(host).SelectByUserAsync("Digital");
+
+        queue.SetResult();
+        var response = await navigating;
+        var shownAfter = host.Root.ActualRoute.ToPath();
+        await SelectorOf(host).SelectByUserAsync("Physical");
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation whose page was replaced to be given up.");
+        Assert.DoesNotContain(step => step.Request.NameSegment.Name == "Edit", host.Plan.Navigated, "Expected no dialog over the new page.");
+        Assert.AreEqual("Form/Digital/Domain", shownAfter, "Expected the page of the newer selection.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected the page that was left to keep what it showed.");
+    }
+
+    [TestMethod]
+    [DataRow("Form/Physical/Leased", "Form/Mechanical", DisplayName = "a page, and another item is selected")]
+    [DataRow("Form/Physical/!Edit", "Form/Mechanical", DisplayName = "a dialog, and another item is selected")]
+    [DataRow("Form/Physical/!Edit", "Login", DisplayName = "a dialog, and the region around the selector shows another page")]
+    public async Task A_move_below_a_page_that_is_replaced_while_the_rules_of_the_move_are_asked_must_be_given_up(string target, string newer)
+    {
+        var time = new FakeTimeProvider();
+        var rules = new TaskCompletionSource<bool>();
+        using var host = CreateHost(time, new GatedAuthorizationService(route => route.ToPath() == target ? rules.Task : null));
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+        var failures = new List<NavigationFailedResponse>();
+        host.Status.NavigationFailed += (_, failed) => failures.Add(failed);
+        var moving = host.Root.NavigateToAsync(this, host.Root.ParseRoute(target)).AsTask();
+        var shown = await host.Root.NavigateToAsync(this, host.Root.ParseRoute(newer));
+
+        rules.SetResult(true);
+        // A move that waits for a region below the newer page ends only after the time of the options
+        time.Advance(RegionTimeout);
+        var response = await moving;
+
+        Assert.IsTrue(shown.Success, "Expected the newer page to be shown.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the move below the page that was replaced to be given up.");
+        Assert.IsEmpty(failures, "Expected no error about a page that was left.");
+        Assert.AreEqual(newer, host.Root.ActualRoute.ToPath(), "Expected neither a page nor a dialog of the move over the newer page.");
+    }
+
+    [TestMethod]
+    public async Task A_move_whose_page_another_item_replaces_while_the_emptying_of_the_page_waits_must_keep_what_the_page_showed()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical/Leased");
+        await SelectorOf(host).NavigateRouteAsync(this, "Digital/Website");
+        var queue = new TaskCompletionSource();
+        // The emptying of what the page of the target showed when it was hidden is the first work of the thread
+        host.Services.GetRequiredService<ImmediateDispatcher>().HoldNextAction = queue.Task;
+        // Without the default item, so that the target ends above the pages of the items
+        var moving = host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical").Take(2)).AsTask();
+        await SelectorOf(host).SelectByUserAsync("Digital");
+
+        queue.SetResult();
+        var response = await moving;
+        var shownAfter = host.Root.ActualRoute.ToPath();
+        await SelectorOf(host).SelectByUserAsync("Physical");
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the move whose page was replaced to be given up.");
+        Assert.AreEqual("Form/Digital/Website", shownAfter, "Expected the page of the newer selection.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected the page that was left to keep what it showed.");
+    }
+
+    [TestMethod]
+    public async Task A_move_that_only_closes_a_dialog_must_be_given_up_when_another_item_replaces_the_page_before_the_dialog_closes()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        var queue = new TaskCompletionSource();
+        // The start of the move waits for the thread of the user interface, which is busy
+        dispatcher.HasThreadAccess = false;
+        dispatcher.HoldNextAction = queue.Task;
+        // Without the default item, so that the target ends with the page that the dialog is over, and only the dialog goes
+        var moving = host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical").Take(2)).AsTask();
+        dispatcher.HasThreadAccess = true;
+
+        var newer = await SelectorOf(host).SelectByUserAsync("Digital");
+        queue.SetResult();
+        var response = await moving.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(newer.Success, "Expected the newer selection to show its page.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the move whose page was replaced to be given up.");
+        Assert.AreEqual("Form/Digital/Domain", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
+    }
+
+    /// <summary>
+    /// Opens Form/Report/1/Details and then another item, so that the page of Report is hidden with the pages that it
+    /// showed for the value 1.
+    /// </summary>
+    private static async Task<(NavigationTestHost Host, FakeNavigator Region)> OpenHiddenReport(bool canClear)
+    {
+        var (host, region) = await OpenReport(canClear);
+        await SelectorOf(host).NavigateRouteAsync(typeof(SelectorRegionTests), "Mechanical");
+        return (host, region);
+    }
+
+    [TestMethod]
+    public async Task A_move_to_another_value_of_a_page_that_the_selector_shows_again_must_empty_what_the_page_showed_for_the_value_before()
+    {
+        var (host, region) = await OpenHiddenReport(canClear: true);
+        using var _ = host;
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2"));
+
+        Assert.IsTrue(response.Success, "Expected the page of the value to be shown.");
+        Assert.AreEqual("Form/Report/2", host.Root.ActualRoute.ToPath(), "Expected the page of the value without pages.");
+        Assert.AreEqual(1, region.ClearCount, "Expected the region to be emptied before the page is shown for another value.");
+        Assert.IsNull(region.NavigatedName, "Expected the page of the value before to be gone from the region.");
+    }
+
+    [TestMethod]
+    public async Task A_move_to_another_value_of_a_page_that_the_selector_shows_again_must_fail_when_what_the_page_showed_for_the_value_before_cannot_be_emptied()
+    {
+        var (host, _) = await OpenHiddenReport(canClear: false);
+        using var _ = host;
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2"));
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the move to fail.");
+        Assert.AreSequenceEqual(new[] { "The region that shows 'Form/Report/1/Details' cannot be emptied to show 'Form/Report/2'" }, failed.Errors, "Expected the reason.");
+        Assert.AreEqual("Form/Mechanical", host.Root.Journal.Current!.Path, "Expected the history to stay.");
+    }
+
+    [TestMethod]
+    public async Task A_move_to_another_value_of_a_page_that_the_selector_shows_again_must_show_the_pages_below_it_anew()
+    {
+        var (host, region) = await OpenHiddenReport(canClear: true);
+        using var _ = host;
+        host.Plan.Intercept = SkipShownPage;
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2/Details"));
+
+        Assert.IsTrue(response.Success, "Expected the page of the value to be shown.");
+        Assert.AreEqual("Form/Report/2/Details", host.Root.ActualRoute.ToPath(), "Expected the page below it for the value.");
+        Assert.AreEqual(1, region.ClearCount, "Expected the page of the value before not to be taken for the page of the route.");
+    }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "a selection of the user")]
+    [DataRow(false, DisplayName = "a route")]
+    public async Task A_page_without_default_pages_that_another_item_replaces_while_it_loads_must_give_the_navigation_up(bool isSelectedByUser)
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical");
+        var loading = new TaskCompletionSource();
+        host.Plan.Loading = segment => segment.Name == "Mechanical" ? loading.Task : null;
+        var selector = SelectorOf(host);
+        var navigating = isSelectedByUser
+            ? selector.SelectByUserAsync("Mechanical").AsTask()
+            : selector.NavigateRouteAsync(this, "Mechanical").AsTask();
+        var newer = await selector.SelectByUserAsync("Digital");
+
+        loading.SetResult();
+        var response = await navigating;
+
+        Assert.IsTrue(newer.Success, "Expected the newer selection to show its page.");
+        var superseded = Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation whose page was replaced to be given up.");
+        Assert.AreEqual("Form/Mechanical", superseded.Route.ToPath(), "Expected the route that the navigation asked for.");
+        Assert.AreEqual("Form/Digital/Domain", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
+        Assert.AreEqual("Form/Digital/Domain", host.Root.Journal.Current!.Path, "Expected the history to have it.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_in_a_page_that_a_dialog_covers_must_show_all_of_its_route_in_the_page()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+        // The page attaches its region under the dialog, and its view model goes on there
+        var physical = SelectorOf(host).AttachRegion("Physical");
+
+        var response = await physical.NavigateRouteAsync(this, "Leased/Contract");
+
+        Assert.IsTrue(response.Success, "Expected a navigation that is started in a covered page to go on there.");
+        Assert.AreEqual("Form/Physical/Leased/Contract", physical.ActualRoute.ToPath(), "Expected the whole route in the page.");
+    }
+
+    /// <summary>
+    /// Opens Form/Physical with the dialog Note over it, and attaches the region of the covered page, as its view model
+    /// can go on there. The regions of the pages of its items come late.
+    /// </summary>
+    private static async Task<(NavigationTestHost Host, FakeSelectorNavigator Physical)> OpenCoveredPhysical(FakeTimeProvider? time = null)
+    {
+        var host = CreateHost(time);
+        host.Plan.AttachesLate = segment => segment.Name is "Physical" or "Leased" or "Rented";
+        await host.Root.NavigateRouteAsync(typeof(SelectorRegionTests), "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        await SelectorOf(host).NavigateRouteAsync(typeof(SelectorRegionTests), "!Note");
+        return (host, (FakeSelectorNavigator)SelectorOf(host).AttachRegion("Physical"));
+    }
+
+    /// <summary>
+    /// Goes below an item of the covered page, with a route or with a selection of the item, which shows its default
+    /// page.
+    /// </summary>
+    private static Task<NavigationResponse> GoBelowItemAsync(FakeSelectorNavigator physical, string item, bool isSelectedByUser)
+     => isSelectedByUser
+        ? physical.SelectByUserAsync(item).AsTask()
+        : physical.NavigateRouteAsync(typeof(SelectorRegionTests), item == "Leased" ? "Leased/Contract" : "Rented/Terms").AsTask();
+
+    [TestMethod]
+    [DataRow("Leased", "Form/Physical/Leased/Contract", false, DisplayName = "a route")]
+    [DataRow("Rented", "Form/Physical/Rented/Terms", true, DisplayName = "a selection of an item with a default page")]
+    public async Task A_navigation_in_a_page_that_a_dialog_covers_must_wait_for_a_region_that_comes_late(
+        string item,
+        string shown,
+        bool isSelectedByUser
+    )
+    {
+        var (host, physical) = await OpenCoveredPhysical();
+        using var _ = host;
+
+        var pending = GoBelowItemAsync(physical, item, isSelectedByUser);
+        var isWaiting = !pending.IsCompleted;
+        physical.AttachRegion(item);
+        var response = await pending;
+
+        Assert.IsTrue(isWaiting, "Expected the navigation to wait for the region.");
+        Assert.IsTrue(response.Success, "Expected a navigation that is started in a covered page to go on there.");
+        Assert.AreEqual(shown, physical.ActualRoute.ToPath(), "Expected the whole route in the page.");
+    }
+
+    [TestMethod]
+    [DataRow("Leased", "Contract", false, DisplayName = "a route")]
+    [DataRow("Rented", "Terms", true, DisplayName = "a selection of an item with a default page")]
+    public async Task A_navigation_in_a_page_that_a_dialog_covers_must_fail_when_its_region_does_not_come_in_time(
+        string item,
+        string next,
+        bool isSelectedByUser
+    )
+    {
+        var time = new FakeTimeProvider();
+        var (host, physical) = await OpenCoveredPhysical(time);
+        using var _ = host;
+        var failures = new List<NavigationFailedResponse>();
+        host.Status.NavigationFailed += (_, failed) => failures.Add(failed);
+
+        var pending = GoBelowItemAsync(physical, item, isSelectedByUser);
+        time.Advance(RegionTimeout);
+        var response = await pending;
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected a page without a region to fail the navigation.");
+        Assert.AreSequenceEqual(new[] { $"The page 'Form/Physical/{item}' has no region to show '{next}'" }, failed.Errors, "Expected the reason.");
+        Assert.HasCount(1, failures, "Expected the failure to be announced.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_in_a_page_that_a_dialog_covers_whose_page_is_replaced_while_its_region_is_waited_for_must_be_given_up()
+    {
+        var (host, physical) = await OpenCoveredPhysical();
+        using var _ = host;
+        var pending = GoBelowItemAsync(physical, "Leased", isSelectedByUser: false);
+
+        var newer = await physical.NavigateRouteAsync(this, "Owned");
+        var response = await pending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(newer.Success, "Expected the newer page to be shown.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected nobody to wait for the region of a page that was left.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_whose_page_an_outer_selector_hides_while_the_start_is_announced_must_be_given_up()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical/Leased");
+        // The region inside the page of Leased, which two regions are around: the one of Physical, which does not change
+        // when the selector of Form hides the page of Physical, and the selector itself
+        var leased = (FakeSelectorNavigator)SelectorOf(host).ChildNavigator!.ChildNavigator!;
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        var queue = new TaskCompletionSource();
+        // The start of the navigation is announced on the thread of the user interface, which is busy
+        dispatcher.HasThreadAccess = false;
+        dispatcher.HoldNextAction = queue.Task;
+        var navigating = leased.NavigateRouteAsync(this, "Contract").AsTask();
+        dispatcher.HasThreadAccess = true;
+
+        var newer = await SelectorOf(host).SelectByUserAsync("Digital");
+        queue.SetResult();
+        var response = await navigating.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(newer.Success, "Expected the newer selection to show its page.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation that was started on the screen to be given up when its page is hidden.");
+        Assert.AreEqual(string.Empty, leased.Selected, "Expected the hidden page to show nothing new.");
+        Assert.AreEqual("Form/Digital/Domain", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
+    }
+
+    [TestMethod]
+    [DataRow("Physical/!Edit", "!Edit", DisplayName = "a dialog")]
+    [DataRow("Physical/Leased", "Leased", DisplayName = "a page")]
+    public async Task A_step_below_a_page_that_another_item_replaces_while_the_rules_of_the_step_are_asked_must_be_given_up(string route, string last)
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var isHeld = false;
+        using var host = CreateHost(rules: new GatedAuthorizationService(asked => isHeld && asked.ToPath().EndsWith(last) ? rules.Task : null));
+        await host.Root.NavigateRouteAsync(this, "Form/Mechanical");
+        // The rules of the page are asked before it is shown, and those of the step below it after it has loaded
+        host.Plan.Loading = segment =>
+        {
+            isHeld |= segment.Name == "Physical";
+            return null;
+        };
+        var failures = new List<NavigationFailedResponse>();
+        host.Status.NavigationFailed += (_, failed) => failures.Add(failed);
+        var navigating = SelectorOf(host).NavigateRouteAsync(this, route).AsTask();
+        var physical = (FakeSelectorNavigator)SelectorOf(host).ChildNavigator!;
+        var newer = await SelectorOf(host).SelectByUserAsync("Digital");
+
+        rules.SetResult(true);
+        var response = await navigating;
+
+        Assert.IsTrue(newer.Success, "Expected the newer selection to show its page.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the step below the page that was replaced to be given up.");
+        Assert.IsEmpty(failures, "Expected no error about a page that was left.");
+        Assert.AreEqual(string.Empty, physical.Selected, "Expected the page that was left to show nothing new.");
+        Assert.IsNotInstanceOfType<IDialogNavigator>(physical.LeafNavigator, "Expected no dialog over the new page.");
+        Assert.AreEqual("Form/Digital/Domain", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
+    }
+
+    [TestMethod]
+    [DataRow("!Edit", DisplayName = "a dialog")]
+    [DataRow("Leased", DisplayName = "a page")]
+    public async Task A_navigation_in_a_page_that_another_item_replaces_while_its_rules_are_asked_must_be_given_up(string route)
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var isHeld = false;
+        using var host = CreateHost(rules: new GatedAuthorizationService(asked => isHeld && asked.ToPath().EndsWith(route) ? rules.Task : null));
+        await host.Root.NavigateRouteAsync(this, "Form/Physical");
+        var physical = (FakeSelectorNavigator)SelectorOf(host).ChildNavigator!;
+        isHeld = true;
+        var navigating = physical.NavigateRouteAsync(this, route).AsTask();
+        var newer = await SelectorOf(host).SelectByUserAsync("Digital");
+
+        rules.SetResult(true);
+        var response = await navigating;
+
+        Assert.IsTrue(newer.Success, "Expected the newer selection to show its page.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation in the page that was replaced to be given up.");
+        Assert.AreEqual("Owned", physical.Selected, "Expected the page that was left to keep what it showed.");
+        Assert.IsNotInstanceOfType<IDialogNavigator>(physical.LeafNavigator, "Expected no dialog over the new page.");
+        Assert.AreEqual("Form/Digital/Domain", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
+    }
+
+    [TestMethod]
+    [DataRow("Form/Report/1", DisplayName = "a region that shows nothing yet")]
+    [DataRow("Form/Report/1/Details", DisplayName = "a region that is emptied for the new value")]
+    public async Task A_navigation_in_a_page_that_gets_another_value_while_its_rules_are_asked_must_be_given_up(string shown)
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var isHeld = false;
+        using var host = CreateHost(rules: new GatedAuthorizationService(asked => isHeld && asked.ToPath().EndsWith("Details") ? rules.Task : null));
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Report" => typeof(FakeNavigator),
+            _ => null
+        };
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, shown);
+        var region = (FakeNavigator)SelectorOf(host).ChildNavigator!;
+        isHeld = true;
+        var navigating = region.NavigateRouteAsync(this, "Details").AsTask();
+        var newer = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2"));
+
+        rules.SetResult(true);
+        var response = await navigating;
+
+        Assert.IsTrue(newer.Success, "Expected the page of the new value to be shown.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation in the page of the value before to be given up.");
+        Assert.IsNull(region.NavigatedName, "Expected no page of the value before to be created in the region.");
+        Assert.AreEqual("Form/Report/2", SelectorOf(host).Route.ToPath(), "Expected the page of the new value to stay.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_of_a_page_without_a_value_must_be_given_up_when_the_page_gets_one_while_its_rules_are_asked()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var isHeld = false;
+        using var host = CreateHost(
+            rules: new GatedAuthorizationService(asked => isHeld && asked.ToPath().EndsWith("!Note") ? rules.Task : null),
+            isReportValueOptional: true
+        );
+        await host.Root.NavigateRouteAsync(this, "Form/Report");
+        isHeld = true;
+        var opening = SelectorOf(host).NavigateRouteAsync(this, "!Note").AsTask();
+        var newer = await SelectorOf(host).NavigateRouteAsync(this, "Report/2");
+
+        rules.SetResult(true);
+        var response = await opening;
+
+        Assert.IsTrue(newer.Success, "Expected the page of the value to be shown.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the dialog of the page without the value to be given up.");
+        Assert.AreEqual("Form/Report/2", host.Root.ActualRoute.ToPath(), "Expected no dialog over the page of the value.");
+    }
+
+    [TestMethod]
+    [DataRow(true, "Edit", DisplayName = "a move to a dialog of the page")]
+    [DataRow(false, "Note", DisplayName = "a dialog that is requested through the selector")]
+    public async Task A_dialog_whose_page_another_item_replaces_while_the_rules_of_the_dialog_are_asked_must_not_be_opened(
+        bool isMove,
+        string dialog
+    )
+    {
+        var rules = new TaskCompletionSource<bool>();
+        using var host = CreateHost(rules: new GatedAuthorizationService(asked => asked.ToPath().EndsWith($"!{dialog}") ? rules.Task : null));
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        var opening = isMove
+            ? host.Root.NavigateToAsync(this, host.Root.ParseRoute($"Form/Physical/!{dialog}")).AsTask()
+            : SelectorOf(host).NavigateRouteAsync(this, $"!{dialog}").AsTask();
+        var newer = await SelectorOf(host).SelectByUserAsync("Mechanical");
+
+        rules.SetResult(true);
+        var response = await opening;
+
+        Assert.IsTrue(newer.Success, "Expected the newer selection to show its page.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the dialog of the page that was replaced to be given up.");
+        Assert.DoesNotContain(step => step.Request.RouteSegment.Name == dialog, host.Plan.Navigated, "Expected no dialog over the new page.");
+        Assert.AreEqual("Form/Mechanical", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
+        Assert.AreEqual("Form/Mechanical", host.Root.Journal.Current!.Path, "Expected the history to have it.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_another_item_replaces_while_the_step_below_it_waits_for_the_thread_must_not_get_the_step()
+    {
+        var queue = new TaskCompletionSource();
+        var isHeld = false;
+        ImmediateDispatcher? dispatcher = null;
+        // The rules allow the step at once, and the creation of its page then waits for the thread of the user interface
+        using var host = CreateHost(rules: new GatedAuthorizationService(asked =>
+        {
+            if (isHeld && asked.ToPath().EndsWith("Leased"))
+            {
+                isHeld = false;
+                dispatcher!.HasThreadAccess = false;
+                dispatcher.HoldNextAction = queue.Task;
+            }
+
+            return null;
+        }));
+        dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        await host.Root.NavigateRouteAsync(this, "Form/Mechanical");
+        host.Plan.Loading = segment =>
+        {
+            isHeld |= segment.Name == "Physical";
+            return null;
+        };
+        var navigating = SelectorOf(host).NavigateRouteAsync(this, "Physical/Leased").AsTask();
+        var physical = (FakeSelectorNavigator)SelectorOf(host).ChildNavigator!;
+        await SelectorOf(host).SelectByUserAsync("Digital");
+
+        dispatcher.HasThreadAccess = true;
+        queue.SetResult();
+        var response = await navigating;
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the step below the page that was replaced to be given up.");
+        Assert.AreEqual(string.Empty, physical.Selected, "Expected the page that was left to show nothing new.");
+        Assert.AreEqual("Form/Digital/Domain", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
+    }
+
+    /// <summary>
+    /// Opens Form/Report/1/Details with a region of its own inside the page of Report.
+    /// </summary>
+    private static async Task<(NavigationTestHost Host, FakeNavigator Region)> OpenReport(bool canClear)
+    {
+        var host = CreateHost();
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Report" => typeof(FakeNavigator),
+            _ => null
+        };
+        host.Plan.CanClear = _ => canClear;
+        await host.Root.NavigateRouteAsync(typeof(SelectorRegionTests), "Form/Report/1/Details");
+        return (host, (FakeNavigator)SelectorOf(host).ChildNavigator!);
+    }
+
+    /// <summary>
+    /// Skips a page that is shown already, as a selector skips the item that is selected.
+    /// </summary>
+    private static NavigationResult? SkipShownPage(FakeNavigator navigator, NavigationRequest request)
+     => navigator.NavigatedName == request.NameSegment.Name
+        ? new NavigationResult(request, isSkipped: true)
+        : null;
+
+    [TestMethod]
+    [DataRow("Form/Report/2", null, DisplayName = "the route ends at the value")]
+    [DataRow("Form/Report/2/Details", "Details", DisplayName = "the route shows a page below the value")]
+    public async Task A_move_to_another_value_of_a_page_whose_item_stays_selected_must_empty_what_the_page_showed_for_the_value_before(
+        string target,
+        string? below
+    )
+    {
+        var (host, region) = await OpenReport(canClear: true);
+        using var _ = host;
+        host.Plan.Intercept = SkipShownPage;
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute(target));
+
+        Assert.IsTrue(response.Success, "Expected the page of the value to be shown.");
+        Assert.AreEqual(target, response.Route.ToPath(), "Expected the response to name what is shown.");
+        Assert.AreEqual(target, host.Root.Journal.Current!.Path, "Expected the history to have it.");
+        Assert.AreEqual(1, region.ClearCount, "Expected the region to be emptied of the page of the value before.");
+        Assert.AreEqual(below, region.NavigatedName, "Expected only the pages of the new value in the region.");
+    }
+
+    [TestMethod]
+    public async Task A_move_to_another_value_of_a_page_whose_item_stays_selected_must_fail_when_what_the_page_showed_for_the_value_before_cannot_be_emptied()
+    {
+        var (host, _) = await OpenReport(canClear: false);
+        using var _ = host;
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2"));
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the move to fail.");
+        Assert.AreSequenceEqual(new[] { "The region that shows 'Form/Report/1/Details' cannot be emptied to show 'Form/Report/2'" }, failed.Errors, "Expected the reason.");
+    }
+
+    /// <summary>
+    /// Creates a host in which the page of Report has a region of its own.
+    /// </summary>
+    private static NavigationTestHost CreateReportHost(bool isReportValueOptional)
+    {
+        var host = CreateHost(isReportValueOptional: isReportValueOptional);
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Report" => typeof(FakeNavigator),
+            _ => null
+        };
+        return host;
+    }
+
+    [TestMethod]
+    [DataRow("Form/Report/1", "Form/Report/2", false, DisplayName = "the value changes")]
+    [DataRow("Form/Report/1", "Form/Report", true, DisplayName = "the value is left out")]
+    [DataRow("Form/Report", "Form/Report/2", true, DisplayName = "the value is added")]
+    public async Task A_move_to_another_value_of_a_page_whose_region_shows_no_page_must_give_the_region_the_value(
+        string shown,
+        string target,
+        bool isValueOptional
+    )
+    {
+        using var host = CreateReportHost(isValueOptional);
+        await host.Root.NavigateRouteAsync(this, shown);
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute(target));
+
+        Assert.IsTrue(response.Success, "Expected the page of the value to be shown.");
+        Assert.AreEqual(target, response.Route.ToPath(), "Expected the response to name what is shown.");
+        Assert.AreEqual(target, host.Root.ActualRoute.ToPath(), "Expected the region to have the value of its page.");
+        Assert.AreEqual(target, host.Root.Journal.Current!.Path, "Expected the history to have it.");
+    }
+
+    [TestMethod]
+    public async Task A_move_that_leaves_out_the_optional_value_of_a_page_must_empty_what_the_page_showed_for_the_value()
+    {
+        using var host = CreateReportHost(isReportValueOptional: true);
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1/Details");
+        var region = (FakeNavigator)SelectorOf(host).ChildNavigator!;
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report"));
+
+        Assert.IsTrue(response.Success, "Expected the page without the value to be shown.");
+        Assert.AreEqual("Form/Report", response.Route.ToPath(), "Expected the response to name what is shown.");
+        Assert.AreEqual(1, region.ClearCount, "Expected the region to be emptied of the page of the value.");
+        Assert.IsNull(region.NavigatedName, "Expected the page of the value to be gone from the region.");
+    }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "an optional value")]
+    [DataRow(false, DisplayName = "a mandatory value")]
+    public async Task A_page_with_a_value_that_the_user_selects_again_must_keep_what_is_shown_below_it(bool isValueOptional)
+    {
+        using var host = CreateReportHost(isValueOptional);
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1/Details");
+        var region = (FakeNavigator)SelectorOf(host).ChildNavigator!;
+        await SelectorOf(host).SelectByUserAsync("Mechanical");
+
+        var response = await SelectorOf(host).SelectByUserAsync("Report");
+
+        Assert.IsTrue(response.Success, "Expected the page to be shown.");
+        Assert.AreEqual("Form/Report/1/Details", host.Root.ActualRoute.ToPath(), "Expected the route to have what the region of the page shows.");
+        Assert.AreEqual(0, region.ClearCount, "Expected the region to keep the page of the value.");
+    }
+
+    [TestMethod]
+    [DataRow("Form/Report", "Form/Report/2", DisplayName = "the value is added")]
+    [DataRow("Form/Report/2", "Form/Report", DisplayName = "the value is left out")]
+    public async Task A_move_that_only_adds_or_leaves_out_the_optional_value_of_a_page_must_show_the_target(string shown, string target)
+    {
+        var time = new FakeTimeProvider();
+        using var host = CreateHost(time, isReportValueOptional: true);
+        await host.Root.NavigateRouteAsync(this, shown);
+
+        var moving = host.Root.NavigateToAsync(this, host.Root.ParseRoute(target)).AsTask();
+        // A move that waits for a region that no page attaches fails when the time is over
+        time.Advance(RegionTimeout);
+        var response = await moving;
+
+        Assert.IsTrue(response.Success, "Expected the page to be shown.");
+        Assert.AreEqual(target, response.Route.ToPath(), "Expected the response to name what is shown.");
+        Assert.AreEqual(target, host.Root.Journal.Current!.Path, "Expected the history to have it.");
+    }
+
+    [TestMethod]
+    [DataRow("Form/Mechanical/!Note", "Form/Mechanical/!Note/2", DisplayName = "the value of the dialog is added")]
+    [DataRow("Form/Mechanical/!Note/2", "Form/Mechanical/!Note", DisplayName = "the value of the dialog is left out")]
+    public async Task A_move_that_only_adds_or_leaves_out_the_optional_value_of_a_dialog_must_show_the_target(string shown, string target)
+    {
+        var time = new FakeTimeProvider();
+        using var host = CreateHost(time, hasNoteOptionalValue: true);
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute(shown));
+
+        var moving = host.Root.NavigateToAsync(this, host.Root.ParseRoute(target)).AsTask();
+        time.Advance(RegionTimeout);
+        var response = await moving;
+
+        Assert.IsTrue(response.Success, "Expected the dialog to be shown.");
+        Assert.AreEqual(target, response.Route.ToPath(), "Expected the response to name what is shown.");
+        Assert.AreEqual(target, host.Root.Journal.Current!.Path, "Expected the history to have it.");
+    }
+
+    [TestMethod]
+    public async Task A_move_that_adds_the_optional_value_of_a_page_with_a_region_must_show_the_page_below_in_that_region()
+    {
+        var time = new FakeTimeProvider();
+        using var host = CreateHost(time, isReportValueOptional: true);
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Report" => typeof(FakeNavigator),
+            _ => null
+        };
+        await host.Root.NavigateRouteAsync(this, "Form/Report");
+        var region = (FakeNavigator)SelectorOf(host).ChildNavigator!;
+
+        var moving = host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2/Details")).AsTask();
+        time.Advance(RegionTimeout);
+        var response = await moving;
+
+        Assert.IsTrue(response.Success, "Expected the page of the value and the page below it to be shown.");
+        Assert.AreEqual("Form/Report/2/Details", response.Route.ToPath(), "Expected the response to name what is shown.");
+        Assert.AreEqual("Details", region.NavigatedName, "Expected the page below in the region of the page.");
+        Assert.DoesNotContain(step => step.Navigator == region && step.Request.RouteSegment.Name == "ReportId", host.Plan.Navigated, "Expected the value to stay a value of the page.");
+    }
+
+    [TestMethod]
+    public async Task A_route_to_another_value_of_a_page_under_a_dialog_must_not_try_to_empty_the_dialog()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Report";
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1");
+        await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+
+        var response = await SelectorOf(host).NavigateRouteAsync(this, "Report/2");
+
+        var dialog = Assert.IsInstanceOfType<FakeDialogNavigator>(SelectorOf(host).ChildNavigator, "Expected the dialog to stay over the page.");
+        Assert.IsTrue(dialog.IsOpen, "Expected the dialog to stay open.");
+        Assert.IsTrue(response.Success, "Expected the dialog not to be taken for pages of the value before.");
+    }
+
+    /// <summary>
+    /// Opens Form/Report/1/Details with a region of its own inside the page of Report, and the dialog Note over it.
+    /// </summary>
+    private static async Task<(NavigationTestHost Host, FakeNavigator Region, FakeDialogNavigator Dialog)> OpenReportWithDialog()
+    {
+        var (host, region) = await OpenReport(canClear: true);
+        await SelectorOf(host).NavigateRouteAsync(typeof(SelectorRegionTests), "!Note");
+        var dialog = Assert.IsInstanceOfType<FakeDialogNavigator>(region.ChildNavigator, "Expected the dialog over the pages of the value.");
+        return (host, region, dialog);
+    }
+
+    [TestMethod]
+    public async Task A_move_whose_region_gets_a_dialog_while_its_emptying_waits_must_keep_the_region_and_the_dialog()
+    {
+        var (host, region) = await OpenReport(canClear: true);
+        using var _ = host;
+        host.Plan.Intercept = SkipShownPage;
+        var queue = new TaskCompletionSource();
+        // The dialogs over the region are closed already, and the emptying is the next work of the thread
+        host.Services.GetRequiredService<ImmediateDispatcher>().HoldNextAction = queue.Task;
+        var moving = host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2")).AsTask();
+        Assert.IsFalse(moving.IsCompleted, "Expected the move to wait for the thread.");
+        Assert.AreEqual(0, region.ClearCount, "Expected the region not to be emptied yet.");
+
+        // A newer navigation opens a dialog over the pages of the region, which does not replace the page that the move reached
+        await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+        var dialog = Assert.IsInstanceOfType<FakeDialogNavigator>(region.ChildNavigator, "Expected the dialog over the pages of the value before.");
+        queue.SetResult();
+        var response = await moving.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(dialog.IsOpen, "Expected the dialog to stay open.");
+        Assert.AreSame(dialog, region.ChildNavigator, "Expected the region not to drop a dialog that stays on the screen from the route.");
+        Assert.AreEqual(0, region.ClearCount, "Expected the region not to be emptied under a dialog.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the move to be given up.");
+    }
+
+    [TestMethod]
+    public async Task A_route_to_another_value_of_a_page_whose_item_stays_selected_must_close_a_dialog_over_what_the_page_showed_for_the_value_before()
+    {
+        var (host, region, dialog) = await OpenReportWithDialog();
+        using var _ = host;
+
+        var response = await SelectorOf(host).NavigateRouteAsync(this, "Report/2");
+
+        Assert.IsTrue(response.Success, "Expected the page of the value to be shown.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog not to stay on the screen when the route no longer has it.");
+        Assert.AreEqual(1, region.ClearCount, "Expected the region to be emptied of the page of the value before.");
+        Assert.AreEqual("Form/Report/2", host.Root.ActualRoute.ToPath(), "Expected the page of the value without the dialog.");
+        Assert.AreEqual("Form/Report/2", host.Root.Journal.Current!.Path, "Expected the history to have it too.");
+    }
+
+    [TestMethod]
+    public async Task A_route_to_another_value_of_a_page_whose_item_stays_selected_must_fail_when_a_dialog_over_what_the_page_showed_for_the_value_before_does_not_close()
+    {
+        var (host, region, dialog) = await OpenReportWithDialog();
+        using var _ = host;
+        dialog.RefusesToClose = true;
+
+        var response = await SelectorOf(host).NavigateRouteAsync(this, "Report/2");
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the route to fail.");
+        Assert.AreSequenceEqual(new[] { "The dialog 'Note' did not close" }, failed.Errors, "Expected the reason.");
+        Assert.AreEqual(0, region.ClearCount, "Expected the region to keep what it shows under a dialog that stays.");
+        Assert.AreEqual("Form/Report/1/Details/!Note", host.Root.ActualRoute.ToPath(), "Expected the dialog to stay in the route.");
+    }
+}

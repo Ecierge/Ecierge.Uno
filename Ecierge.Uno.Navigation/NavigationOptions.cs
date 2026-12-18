@@ -87,6 +87,14 @@ public record NavigationOptions
     /// </summary>
     public TimeSpan StaleNavigationTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// How long a navigation waits for the region inside a page that it has shown, when its route goes on below the
+    /// page. A page attaches the region when it is laid out, and a page of a selector is laid out only after its item
+    /// was selected, so the region can come later than the page. A page that has no region by then fails the
+    /// navigation. The default is 5 seconds; <see cref="TimeSpan.Zero"/> does not wait.
+    /// </summary>
+    public TimeSpan RegionTimeout { get; init; } = TimeSpan.FromSeconds(5);
+
     public Dictionary<Type, Type> Navigators { get; init; } = new();
 
     public bool TryGetNavigatorType(Type controlType, [NotNullWhen(true)] out Type? navigatorType)
