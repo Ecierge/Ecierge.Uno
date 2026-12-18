@@ -249,6 +249,44 @@ public sealed class GroupedComboBoxLookupTests
         Assert.AreSame(bookings[0], page.Box.SelectedItem);
     }
 
+    [TestMethod]
+    public async Task Text_box_must_follow_the_selected_item_that_is_renamed()
+    {
+        var room = new Room("Hall", notifies: true);
+        List<Room> rooms = [room];
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable: true, configure: box =>
+        {
+            box.ItemsSource = rooms;
+            box.DisplayMemberPath = nameof(Room.Name);
+        });
+        page.Box.SelectedItem = room;
+        await UIHelper.WaitForIdle();
+
+        room.Name = "Lobby";
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual("Lobby", page.TextBox.Text);
+    }
+
+    [TestMethod]
+    public async Task Typed_text_must_stay_when_the_item_that_it_selects_is_renamed()
+    {
+        var room = new Room("Hall", notifies: true);
+        List<Room> rooms = [room];
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable: true, configure: box =>
+        {
+            box.ItemsSource = rooms;
+            box.DisplayMemberPath = nameof(Room.Name);
+        });
+        await page.FocusBoxAsync();
+        await EnterAsync(page, "hALL");
+
+        room.Name = "Lobby";
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual("hALL", page.TextBox.Text);
+    }
+
     private static Task<GroupedComboBoxPage> LoadBookingsAsync(Booking[] bookings, bool isEditable = false) =>
         GroupedComboBoxPage.LoadAsync(isEditable, configure: box =>
         {
