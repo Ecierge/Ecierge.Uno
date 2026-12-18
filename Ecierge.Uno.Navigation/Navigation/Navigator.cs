@@ -468,16 +468,17 @@ public abstract class Navigator
 
             // If it is data requests save new request with data load task
             request = result.Request;
-            // The route and the name of the segment on the control change together, on the thread of the user
-            // interface. A move back or forward can show its page while this waits for the thread, so whether the user
-            // went on is asked again there
+            // The route, the name of the segment on the control and the region inside a new page change together, on the
+            // thread of the user interface. A move back or forward, or a selection, can show its page while this waits
+            // for the thread, so whether the user went on is asked again there. A control is written on through the
+            // dispatcher, which runs the action at once on its own thread
             var page = request;
-            var isRecorded = Target is null
-                ? TryRecordShown(page, attempt)
-                : await Dispatcher.EnqueueAsync(() => TryRecordShown(page, attempt));
+            var isNewPage = !result.IsSkipped;
+            var isRecorded = Target is null && Dispatcher.HasThreadAccess
+                ? TryRecordShown(page, attempt, isNewPage)
+                : await Dispatcher.EnqueueAsync(() => TryRecordShown(page, attempt, isNewPage));
             if (!isRecorded) return result;
 
-            if (!result.IsSkipped) FindChildNavigator(request.NameSegment);
             ShownPageChanged?.Invoke(this, EventArgs.Empty);
             try
             {
@@ -573,16 +574,17 @@ public abstract class Navigator
     }
 
     /// <summary>
-    /// Sets the route and the name of the segment on the control together, to the page of the request, unless the
-    /// region has another page instead by now or was emptied, or the navigation was superseded and a newer one has shown
-    /// its page in the region since.
+    /// Sets the route and the name of the segment on the control together, to the page of the request, and takes the
+    /// region inside a new page, unless the region has another page instead by now or was emptied, or the navigation was
+    /// superseded and a newer one has shown its page in the region since.
     /// </summary>
     /// <param name="request">The request whose page was shown.</param>
     /// <param name="attempt">The navigation of the request in this region.</param>
+    /// <param name="isNewPage">Whether the navigation showed the page, rather than found it shown already.</param>
     /// <returns>
-    /// <see langword="false"/> if the region shows something else, whose route it keeps.
+    /// <see langword="false"/> if the region shows something else, whose route and region it keeps.
     /// </returns>
-    private bool TryRecordShown(NavigationRequest request, NavigationAttempts.Attempt attempt)
+    private bool TryRecordShown(NavigationRequest request, NavigationAttempts.Attempt attempt, bool isNewPage)
     {
         if (attempts.IsPageLost(attempt)
             || (request.Superseded.IsCancellationRequested && attempts.IsOvertaken(attempt)))
@@ -590,6 +592,7 @@ public abstract class Navigator
 
         Target?.SetNestedSegmentName(request.NameSegment.Name);
         SetRoute(request);
+        if (isNewPage) FindChildNavigator(request.NameSegment);
         return true;
     }
 
