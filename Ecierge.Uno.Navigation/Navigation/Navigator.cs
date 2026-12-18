@@ -801,11 +801,13 @@ public abstract class Navigator
 
         // A region that was attached already can be the one of a page that replaced the page of the caller, and a dialog
         // over the page, which ends the wait too, is not the region inside it
-        return superseded.IsCancellationRequested
-               || !shown.IsSameLocationAs(Route)
-               || ChildNavigator is IDialogNavigator
+        Navigator? Read()
+         => superseded.IsCancellationRequested || !shown.IsSameLocationAs(Route) || ChildNavigator is IDialogNavigator
             ? null
             : ChildNavigator;
+        // The control of a region takes over what it shows right after the region is attached, on the thread of the user
+        // interface (see RestoreShown). A caller on another thread reads the region there, which is after that
+        return Dispatcher.HasThreadAccess ? Read() : await Dispatcher.EnqueueAsync(Read);
     }
 
     /// <summary>

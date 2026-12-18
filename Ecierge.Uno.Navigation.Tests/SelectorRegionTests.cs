@@ -716,6 +716,34 @@ public class SelectorRegionTests
         Assert.AreEqual("Form/Physical/Leased", finished.Single().Route.ToPath(), "Expected the announced route to have it too.");
     }
 
+    [TestMethod]
+    public async Task A_selection_from_another_thread_must_read_a_late_region_after_its_control_has_restored_it()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form/Mechanical");
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        // The selection is made on another thread, and goes on there when the region is attached
+        dispatcher.HasThreadAccess = false;
+        var pending = SelectorOf(host).SelectByUserAsync("Physical").AsTask();
+        var restored = new TaskCompletionSource();
+        // The next work of the selection for the thread of the user interface runs after the control has restored what
+        // it showed, as the thread runs it after the attaching of the region
+        dispatcher.HoldNextAction = restored.Task;
+
+        var region = SelectorOf(host).AttachRegion("Physical");
+        var isAsked = SpinWait.SpinUntil(() => dispatcher.HoldNextAction is null, TimeSpan.FromSeconds(10));
+        // The control restores what it showed on the thread of the user interface
+        dispatcher.HasThreadAccess = true;
+        RestoreShown(region, "Leased");
+        restored.SetResult();
+        var response = await pending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(isAsked, "Expected the selection to go on once the region was attached.");
+        Assert.IsTrue(response.Success, "Expected the item to be selected.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected the page that the region shows, and no default page over it.");
+    }
+
     /// <summary>
     /// Opens the dialog Note over the page Physical, which then attaches its region under the dialog and shows its page
     /// Owned there.
