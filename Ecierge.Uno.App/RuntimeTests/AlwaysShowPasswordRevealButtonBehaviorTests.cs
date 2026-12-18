@@ -383,7 +383,7 @@ public sealed class AlwaysShowPasswordRevealButtonBehaviorTests
         ((IInvokeProvider)peer.GetPattern(PatternInterface.Invoke)).Invoke();
     }
 
-    private static InputInjectorHelper RequirePointerInput()
+    internal static InputInjectorHelper RequirePointerInput()
     {
 #if WINDOWS
         // The injector of Windows drives the real pointer of the desktop, and an unpackaged app is not allowed to use it

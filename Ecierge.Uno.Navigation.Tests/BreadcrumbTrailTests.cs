@@ -262,7 +262,18 @@ public class BreadcrumbTrailTests
                     d[typeof(Building)],
                     true,
                     new NameSegment("MyProperty", v[typeof(PageView)], isDefault: true) { Title = "My property" },
-                    new NameSegment("Details", v[typeof(PageView)], nested: [new NameSegment("Info", isDefault: true), new NameSegment("Floors")]) { Title = "Details" },
+                    new NameSegment(
+                        "Details",
+                        v[typeof(PageView)],
+                        nested: [
+                            new NameSegment("Info", isDefault: true),
+                            new NameSegment("Floors"),
+                            new NameSegment("LeftOut", v[typeof(PageView)]) { Breadcrumb = BreadcrumbVisibility.Hidden }
+                        ]
+                    )
+                    {
+                        Title = "Details"
+                    },
                     new NameSegment("Web", v[typeof(PageView)], nested: [new NameSegment("Page1")]) { Breadcrumb = BreadcrumbVisibility.BarHidden }
                 )
             )
@@ -295,6 +306,17 @@ public class BreadcrumbTrailTests
 
     private static NavigationTestHost CreateHost()
      => NavigationTestHost.Create(RegisterTitledRoutes, services => services.AddSingleton(new BuildingServer()));
+
+    /// <summary>
+    /// Creates a host whose details page loads its data again on request.
+    /// </summary>
+    private static NavigationTestHost CreateHost(RefreshablePage details)
+    {
+        var host = CreateHost();
+        host.Plan.Intercept = (_, request) =>
+            request is NameSegmentNavigationRequest { Segment.Name: "Details" } ? new NavigationResult(request, details) : null;
+        return host;
+    }
 
     private static BreadcrumbTrail TrailShownBy(NavigationTestHost host)
     {
@@ -386,18 +408,51 @@ public class BreadcrumbTrailTests
     [TestMethod]
     [DataRow("Building/b1/Details/Floors", 2, DisplayName = "The last breadcrumb")]
     [DataRow("Building/b1/Details/Info", 1, DisplayName = "A level whose default page is shown")]
-    public async Task A_breadcrumb_that_leads_to_the_page_shown_must_open_nothing(string path, int position)
+    [DataRow("Building/b1/Details/LeftOut", 1, DisplayName = "The last breadcrumb above a page that is left out")]
+    public async Task A_breadcrumb_that_leads_to_the_page_shown_must_load_it_again_instead_of_navigating(string path, int position)
     {
-        using var host = CreateHost();
+        var details = new RefreshablePage();
+        using var host = CreateHost(details);
         await host.Root.NavigateRouteAsync(this, path);
         var entries = host.Root.Journal.Entries.Count;
         var requests = host.Plan.Navigated.Count;
 
         var outcome = await BreadcrumbTrail.OpenAsync(host.Root, TrailShownBy(host).Items[position], this);
 
-        Assert.AreEqual(BreadcrumbOutcome.NothingToOpen, outcome, "Expected nothing to open, because the page is shown already.");
+        Assert.AreEqual(BreadcrumbOutcome.Refreshed, outcome, "Expected the page to load its data again.");
+        Assert.AreEqual(1, details.Command.Executions, "Expected the command of the page to run.");
         Assert.HasCount(requests, host.Plan.Navigated, "Expected no navigation.");
         Assert.HasCount(entries, host.Root.Journal.Entries, "Expected no entry in the history.");
+    }
+
+    [TestMethod]
+    public async Task The_last_breadcrumb_of_a_page_shown_without_its_default_tab_must_load_the_page_again()
+    {
+        var details = new RefreshablePage();
+        using var host = CreateHost(details);
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Building/b1/Details").Take(3));
+        var entries = host.Root.Journal.Entries.Count;
+        var requests = host.Plan.Navigated.Count;
+
+        var outcome = await BreadcrumbTrail.OpenAsync(host.Root, TrailShownBy(host).Items[^1], this);
+
+        Assert.AreEqual(BreadcrumbOutcome.Refreshed, outcome, "Expected the page to load its data again.");
+        Assert.AreEqual(1, details.Command.Executions, "Expected the command of the page to run.");
+        Assert.AreEqual("Building/b1/Details", host.Root.ActualRoute.ToPath(), "Expected the same page, without its default tab.");
+        Assert.HasCount(requests, host.Plan.Navigated, "Expected no navigation.");
+        Assert.HasCount(entries, host.Root.Journal.Entries, "Expected no entry in the history.");
+    }
+
+    [TestMethod]
+    public async Task The_last_breadcrumb_of_a_page_that_cannot_load_again_must_change_nothing()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Building/b1/MyProperty");
+
+        var outcome = await BreadcrumbTrail.OpenAsync(host.Root, TrailShownBy(host).Items[^1], this);
+
+        Assert.AreEqual(BreadcrumbOutcome.NotRefreshable, outcome, "Expected the page without the contract to stay as it is.");
+        Assert.AreEqual("Building/b1/MyProperty", host.Root.ActualRoute.ToPath(), "Expected the same page.");
     }
 
     [TestMethod]
