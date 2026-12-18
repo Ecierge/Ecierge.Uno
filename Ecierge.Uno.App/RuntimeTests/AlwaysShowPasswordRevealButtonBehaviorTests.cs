@@ -18,8 +18,6 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Microsoft.Xaml.Interactivity;
 
-using Windows.Foundation;
-
 #if __WASM__
 using global::Uno.Foundation;
 #endif
@@ -135,7 +133,7 @@ public sealed class AlwaysShowPasswordRevealButtonBehaviorTests
     [TestMethod]
     public async Task Clicking_the_reveal_button_must_switch_Peek_to_Visible_and_reveal_the_password()
     {
-        var pointer = RequirePointerInput();
+        var pointer = TestInput.RequirePointer();
         var (box, button) = await LoadAsync(PasswordRevealMode.Peek);
         try
         {
@@ -154,7 +152,7 @@ public sealed class AlwaysShowPasswordRevealButtonBehaviorTests
     [TestMethod]
     public async Task Moving_the_pointer_off_the_reveal_button_must_keep_a_clicked_password_revealed()
     {
-        var pointer = RequirePointerInput();
+        var pointer = TestInput.RequirePointer();
         var (box, button) = await LoadAsync(PasswordRevealMode.Peek);
         try
         {
@@ -176,9 +174,9 @@ public sealed class AlwaysShowPasswordRevealButtonBehaviorTests
     [TestMethod]
     public async Task Releasing_the_pointer_off_the_reveal_button_of_a_visible_password_must_keep_it_revealed()
     {
-        var pointer = RequirePointerInput();
+        var pointer = TestInput.RequirePointer();
         var (box, button) = await LoadAsync(PasswordRevealMode.Visible);
-        var eye = Center(button);
+        var eye = TestInput.CenterOf(button);
         try
         {
             pointer.InjectMouseInput(pointer.Mouse.MoveTo(eye.X, eye.Y));
@@ -199,7 +197,7 @@ public sealed class AlwaysShowPasswordRevealButtonBehaviorTests
     [TestMethod]
     public async Task Clicking_the_reveal_button_of_a_visible_password_must_return_to_Peek_and_obscure_the_password()
     {
-        var pointer = RequirePointerInput();
+        var pointer = TestInput.RequirePointer();
         var (box, button) = await LoadAsync(PasswordRevealMode.Peek);
         try
         {
@@ -230,9 +228,9 @@ public sealed class AlwaysShowPasswordRevealButtonBehaviorTests
     [TestMethod]
     public async Task Restoring_a_revealed_password_must_not_overwrite_a_Hidden_mode_that_the_app_sets()
     {
-        var pointer = RequirePointerInput();
+        var pointer = TestInput.RequirePointer();
         var (box, button) = await LoadAsync(PasswordRevealMode.Visible);
-        var eye = Center(button);
+        var eye = TestInput.CenterOf(button);
 
         // The app answers every switch to Peek with Hidden, as a policy that allows no peeking would
         box.RegisterPropertyChangedCallback(PasswordBox.PasswordRevealModeProperty, (_, _) =>
@@ -260,9 +258,9 @@ public sealed class AlwaysShowPasswordRevealButtonBehaviorTests
     [TestMethod]
     public async Task Pressing_where_the_reveal_button_was_must_not_reveal_the_password_of_a_box_that_became_hidden()
     {
-        var pointer = RequirePointerInput();
+        var pointer = TestInput.RequirePointer();
         var (box, button) = await LoadTypedAsync();
-        var eye = Center(button);
+        var eye = TestInput.CenterOf(button);
         box.PasswordRevealMode = PasswordRevealMode.Hidden;
         await UIHelper.WaitForIdle();
         try
@@ -339,7 +337,7 @@ public sealed class AlwaysShowPasswordRevealButtonBehaviorTests
     /// </remarks>
     private static async Task ClickAndMovePointerAwayAfterReloadAsync(bool inBehaviorCollection)
     {
-        var pointer = RequirePointerInput();
+        var pointer = TestInput.RequirePointer();
         var (box, _) = await LoadAsync(PasswordRevealMode.Peek, inBehaviorCollection: inBehaviorCollection);
         var button = await ReloadAsync(box);
         try
@@ -382,26 +380,6 @@ public sealed class AlwaysShowPasswordRevealButtonBehaviorTests
         var peer = FrameworkElementAutomationPeer.CreatePeerForElement(button);
         ((IInvokeProvider)peer.GetPattern(PatternInterface.Invoke)).Invoke();
     }
-
-    private static InputInjectorHelper RequirePointerInput()
-    {
-#if WINDOWS
-        // The injector of Windows drives the real pointer of the desktop, and an unpackaged app is not allowed to use it
-        throw new AssertInconclusiveException("The Windows head cannot inject pointer input.");
-#else
-        try
-        {
-            return InputInjectorHelper.Current;
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or NotSupportedException)
-        {
-            throw new AssertInconclusiveException(exception.Message);
-        }
-#endif
-    }
-
-    private static Point Center(FrameworkElement element) =>
-        element.TransformToVisual(null).TransformPoint(new Point(element.ActualWidth / 2, element.ActualHeight / 2));
 
     /// <summary>
     /// Moves the pointer straight down, out of the reveal button and the box into the padding below them.
