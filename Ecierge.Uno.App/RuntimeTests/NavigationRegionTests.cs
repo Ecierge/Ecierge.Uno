@@ -4,10 +4,8 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 
-using Ecierge.Uno.App.Presentation;
 using Ecierge.Uno.Navigation;
 
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
@@ -490,17 +488,7 @@ public sealed class NavigationRegionTests
         var root = new ContentControl { Content = panel };
         await UIHelper.Load(root);
 
-        // The root region the way WindowExtensions.NavigateAsync attaches it, with the routes of the sample app.
-        var app = (App)Application.Current;
-        var services = app.Host?.Services ?? throw new InvalidOperationException("The host of the app is not built.");
-        var rootSegment = new NameSegment(
-            Qualifiers.Root,
-            services.GetRequiredService<IViewRegistry>()[typeof(Shell)],
-            isDefault: true,
-            nested: services.GetRequiredService<IRouteRegistry>().RootSegment.Nested);
-        var scope = new NavigationScope(services.CreateScope(), app.MainWindow ?? throw new InvalidOperationException("The app has no window."), rootSegment, root);
-        root.AttachRootNavigationRegion(scope);
-        return new TestTree(root, RegionOf(root) ?? throw new InvalidOperationException("The root region is not attached."), panel, host);
+        return new TestTree(root, TestRootRegion.Attach(root), panel, host);
     }
 
     private sealed record RegionHost(ContentControl Control, StackPanel Panel);
