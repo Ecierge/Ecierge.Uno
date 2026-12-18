@@ -869,6 +869,25 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
+    [DataRow("Form/Report/1", DisplayName = "the item selected already")]
+    [DataRow("Form/Mechanical", DisplayName = "the item selected by the older navigation")]
+    public async Task A_navigation_from_another_thread_must_be_given_up_when_its_page_gets_another_value_before_it_goes_on(string start)
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, start);
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        var selector = SelectorOf(host);
+        // The page gets another value right after the thread of the user interface has shown or found it for the first one
+        dispatcher.AfterNextFunction = async () => await selector.NavigateRouteAsync(selector, "Report/2");
+        dispatcher.HasThreadAccess = false;
+
+        var response = await selector.NavigateRouteAsync(selector, "Report/1").AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation to the value that was replaced to be given up.");
+        Assert.AreEqual("Form/Report/2", host.Root.ActualRoute.ToPath(), "Expected the value of the newer navigation.");
+    }
+
+    [TestMethod]
     public async Task A_selection_from_another_thread_that_is_left_once_its_page_is_recorded_must_not_give_the_selector_the_region_of_its_page()
     {
         using var host = CreateHost();

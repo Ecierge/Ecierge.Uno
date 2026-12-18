@@ -94,6 +94,11 @@ internal sealed class NavigationAttempts
     private long replacing;
 
     /// <summary>
+    /// The request whose page was shown or found last.
+    /// </summary>
+    private NavigationRequest? lastShown;
+
+    /// <summary>
     /// Takes back a page whose view was not loaded; kept while a newer navigation, which would replace it, is under
     /// way, unless the view loads or another page is shown meanwhile.
     /// </summary>
@@ -323,13 +328,41 @@ internal sealed class NavigationAttempts
     /// go on in another order.
     /// </summary>
     /// <param name="attempt">The navigation.</param>
+    /// <param name="request">The request of the page.</param>
     /// <param name="isNewPage">Whether the page replaced what the region showed.</param>
-    public void Show(Attempt attempt, bool isNewPage)
+    public void Show(Attempt attempt, NavigationRequest request, bool isNewPage)
     {
         lock (gate)
         {
             attempt.Order = ++shows;
+            lastShown = request;
             if (isNewPage) replacing = shows;
+        }
+    }
+
+    /// <summary>
+    /// Tells whether another page was shown in place of that of the navigation, whether or not it is recorded already.
+    /// </summary>
+    /// <param name="attempt">The navigation.</param>
+    /// <returns><see langword="true"/> if the screen has another page.</returns>
+    public bool IsShownOver(Attempt attempt)
+    {
+        lock (gate)
+        {
+            return attempt.Order < replacing;
+        }
+    }
+
+    /// <summary>
+    /// Gets the request whose page was shown or found last, if that happened after the page of the navigation was.
+    /// </summary>
+    /// <param name="attempt">The navigation.</param>
+    /// <returns>The newer request, or <see langword="null"/> if there is none.</returns>
+    public NavigationRequest? ShownAfter(Attempt attempt)
+    {
+        lock (gate)
+        {
+            return attempt.Order < shows ? lastShown : null;
         }
     }
 
