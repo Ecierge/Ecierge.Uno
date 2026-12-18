@@ -389,6 +389,7 @@ public sealed class GroupedComboBoxKeyboardTests
         await page.FocusBoxAsync();
         await page.TypeAsync("XYZ");
         await page.PressAsync(VirtualKey.F4);
+        Assert.IsTrue(page.Box.IsDropDownOpen, "F4 did not open the empty drop-down.");
 
         await page.PressAsync(key);
 
