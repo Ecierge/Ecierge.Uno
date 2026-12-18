@@ -790,6 +790,39 @@ public class SelectorRegionTests
         Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected the page that the region shows, and no default page over it.");
     }
 
+    [TestMethod]
+    public async Task A_selection_from_another_thread_whose_item_is_left_and_selected_again_while_its_region_is_read_must_be_given_up()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical");
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        var selector = SelectorOf(host);
+        var read = new TaskCompletionSource();
+        // The work that reads the region, which is the next for the thread of the user interface once the item is
+        // recorded as shown, waits in the queue of that thread
+        void HoldRead(object? sender, EventArgs args)
+        {
+            selector.ShownPageChanged -= HoldRead;
+            dispatcher.HoldNextAction = read.Task;
+        }
+
+        selector.ShownPageChanged += HoldRead;
+        dispatcher.HasThreadAccess = false;
+        var pending = selector.SelectByUserAsync("Physical").AsTask();
+        var isWaiting = dispatcher.HoldNextAction is null && !pending.IsCompleted;
+
+        // The user goes to another item and back meanwhile, on the thread of the user interface
+        dispatcher.HasThreadAccess = true;
+        await selector.SelectByUserAsync("Digital");
+        await selector.SelectByUserAsync("Physical");
+        read.SetResult();
+        var response = await pending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(isWaiting, "Expected the selection to wait for the thread to read the region.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the selection of the page that was replaced to be given up.");
+        Assert.AreEqual("Form/Physical/Owned", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
+    }
+
     /// <summary>
     /// Opens the dialog Note over the page Physical, which then attaches its region under the dialog and shows its page
     /// Owned there.
