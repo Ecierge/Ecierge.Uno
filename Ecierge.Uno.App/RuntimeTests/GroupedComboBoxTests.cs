@@ -15,6 +15,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using Windows.Foundation;
+using Windows.System;
 
 using global::Uno.UI.RuntimeTests;
 
@@ -632,6 +633,30 @@ public sealed class GroupedComboBoxTests
 
         await page.ToggleWithButtonAsync();
         Assert.IsTrue(page.Popup.IsOpen, "The button of the new template does not open the drop-down.");
+    }
+
+    [TestMethod]
+    [DataRow(true, 0)]
+    [DataRow(true, 1)]
+    [DataRow(false, 0)]
+    [DataRow(false, 1)]
+    public async Task Ctrl_click_on_an_item_must_select_it(bool grouped, int clicked)
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(configure: box =>
+        {
+            if (!grouped) box.ItemsSource = new[] { "N1", "N2", "N3" };
+            box.SelectedIndex = 0;
+        });
+        await page.SetDropDownOpenAsync(true);
+
+        await TestInput.HoldAsync(page.Root, VirtualKey.Control, VirtualKeyModifiers.Control, async () =>
+        {
+            TestInput.Click(page.Box, clicked, VirtualKeyModifiers.Control);
+            await UIHelper.WaitForIdle();
+        });
+
+        Assert.IsFalse(page.Box.IsDropDownOpen);
+        Assert.AreEqual(clicked, page.Box.SelectedIndex);
     }
 
     private static List<string> TextsOf(GroupedComboBoxPage page) => [.. UIHelper.GetChildren<TextBlock>(page.DropDown).Select(block => block.Text)];
