@@ -144,6 +144,24 @@ public sealed class GroupedComboBoxItemTests
         Assert.AreEqual("Two", page.DisplayedText());
     }
 
+    [TestMethod]
+    public async Task Item_that_is_enabled_again_must_leave_the_disabled_state()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync();
+        await page.SetDropDownOpenAsync(true);
+        var container = page.ContainerOf(page.Floors[0]);
+        var templateRoot = (FrameworkElement)VisualTreeHelper.GetChild(container, 0);
+        IEnumerable<string?> CurrentStates() => VisualStateManager.GetVisualStateGroups(templateRoot).Select(group => group.CurrentState?.Name);
+
+        container.IsEnabled = false;
+        await UIHelper.WaitForIdle();
+        Assert.Contains("Disabled", CurrentStates().ToList());
+
+        container.IsEnabled = true;
+        await UIHelper.WaitForIdle();
+        Assert.DoesNotContain("Disabled", CurrentStates().ToList());
+    }
+
     private static string TextOf(DependencyObject container) => string.Concat(UIHelper.GetChildren<TextBlock>(container).Select(block => block.Text));
 
     private static string? CommonStateOf(DependencyObject container) =>
