@@ -19,6 +19,15 @@ public class TaskConverterTests
         return converted.GetType().GetProperty(nameof(Task<object>.Result))!.GetValue(converted);
     }
 
+    // The scheduler runs one task at a time, as WebAssembly without multithreading does: whatever the function queues
+    // there cannot start before the function ends
+    private static Task<T> OnSingleThread<T>(Func<T> function)
+     => Task.Factory.StartNew(
+            function,
+            CancellationToken.None,
+            TaskCreationOptions.None,
+            new ConcurrentExclusiveSchedulerPair().ExclusiveScheduler);
+
     [TestMethod]
     public async Task A_result_that_fits_must_complete_the_converted_task_with_it()
     {
@@ -52,6 +61,38 @@ public class TaskConverterTests
         await Assert.ThrowsAsync<OperationCanceledException>(
             () => ResultOf(Task.FromCanceled<string>(new CancellationToken(canceled: true)), typeof(object)),
             "Expected the converted task to be canceled with the original one.");
+    }
+
+    /// <summary>
+    /// The constructor of a view model may read the result of the task that it is given. WebAssembly without
+    /// multithreading cannot wait, so the task of an entity that is loaded already has to be complete when the
+    /// constructor gets it.
+    /// </summary>
+    [TestMethod]
+    public async Task A_complete_task_must_give_a_converted_task_that_is_complete_at_once()
+    {
+        var (succeeded, failed, canceled) = await OnSingleThread(() => (
+            StatusOfConverted(Task.FromResult("text")),
+            StatusOfConverted(Task.FromException<string>(new HttpRequestException("The server is down"))),
+            StatusOfConverted(Task.FromCanceled<string>(new CancellationToken(canceled: true)))));
+
+        Assert.AreEqual(TaskStatus.RanToCompletion, succeeded, "Expected the result to be there without waiting.");
+        Assert.AreEqual(TaskStatus.Faulted, failed, "Expected the failure to be there without waiting.");
+        Assert.AreEqual(TaskStatus.Canceled, canceled, "Expected the cancellation to be there without waiting.");
+
+        static TaskStatus StatusOfConverted(Task task) => TypeExtensions.TaskConverter.Convert(task, typeof(object)).Status;
+    }
+
+    [TestMethod]
+    public void A_pending_task_must_complete_the_converted_task_as_soon_as_it_completes()
+    {
+        var loading = new TaskCompletionSource<string>();
+        var converted = TypeExtensions.TaskConverter.Convert(loading.Task, typeof(object));
+        Assert.IsFalse(converted.IsCompleted, "Expected the converted task to wait for the original one.");
+
+        loading.SetResult("text");
+
+        Assert.IsTrue(converted.IsCompletedSuccessfully, "Expected the converted task to be complete with the original one.");
     }
 
     [TestMethod]
