@@ -261,6 +261,18 @@ public sealed class GroupedComboBoxFocusTests
         Assert.AreEqual("Unfocused", FocusStateOf(page.Box));
     }
 
+    [TestMethod]
+    public async Task Item_that_is_no_tab_stop_must_be_skipped()
+    {
+        GroupedComboBoxItem[] items = [new() { Content = "One", IsTabStop = false }, new() { Content = "Two" }, new() { Content = "Three" }];
+        var page = await GroupedComboBoxPage.LoadAsync(configure: box => box.ItemsSource = items);
+        await page.FocusBoxAsync();
+
+        await page.SetDropDownOpenAsync(true);
+
+        Assert.AreSame(items[1], page.FocusedItem);
+    }
+
     private static string? FocusStateOf(GroupedComboBox box) =>
         VisualStateManager.GetVisualStateGroups((FrameworkElement)VisualTreeHelper.GetChild(box, 0)).Single(group => group.Name == "FocusStates").CurrentState?.Name;
 }
