@@ -49,13 +49,16 @@ public partial class GroupedComboBox : ListViewBase
     #endregion VisualStateNames
 
     /// <summary>
-    /// The group style of a box that has none. It comes from the dictionary of the library, so that the app does not have to merge that dictionary.
+    /// The group style of a box that has none, one for every box, so that a change of it in one box stays there. It comes from the dictionary of the library, so that the app does not have to merge that dictionary.
     /// </summary>
-    private static readonly Lazy<GroupStyle> DefaultGroupStyle = new(() =>
+    private static GroupStyle CreateDefaultGroupStyle()
     {
         var resources = new ResourceDictionary { Source = new Uri("ms-appx:///Ecierge.Uno.Controls/DefaultGroupedComboBoxGroupStyle.xaml") };
-        return (GroupStyle)resources["DefaultGroupedComboBoxGroupStyle"];
-    });
+        var shared = (GroupStyle)resources["DefaultGroupedComboBoxGroupStyle"];
+
+        // Uno can hand the same instance to every dictionary of one source
+        return new GroupStyle { HeaderTemplate = shared.HeaderTemplate, HidesIfEmpty = shared.HidesIfEmpty };
+    }
 
     private Popup? popup;
     private UIElement? dropDown;
@@ -303,7 +306,7 @@ public partial class GroupedComboBox : ListViewBase
     /// <inheritdoc/>
     protected override void OnApplyTemplate()
     {
-        if (GroupStyle.Count == 0 && GroupStyleSelector is null) GroupStyle.Add(DefaultGroupStyle.Value);
+        if (GroupStyle.Count == 0 && GroupStyleSelector is null) GroupStyle.Add(CreateDefaultGroupStyle());
 
         DetachTemplateParts();
 
