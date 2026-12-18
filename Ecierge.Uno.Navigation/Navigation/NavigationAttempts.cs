@@ -35,8 +35,8 @@ internal sealed class NavigationAttempts
         public Action PutBack { get; set; } = putBack;
 
         /// <summary>
-        /// Gets or sets the number of the page that the region recorded as shown for the navigation (see
-        /// <see cref="Shown"/>), or <see langword="null"/> while it has recorded none.
+        /// Gets or sets the number of the page of the navigation (see <see cref="Shown"/>), or <see langword="null"/>
+        /// while it has none.
         /// </summary>
         public long? Page { get; set; }
     }
@@ -269,24 +269,24 @@ internal sealed class NavigationAttempts
             pending.RemoveAll(other => other.Number <= attempt.Number);
             if (!isNewest && isLeft) return false;
 
-            shownPage++;
+            // Taken together with the number: a navigation on another thread can show its page before this one records it
+            attempt.Page = ++shownPage;
             withdrawal = null;
             return true;
         }
     }
 
     /// <summary>
-    /// Takes the page that the region records as shown for that of the navigation, which has shown it or found it shown
-    /// already.
+    /// Gets the number of the page of a navigation: the one that <see cref="Succeed"/> gave the page that the navigation
+    /// showed, or for one that found its page shown already, the number of the page that the region records now.
     /// </summary>
     /// <param name="attempt">The navigation.</param>
-    /// <returns>The value of <see cref="Shown"/>.</returns>
+    /// <returns>The number of the page.</returns>
     public long Record(Attempt attempt)
     {
         lock (gate)
         {
-            attempt.Page = shownPage;
-            return shownPage;
+            return attempt.Page ??= shownPage;
         }
     }
 
