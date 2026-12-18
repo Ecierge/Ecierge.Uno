@@ -740,8 +740,12 @@ public static class NavigatorExtensions
                 };
 
             // A dialog closes on its control, so on the thread of the user interface. One that refuses to close stays over
-            // its page, and then nothing below it changes
-            if (dialogs.Count > 0 && await root.Dispatcher.EnqueueAsync(() => Navigator.CloseDialogsAsync(dialogs)) is { } reason)
+            // its page, and then nothing below it changes. A later move in the history can have given this navigation up
+            // while it waited for that thread, and the move may keep the dialog
+            if (dialogs.Count > 0
+                && await root.Dispatcher.EnqueueAsync(() => navigation.IsSuperseded
+                    ? new ValueTask<string?>((string?)null)
+                    : Navigator.CloseDialogsAsync(dialogs)) is { } reason)
             {
                 return navigation.IsSuperseded
                     ? new NavigationSupersededResponse(target, root) { Mode = mode }

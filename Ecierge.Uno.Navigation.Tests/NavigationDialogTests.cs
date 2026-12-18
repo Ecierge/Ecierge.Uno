@@ -37,7 +37,7 @@ public class NavigationDialogTests
     }
 
     /// <summary>
-    /// Registers the page Login with the dialogs Confirm and Edit, which has a page Name inside.
+    /// Registers the page Login with the dialogs Confirm and Edit, which has a page Name inside, and the page Other.
     /// </summary>
     private static void RegisterPageWithDialogs(IViewRegistryBuilder views, INavigationDataRegistryBuilder data, IRouteRegistryBuilder routes)
     {
@@ -49,7 +49,8 @@ public class NavigationDialogTests
                 nested: [
                     new DialogSegment("Confirm", v[typeof(PageView)]),
                     new DialogSegment("Edit", v[typeof(PageView)], nested: [new NameSegment("Name", v[typeof(PageView)])])
-                ])
+                ]),
+            new NameSegment("Other", v[typeof(PageView)])
         ]);
     }
 
@@ -191,6 +192,45 @@ public class NavigationDialogTests
         Assert.AreSame(dialog, host.Root.LeafNavigator, "Expected the dialog to stay over its page.");
         Assert.AreSame(layout, host.Root.ChildNavigator, "Expected the pages below the root to stay.");
         Assert.AreSequenceEqual(paths, Paths(host), "Expected the history not to change.");
+    }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "going to a whole route")]
+    [DataRow(false, DisplayName = "navigating the region of the page")]
+    public async Task A_superseded_navigation_that_waits_for_the_user_interface_thread_must_not_close_the_dialog(bool isWholeRoute)
+    {
+        using var host = NavigationTestHost.Create(RegisterPageWithDialogs);
+        // Only the dialog Edit has a region, as a page with dialogs only has none
+        host.Plan.ChildNavigatorType = segment => segment.Name == "Edit" ? typeof(FakeNavigator) : null;
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Login/!Edit");
+        var dialog = Dialog(host);
+        await dialog.ChildNavigator!.NavigateRouteAsync(this, "Name");
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        var queue = new TaskCompletionSource();
+        void HoldClosing(object? sender, Routing.Route route)
+        {
+            host.Status.NavigationStarted -= HoldClosing;
+            // The next call that waits for the thread of the user interface closes the dialog
+            dispatcher.HoldNextAction = queue.Task;
+        }
+
+        host.Status.NavigationStarted += HoldClosing;
+        dispatcher.HasThreadAccess = false;
+        var leaving = (isWholeRoute
+            ? host.Root.NavigateToAsync(this, host.Root.ParseRoute("Other"))
+            : host.Root.NavigateRouteAsync(this, "Other")).AsTask();
+        dispatcher.HasThreadAccess = true;
+
+        var back = await host.Root.GoBackAsync(this);
+        queue.SetResult();
+        var response = await leaving;
+
+        Assert.IsTrue(back.Success, "Expected the later move to stay in the dialog.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the earlier navigation to be given up.");
+        Assert.IsTrue(dialog.IsOpen, "Expected the dialog that the later move keeps to stay open.");
+        Assert.AreEqual("Login/!Edit", host.Root.ActualRoute.ToPath(), "Expected the page of the later move.");
+        Assert.AreEqual("Login/!Edit", host.Root.Journal.Current!.Path, "Expected the entry of the page that is shown.");
     }
 
     [TestMethod]
