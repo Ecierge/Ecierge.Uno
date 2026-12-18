@@ -184,6 +184,19 @@ public sealed class GroupedComboBoxLookupTests
         Assert.AreEqual("Lobby", page.DisplayedText());
     }
 
+    [TestMethod]
+    public async Task Typed_text_must_find_an_item_that_is_renamed_while_the_texts_are_read()
+    {
+        var room = new Room("Hall", notifies: true);
+        object[] items = [room, new Renamer(room, "Lobby")];
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable: true, configure: box => box.ItemsSource = items);
+        await page.FocusBoxAsync();
+
+        await EnterAsync(page, "Lobby");
+
+        Assert.AreSame(room, page.Box.SelectedItem);
+    }
+
     private static Task<GroupedComboBoxPage> LoadByBuildingAsync(bool isEditable = true) =>
         GroupedComboBoxPage.LoadAsync(isEditable, configure: box => box.DisplayMemberPath = nameof(Floor.Building));
 
@@ -215,4 +228,16 @@ internal sealed partial class Room(string name, bool notifies) : INotifyProperty
     }
 
     public override string ToString() => name;
+}
+
+/// <summary>
+/// An item that renames a room while the box reads the texts of the items.
+/// </summary>
+internal sealed class Renamer(Room room, string name)
+{
+    public override string ToString()
+    {
+        room.Name = name;
+        return nameof(Renamer);
+    }
 }

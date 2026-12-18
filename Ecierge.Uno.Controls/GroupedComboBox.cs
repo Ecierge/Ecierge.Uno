@@ -3,6 +3,7 @@ namespace Ecierge.Uno.Controls;
 using System;
 using System.ComponentModel;
 using System.Linq;
+using System.Threading;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -92,6 +93,11 @@ public partial class GroupedComboBox : ListViewBase
     /// The first item of every text, ignoring case, for the search by the typed text. It is built by the first search and dropped when the items or their texts change.
     /// </summary>
     private Dictionary<string, object>? itemsByText;
+
+    /// <summary>
+    /// The number of the changes that the items of that search reported.
+    /// </summary>
+    private int textChanges;
 
     /// <summary>
     /// The items of that search which report the changes of their properties.
@@ -530,23 +536,43 @@ public partial class GroupedComboBox : ListViewBase
     {
         if (itemsByText is { } known) return known;
 
+        for (var isSecondRead = false; ; isSecondRead = true)
+        {
+            var changes = Volatile.Read(ref textChanges);
+            var found = ReadTexts();
+            Interlocked.Exchange(ref itemsByText, found);
+            if (changes == Volatile.Read(ref textChanges)) return found;
+
+            // A change that was reported during the read can be missing from it, so it is read again and is not kept after a second such change
+            itemsByText = null;
+            if (isSecondRead) return found;
+        }
+    }
+
+    private Dictionary<string, object> ReadTexts()
+    {
         ForgetTexts();
         Dictionary<string, object> found = new(StringComparer.InvariantCultureIgnoreCase);
         foreach (var item in Items.Where(item => item is not null))
         {
-            found.TryAdd(GetItemText(item), item);
+            // Watched before it is read, so that no change of it is lost
             if (item is INotifyPropertyChanged observable)
             {
                 observable.PropertyChanged += OnItemPropertyChanged;
                 watchedItems.Add(observable);
             }
+            found.TryAdd(GetItemText(item), item);
         }
 
-        return itemsByText = found;
+        return found;
     }
 
     // Only drops the search, because an item can report a change on any thread
-    private void OnItemPropertyChanged(object? sender, PropertyChangedEventArgs e) => itemsByText = null;
+    private void OnItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        Interlocked.Increment(ref textChanges);
+        itemsByText = null;
+    }
 
     private void ForgetTexts()
     {
