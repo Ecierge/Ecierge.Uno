@@ -689,14 +689,16 @@ public partial class GroupedComboBox : ListViewBase
     private bool HandleKey(VirtualKey key)
     {
         var isAltDown = IsKeyDown(VirtualKey.Menu);
-        if (isAltDown ? key is VirtualKey.Up or VirtualKey.Down : key is VirtualKey.F4)
+        var isControlDown = IsKeyDown(VirtualKey.Control);
+        var isShiftDown = IsKeyDown(VirtualKey.Shift);
+        if (!isControlDown && !isShiftDown && (isAltDown ? key is VirtualKey.Up or VirtualKey.Down : key is VirtualKey.F4))
         {
             IsDropDownOpen = !IsDropDownOpen;
             return true;
         }
 
         // The other keys with a modifier belong to the text box or to the app, except for Shift+Tab, which leaves the box like Tab
-        var isModified = isAltDown || IsKeyDown(VirtualKey.Control) || (IsKeyDown(VirtualKey.Shift) && key is not VirtualKey.Tab);
+        var isModified = isAltDown || isControlDown || (isShiftDown && key is not VirtualKey.Tab);
         if (isModified) return false;
 
         return IsDropDownOpen ? HandleDropDownKey(key) : HandleFieldKey(key);
