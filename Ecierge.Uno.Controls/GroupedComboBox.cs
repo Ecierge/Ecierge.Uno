@@ -77,6 +77,11 @@ public partial class GroupedComboBox : ListViewBase
     private bool isSelectingTypedText;
 
     /// <summary>
+    /// The text that the box wrote into the text box, until another text arrives there.
+    /// </summary>
+    private string? writtenText;
+
+    /// <summary>
     /// Whether the box used the key that is down.
     /// </summary>
     private bool isKeyUsed;
@@ -374,7 +379,10 @@ public partial class GroupedComboBox : ListViewBase
         if (textBox is not null && !keepText && textBox.Text != text)
         {
             textBox.Text = text;
-            textBox.Select(text.Length, 0);
+
+            // The text box can change what it gets, a line break for one, and Uno reports the change later
+            writtenText = textBox.Text;
+            textBox.Select(writtenText.Length, 0);
         }
         if (contentPresenter is not null)
         {
@@ -416,6 +424,11 @@ public partial class GroupedComboBox : ListViewBase
 
         // The text of the selected item needs no search, which could find another item with the same text
         var text = textBox!.Text;
+
+        // The text that the box wrote itself needs no search either
+        if (text == writtenText) return;
+        writtenText = null;
+
         if (IsSameText(text, GetItemText(SelectedItem))) return;
 
         isSelectingTypedText = true;

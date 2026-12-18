@@ -676,6 +676,18 @@ public sealed class GroupedComboBoxTests
         Assert.AreEqual(80, bottom, delta: 0.5, "The header and the field do not fill the height of the box.");
     }
 
+    [TestMethod]
+    public async Task Accepting_an_item_with_a_line_break_in_its_text_must_keep_it_selected()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable: true, groups: [new FloorGroup("North", "North", "North\nAnnex")]);
+        await page.OpenWithKeyboardAsync();
+        await page.FocusItemAsync(page.Floors[1]);
+
+        await page.PressAsync(VirtualKey.Enter);
+
+        Assert.AreEqual(page.Floors[1], page.Box.SelectedItem);
+    }
+
     private static List<string> TextsOf(GroupedComboBoxPage page) => [.. UIHelper.GetChildren<TextBlock>(page.DropDown).Select(block => block.Text)];
 
     private static List<object?> CollectSelections(GroupedComboBox box)
