@@ -10,6 +10,7 @@ using Ecierge.Uno.Controls;
 
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -724,6 +725,23 @@ public sealed class GroupedComboBoxTests
         var fieldBottom = field.TransformToVisual(null).TransformPoint(new Point(0, field.ActualHeight)).Y;
         var dropDownTop = page.DropDown.TransformToVisual(null).TransformPoint(new Point(0, 0)).Y;
         Assert.AreEqual(fieldBottom, dropDownTop, 3.5);
+    }
+
+    [TestMethod]
+    public async Task Text_box_must_be_named_after_the_header_unless_the_app_names_the_box()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable: true, configure: box => box.Header = "Floor");
+        var peer = FrameworkElementAutomationPeer.CreatePeerForElement(page.TextBox)!;
+        Assert.AreEqual("Floor", peer.GetName());
+
+        page.Box.Header = "Room";
+        Assert.AreEqual("Room", peer.GetName());
+
+        AutomationProperties.SetName(page.Box, "Chosen room");
+        Assert.AreEqual("Chosen room", peer.GetName());
+
+        AutomationProperties.SetName(page.Box, string.Empty);
+        Assert.AreEqual("Room", peer.GetName());
     }
 
     private static List<string> TextsOf(GroupedComboBoxPage page) => [.. UIHelper.GetChildren<TextBlock>(page.DropDown).Select(block => block.Text)];
