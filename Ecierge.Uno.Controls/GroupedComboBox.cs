@@ -773,16 +773,18 @@ public partial class GroupedComboBox : ListViewBase
         switch (key)
         {
             case VirtualKey.Down:
-                SelectIndex(SelectedIndex + 1);
+                SelectFrom(SelectedIndex + 1, 1);
                 return true;
             case VirtualKey.Up:
-                SelectIndex(SelectedIndex - 1);
+                // Without a selection both arrows start from the first item
+                if (SelectedIndex < 0) SelectFrom(0, 1);
+                else SelectFrom(SelectedIndex - 1, -1);
                 return true;
             case VirtualKey.Home when !IsEditable:
-                SelectIndex(0);
+                SelectFrom(0, 1);
                 return true;
             case VirtualKey.End when !IsEditable:
-                SelectIndex(Items.Count - 1);
+                SelectFrom(Items.Count - 1, -1);
                 return true;
             case VirtualKey.Enter or VirtualKey.Space when !IsEditable:
                 IsDropDownOpen = true;
@@ -792,10 +794,30 @@ public partial class GroupedComboBox : ListViewBase
         }
     }
 
-    private void SelectIndex(int index)
+    /// <summary>
+    /// Selects the first item that can be selected from the given index on, in the direction of the step. The selection stays when there is none.
+    /// </summary>
+    private void SelectFrom(int start, int step)
     {
-        if (Items.Count > 0) SelectedIndex = Math.Clamp(index, 0, Items.Count - 1);
+        for (var index = start; index >= 0 && index < Items.Count; index += step)
+        {
+            if (!CanSelectItem(index)) continue;
+
+            SelectedIndex = index;
+            return;
+        }
     }
+
+    /// <summary>
+    /// Whether the item is enabled and visible. An item that has no container yet counts as such.
+    /// </summary>
+    private bool CanSelectItem(int index) =>
+        ((object?)ContainerFromIndex(index) ?? Items[index]) switch
+        {
+            Control { IsEnabled: false } => false,
+            UIElement { Visibility: Visibility.Collapsed } => false,
+            _ => true,
+        };
 
     private static bool IsKeyDown(VirtualKey key) =>
         InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);

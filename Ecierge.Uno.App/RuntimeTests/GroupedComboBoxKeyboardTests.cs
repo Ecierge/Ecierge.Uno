@@ -412,6 +412,43 @@ public sealed class GroupedComboBoxKeyboardTests
         Assert.Contains(VirtualKey.F4, reached);
     }
 
+    [TestMethod]
+    public async Task Keys_of_a_closed_box_must_skip_the_items_that_are_disabled()
+    {
+        GroupedComboBoxItem[] items =
+        [
+            new() { Content = "One", IsEnabled = false },
+            new() { Content = "Two" },
+            new() { Content = "Three", IsEnabled = false },
+            new() { Content = "Four" },
+            new() { Content = "Five", IsEnabled = false },
+        ];
+        var page = await GroupedComboBoxPage.LoadAsync(configure: box => box.ItemsSource = items);
+        await page.FocusBoxAsync();
+
+        (VirtualKey Key, int Selected)[] steps =
+            [(VirtualKey.Down, 1), (VirtualKey.Down, 3), (VirtualKey.Down, 3), (VirtualKey.Up, 1), (VirtualKey.Up, 1), (VirtualKey.End, 3), (VirtualKey.Home, 1)];
+        foreach (var (key, selected) in steps)
+        {
+            await page.PressAsync(key);
+            Assert.AreSame(items[selected], page.Box.SelectedItem, $"{key} selected another item.");
+        }
+    }
+
+    [TestMethod]
+    public async Task Down_must_skip_a_row_of_a_closed_box_that_was_disabled_in_the_drop_down()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(configure: box => box.SelectedIndex = 0);
+        await page.SetDropDownOpenAsync(true);
+        page.ContainerOf(page.Floors[1]).IsEnabled = false;
+        await page.SetDropDownOpenAsync(false);
+        await page.FocusBoxAsync();
+
+        await page.PressAsync(VirtualKey.Down);
+
+        Assert.AreEqual(page.Floors[2], page.Box.SelectedItem);
+    }
+
     private static async Task<List<object?>> WalkAsync(GroupedComboBoxPage page, VirtualKey key, int steps)
     {
         var visited = new List<object?>();
