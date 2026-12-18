@@ -107,6 +107,9 @@ internal class FakeNavigator : Navigator
 
     protected override ValueTask WaitForVisualTree()
     {
+        // As the navigators of the library, which read the view of the page from its control
+        if (!Dispatcher.HasThreadAccess) throw new InvalidOperationException("The view is read off the thread of the user interface.");
+
         if (!lastResultWasSkipped
             && Route.LastNamedSegment?.NameSegment is { } segment
             && Plan.ChildNavigatorType(segment) is { } navigatorType)
@@ -171,6 +174,8 @@ internal sealed class FakeSelectorNavigator : SelectorNavigator<Microsoft.UI.Xam
 
     protected override async ValueTask WaitForVisualTree()
     {
+        if (!Dispatcher.HasThreadAccess) throw new InvalidOperationException("The view is read off the thread of the user interface.");
+
         if (Route.LastNamedSegment?.NameSegment is not { } segment || plan.ChildNavigatorType(segment) is not { } navigatorType) return;
 
         var content = Scope.CreateScope(this, segment, navigatorType).Region.Navigator;
@@ -212,6 +217,8 @@ internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
 
     protected override ValueTask WaitForVisualTree()
     {
+        if (!Dispatcher.HasThreadAccess) throw new InvalidOperationException("The view is read off the thread of the user interface.");
+
         if (plan.ChildNavigatorType(Region.Segment) is { } navigatorType)
         {
             Scope.CreateScope(this, Region.Segment, navigatorType);

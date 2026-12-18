@@ -42,6 +42,19 @@ public class NavigationBackForwardTests
     }
 
     [TestMethod]
+    public async Task GoBackAsync_from_another_thread_must_wait_for_the_view_on_the_thread_of_the_user_interface()
+    {
+        var (host, layout) = await OpenMenuThenAssets();
+        using var _ = host;
+        host.Services.GetRequiredService<ImmediateDispatcher>().HasThreadAccess = false;
+
+        var response = await layout.GoBackAsync(this);
+
+        Assert.IsTrue(response.Success, "Expected the previous page to be shown.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page of the previous entry.");
+    }
+
+    [TestMethod]
     public async Task GoBackAsync_must_move_the_position_without_adding_an_entry()
     {
         var (host, layout) = await OpenMenuThenAssets();
