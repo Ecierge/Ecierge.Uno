@@ -396,6 +396,21 @@ public sealed class GroupedComboBoxKeyboardTests
         Assert.AreEqual("XYZ", page.TextBox.Text);
     }
 
+    [TestMethod]
+    [DataRow(VirtualKeyModifiers.Control)]
+    [DataRow(VirtualKeyModifiers.Shift)]
+    public async Task F4_with_a_modifier_must_pass_the_box_by(VirtualKeyModifiers modifiers)
+    {
+        var page = await GroupedComboBoxPage.LoadAsync();
+        var reached = CollectUnhandledKeys(page);
+        await page.FocusBoxAsync();
+
+        await page.PressAsync(VirtualKey.F4, modifiers);
+
+        Assert.IsFalse(page.Box.IsDropDownOpen);
+        Assert.Contains(VirtualKey.F4, reached);
+    }
+
     private static async Task<List<object?>> WalkAsync(GroupedComboBoxPage page, VirtualKey key, int steps)
     {
         var visited = new List<object?>();
