@@ -368,6 +368,7 @@ public partial class GroupedComboBox : ListViewBase
     /// <param name="keepText">Whether to leave the text of the text box as it is.</param>
     private void UpdateDisplay(bool keepText)
     {
+        var content = ContentOf(SelectedItem);
         var text = GetItemText(SelectedItem);
         if (textBox is not null && !keepText && textBox.Text != text)
         {
@@ -378,7 +379,8 @@ public partial class GroupedComboBox : ListViewBase
         {
             // Without content the template would show the data context that the box inherits from the page
             contentPresenter.ContentTemplate = SelectedItem is null ? null : ItemTemplate;
-            contentPresenter.Content = SelectedItem;
+            // An element of a row stays in the drop-down, one element cannot be in two places
+            contentPresenter.Content = SelectedItem is GroupedComboBoxItem && content is UIElement ? text : content;
         }
         UpdatePlaceholder();
     }
@@ -396,7 +398,16 @@ public partial class GroupedComboBox : ListViewBase
         VisualStateManager.GoToState(this, isEmpty ? PlaceholderVisible : PlaceholderCollapsed, false);
     }
 
-    private static string GetItemText(object? item) => item?.ToString() ?? string.Empty;
+    /// <summary>
+    /// What the fields show for an item: the content of an item that is its own container.
+    /// </summary>
+    private static object? ContentOf(object? item) => item is GroupedComboBoxItem row ? row.Content : item;
+
+    private static string GetItemText(object? item) => ContentOf(item) switch
+    {
+        TextBlock block => block.Text,
+        var content => content?.ToString() ?? string.Empty,
+    };
 
     private void OnTextChanged(object sender, TextChangedEventArgs e)
     {

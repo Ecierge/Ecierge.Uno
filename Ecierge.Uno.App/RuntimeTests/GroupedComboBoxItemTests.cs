@@ -127,6 +127,23 @@ public sealed class GroupedComboBoxItemTests
         Assert.AreNotSame(firstStyle, Assert.ContainsSingle(second.Box.GroupStyle));
     }
 
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Box_must_show_the_content_of_an_item_that_is_its_own_container(bool isEditable)
+    {
+        GroupedComboBoxItem[] items = [new() { Content = "One" }, new() { Content = new TextBlock { Text = "Two" } }];
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable, configure: box => box.ItemsSource = items);
+
+        page.Box.SelectedItem = items[0];
+        await UIHelper.WaitForIdle();
+        Assert.AreEqual("One", page.DisplayedText());
+
+        page.Box.SelectedItem = items[1];
+        await UIHelper.WaitForIdle();
+        Assert.AreEqual("Two", page.DisplayedText());
+    }
+
     private static string TextOf(DependencyObject container) => string.Concat(UIHelper.GetChildren<TextBlock>(container).Select(block => block.Text));
 
     private static string? CommonStateOf(DependencyObject container) =>
