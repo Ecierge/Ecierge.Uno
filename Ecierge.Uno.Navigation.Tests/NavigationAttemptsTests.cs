@@ -37,4 +37,18 @@ public class NavigationAttemptsTests
         Assert.AreEqual(attempts.Shown, recorded, "Expected the page that is shown.");
         Assert.IsFalse(attempts.IsPageLost(skipped), "Expected the page to be there still.");
     }
+
+    [TestMethod]
+    public void A_page_that_no_navigation_has_shown_must_count_as_replaced_when_the_region_is_emptied()
+    {
+        var attempts = new NavigationAttempts();
+        // As a page that the control restored, which a navigation finds shown already
+        var skipped = Begin(attempts);
+        attempts.Abandon(skipped);
+        var recorded = attempts.Record(skipped);
+
+        attempts.Overtake();
+
+        Assert.IsTrue(attempts.IsReplaced(recorded), "Expected the emptied page to count as replaced, as it was not taken back.");
+    }
 }
