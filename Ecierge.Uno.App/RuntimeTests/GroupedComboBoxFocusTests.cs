@@ -10,6 +10,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using Windows.System;
@@ -252,15 +253,35 @@ public sealed class GroupedComboBoxFocusTests
         var page = await GroupedComboBoxPage.LoadAsync(isEditable);
         Assert.AreEqual("Unfocused", FocusStateOf(page.Box));
 
+        // The text box of an editable box shows the focus itself
+        var focused = isEditable ? "FocusedEditable" : "FocusedNotEditable";
+        var line = UIHelper.GetChild<Rectangle>("FocusedLine", page.Box);
+        var lineVisibility = isEditable ? Visibility.Collapsed : Visibility.Visible;
+
         await page.FocusBoxAsync();
-        Assert.AreEqual("Focused", FocusStateOf(page.Box));
+        Assert.AreEqual(focused, FocusStateOf(page.Box));
+        Assert.AreEqual(lineVisibility, line.Visibility);
 
         await page.SetDropDownOpenAsync(true);
-        Assert.AreEqual("Focused", FocusStateOf(page.Box), "The box looks unfocused while its drop-down has the focus.");
+        Assert.AreEqual(focused, FocusStateOf(page.Box), "The box looks unfocused while its drop-down has the focus.");
+        Assert.AreEqual(lineVisibility, line.Visibility);
 
         page.After.Focus(FocusState.Programmatic);
         await UIHelper.WaitForIdle();
         Assert.AreEqual("Unfocused", FocusStateOf(page.Box));
+        Assert.AreEqual(Visibility.Collapsed, line.Visibility);
+    }
+
+    [TestMethod]
+    public async Task Switching_IsEditable_of_an_open_box_must_switch_its_visual_state()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync();
+        await page.SetDropDownOpenAsync(true);
+        Assert.AreEqual("FocusedNotEditable", FocusStateOf(page.Box));
+
+        page.Box.IsEditable = true;
+
+        Assert.AreEqual("FocusedEditable", FocusStateOf(page.Box));
     }
 
     [TestMethod]

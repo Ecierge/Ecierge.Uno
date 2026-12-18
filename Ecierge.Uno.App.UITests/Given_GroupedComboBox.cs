@@ -1,126 +1,172 @@
 namespace Ecierge.Uno.App.UITests;
 
-using System;
-using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 
-using OpenQA.Selenium;
+using Microsoft.Playwright;
+
+using static Microsoft.Playwright.Assertions;
 
 /// <summary>
 /// <c>GroupedComboBox</c> with the real keyboard of a browser. The runtime tests of the sample app cover the rest, the pointer included.
 /// </summary>
 /// <remarks>
-/// The drop-down of the page shows five groups of five items in three columns: items 0 to 2 of the first group are the first row, items 3 and 4 start the second one.
+/// <para>
+/// The drop-down of the page shows ten persons in three columns, first those of 30 and over: Alice, Charlie and Frank are the first row, Heidi, Bob and David the second one.
+/// </para>
+/// <para>
+/// A browser cannot read the dependency properties of the box, so the tests look at what a user sees: the items of the open drop-down, the item that has the focus and the text that the box shows for its selection.
+/// </para>
 /// </remarks>
 [TestClass]
 public class Given_GroupedComboBox : TestBase
 {
-    private static readonly Query Box = q => q.All().Marked("GroupedComboBox");
-    private static readonly Query IsEditableCheckBox = q => q.All().Marked("IsGroupedComboBoxEditableCheckBox");
+    private ILocator Box => ByAutomationId("GroupedComboBox");
+
+    private ILocator CheckBox => ByAutomationId("IsGroupedComboBoxEditableCheckBox");
 
     /// <summary>
-    /// Loads the page again, so that no test depends on the selection or the page that another one left.
+    /// The items exist in the page only while the drop-down is open.
+    /// </summary>
+    private ILocator Items => Page.Locator("[xamltype$='GroupedComboBoxItem']");
+
+    /// <summary>
+    /// The element that has the focus, which is an item of the open drop-down or a part of the box.
+    /// </summary>
+    private ILocator Focused => Page.Locator(":focus");
+
+    /// <summary>
+    /// Waits for the app to show the page, so that no test starts on the splash screen.
     /// </summary>
     [TestInitialize]
-    public void LoadPage()
+    public async Task LoadPage() =>
+        await Expect(Box).ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions { Timeout = (float)Constants.AppLoadTimeout.TotalMilliseconds });
+
+    [TestMethod]
+    public async Task Tab_must_reach_the_box_and_F4_must_open_the_drop_down_and_focus_the_first_item()
     {
-        App.Invoke("location.reload", string.Empty);
-        App.WaitForElement(Box, timeout: TimeSpan.FromMinutes(1));
+        await SetEditableAsync(false);
+
+        await Page.Keyboard.PressAsync("Tab");
+        await ExpectBoxHasFocusAsync();
+
+        await Page.Keyboard.PressAsync("F4");
+        await ExpectDropDownAsync(isOpen: true);
+        await ExpectFocusAsync("Alice");
+        await ExpectNoSelectionAsync();
     }
 
     [TestMethod]
-    public void Tab_must_reach_the_box_and_F4_must_open_the_drop_down_and_focus_the_first_item()
+    public async Task Arrow_keys_must_move_in_all_directions_and_Enter_must_select_the_item()
     {
-        MakeNotEditable();
+        await SetEditableAsync(false);
+        await OpenWithKeyboardAsync();
 
-        App.EnterText(Keys.Tab);
-        Assert.StartsWith("GroupedComboBox", FocusedText());
+        await PressAsync("ArrowDown", "Heidi");
+        await PressAsync("ArrowRight", "Bob");
+        await PressAsync("ArrowUp", "Charlie");
+        await PressAsync("ArrowLeft", "Alice");
+        await PressAsync("ArrowUp", "Alice");
+        await PressAsync("ArrowRight", "Charlie");
+        await ExpectNoSelectionAsync("Moving the focus changed the selection.");
 
-        App.EnterText(Keys.F4);
-        WaitForDropDown(isOpen: true);
-        WaitForFocus("(Group 0, Item 0)");
-        Assert.AreEqual("-1", ValueOf("SelectedIndex"));
+        await Page.Keyboard.PressAsync("Enter");
+        await ExpectDropDownAsync(isOpen: false);
+        await ExpectSelectionAsync("Charlie");
+        await ExpectBoxHasFocusAsync("The box did not get the focus back with the item.");
     }
 
     [TestMethod]
-    public void Arrow_keys_must_move_in_all_directions_and_Enter_must_select_the_item()
+    public async Task Escape_must_close_the_drop_down_and_keep_the_selection()
     {
-        MakeNotEditable();
-        OpenWithKeyboard();
+        await SetEditableAsync(false);
+        await OpenWithKeyboardAsync();
+        await Page.Keyboard.PressAsync("Enter");
+        await ExpectDropDownAsync(isOpen: false);
 
-        Press(Keys.Down, "(Group 0, Item 3)");
-        Press(Keys.Right, "(Group 0, Item 4)");
-        Press(Keys.Up, "(Group 0, Item 1)");
-        Press(Keys.Left, "(Group 0, Item 0)");
-        Press(Keys.Up, "(Group 0, Item 0)");
-        Press(Keys.Right, "(Group 0, Item 1)");
-        Assert.AreEqual("-1", ValueOf("SelectedIndex"), "Moving the focus changed the selection.");
+        await Page.Keyboard.PressAsync("F4");
+        await ExpectFocusAsync("Alice");
+        await PressAsync("ArrowDown", "Heidi");
+        await Page.Keyboard.PressAsync("Escape");
 
-        App.PressEnter();
-        WaitForDropDown(isOpen: false);
-        Assert.AreEqual("1", ValueOf("SelectedIndex"));
-        Assert.Contains("(Group 0, Item 1)", FocusedText(), "The box did not get the focus back with the item.");
+        await ExpectDropDownAsync(isOpen: false);
+        await ExpectSelectionAsync("Alice");
+        await ExpectBoxHasFocusAsync("The box did not get the focus back.");
     }
 
     [TestMethod]
-    public void Escape_must_close_the_drop_down_and_keep_the_selection()
+    public async Task Typing_the_text_of_an_item_in_an_editable_box_must_select_it()
     {
-        MakeNotEditable();
-        OpenWithKeyboard();
-        App.PressEnter();
-        WaitForDropDown(isOpen: false);
+        await SetEditableAsync(true);
+        await Page.Keyboard.PressAsync("Tab");
 
-        App.EnterText(Keys.F4);
-        WaitForFocus("(Group 0, Item 0)");
-        Press(Keys.Down, "(Group 0, Item 3)");
-        App.EnterText(Keys.Escape);
+        await Page.Keyboard.TypeAsync("grace");
 
-        WaitForDropDown(isOpen: false);
-        Assert.AreEqual("0", ValueOf("SelectedIndex"));
-        Assert.Contains("(Group 0, Item 0)", FocusedText(), "The box did not get the focus back.");
-    }
-
-    [TestMethod]
-    public void Typing_the_text_of_an_item_in_an_editable_box_must_select_it()
-    {
-        App.Tap(IsEditableCheckBox);
-        App.Tap(IsEditableCheckBox);
-        App.EnterText(Keys.Tab);
-
-        App.EnterText("(group 2, item 3)");
-
-        App.WaitFor(() => ValueOf("SelectedIndex") == "13", "The typed text did not select the item.");
+        // An editable box keeps the text that was typed, so the field cannot tell the selection. The drop-down can: it opens on the selected item, and on the first one when there is no selection.
+        await Page.Keyboard.PressAsync("F4");
+        await ExpectDropDownAsync(isOpen: true);
+        await ExpectFocusAsync("Grace");
     }
 
     /// <summary>
-    /// Clears the check box in front of the box, which leaves the focus on the check box.
+    /// Sets the check box in front of the box and leaves the focus on it. The page starts with the box not editable, and the check box shows no state in the DOM, so the clicks that lead to the wanted state are counted.
     /// </summary>
-    private void MakeNotEditable()
+    /// <remarks>
+    /// The app handles a click after Playwright is done with it, and a key pressed before the box built its editable text box gets lost, so this waits for that text box.
+    /// </remarks>
+    private async Task SetEditableAsync(bool isEditable)
     {
-        App.Tap(IsEditableCheckBox);
-        App.WaitFor(() => ValueOf("IsEditable") == "False", "The box is still editable.");
+        await CheckBox.ClickAsync();
+        if (isEditable)
+        {
+            await Expect(Box.Locator("[xamlautomationid='EditableText'] textarea"), "The box did not become editable.").ToBeVisibleAsync();
+        }
+        else
+        {
+            await CheckBox.ClickAsync();
+        }
     }
 
-    private void OpenWithKeyboard()
+    private async Task OpenWithKeyboardAsync()
     {
-        App.EnterText(Keys.Tab);
-        App.EnterText(Keys.F4);
-        WaitForFocus("(Group 0, Item 0)");
+        await Page.Keyboard.PressAsync("Tab");
+        await Page.Keyboard.PressAsync("F4");
+        await ExpectFocusAsync("Alice");
     }
 
-    private void Press(string key, string focusedItem)
+    private async Task PressAsync(string key, string focusedItem)
     {
-        App.EnterText(key);
-        WaitForFocus(focusedItem);
+        await Page.Keyboard.PressAsync(key);
+        await ExpectFocusAsync(focusedItem);
     }
 
-    private void WaitForFocus(string text) =>
-        App.WaitFor(() => FocusedText() == text, $"The focus did not get to '{text}'.");
+    private async Task ExpectFocusAsync(string text) =>
+        await Expect(Focused, $"The focus did not get to '{text}'.").ToHaveTextAsync(new Regex($@"^\s*{Regex.Escape(text)}"));
 
-    private void WaitForDropDown(bool isOpen) =>
-        App.WaitFor(() => ValueOf("IsDropDownOpen") == isOpen.ToString(), $"IsDropDownOpen did not become {isOpen}.");
+    private async Task ExpectBoxHasFocusAsync(string message = "The box does not have the focus.") =>
+        await Expect(Page.Locator("[xamlautomationid='GroupedComboBox']:focus-within"), message).ToHaveCountAsync(1);
 
-    private string FocusedText() => App.Invoke("eval", "document.activeElement.innerText")?.ToString()?.Trim() ?? string.Empty;
+    private async Task ExpectDropDownAsync(bool isOpen)
+    {
+        if (isOpen)
+        {
+            await Expect(Items.First, "The drop-down did not open.").ToBeVisibleAsync();
+        }
+        else
+        {
+            await Expect(Items, "The drop-down did not close.").ToHaveCountAsync(0);
+        }
+    }
 
-    private string? ValueOf(string property) =>
-        App.Query(q => Box(q).GetDependencyPropertyValue(property).Value<object>()).Single()?.ToString();
+    /// <summary>
+    /// A box without a selection shows its placeholder, and the placeholder is gone as soon as an item is selected.
+    /// </summary>
+    private async Task ExpectNoSelectionAsync(string message = "The box has a selection.") =>
+        await Expect(Box.Locator("[xamlautomationid='PlaceholderTextBlock']"), message).ToBeVisibleAsync();
+
+    /// <summary>
+    /// The box of the drop-down style keeps the text of its selected item in the field that it focuses.
+    /// </summary>
+    private async Task ExpectSelectionAsync(string text) =>
+        await Expect(Box.Locator("textarea"), $"'{text}' is not selected.").ToHaveValueAsync(text);
 }
