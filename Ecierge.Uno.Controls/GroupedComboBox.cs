@@ -415,13 +415,17 @@ public partial class GroupedComboBox : ListViewBase
         var content = ContentOf(SelectedItem);
         WatchSelection(IsLoaded ? SelectedItem : null);
         var text = GetItemText(SelectedItem);
-        if (textBox is not null && !keepText && textBox.Text != text)
+        if (textBox is not null && !keepText)
         {
-            textBox.Text = text;
+            if (textBox.Text != text)
+            {
+                textBox.Text = text;
+                textBox.Select(textBox.Text.Length, 0);
+            }
 
-            // The text box can change what it gets, a line break for one, and Uno reports the change later
+            // The text box can change what it gets, a line break for one, and Uno reports the change later.
+            // A text that is there already counts as written too, so that it follows its item
             writtenText = textBox.Text;
-            textBox.Select(writtenText.Length, 0);
         }
         if (contentPresenter is not null)
         {
@@ -508,9 +512,9 @@ public partial class GroupedComboBox : ListViewBase
         watched.Clear();
     }
 
-    // The text that the user typed stays. An item can report a change on any thread
+    // A text that the user typed stays, the one that the box wrote follows its item. An item can report a change on any thread
     private void OnSelectionPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        DispatcherQueue.TryEnqueue(() => UpdateDisplay(keepText: true));
+        DispatcherQueue.TryEnqueue(() => UpdateDisplay(keepText: textBox?.Text != writtenText));
 
     private static object? ContentOf(object? item) => item is GroupedComboBoxItem row ? row.Content : item;
 
