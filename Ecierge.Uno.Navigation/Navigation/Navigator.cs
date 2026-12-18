@@ -308,12 +308,6 @@ public abstract class Navigator
     }
 
     /// <summary>
-    /// Sets the route of the navigator from the request that it navigated.
-    /// </summary>
-    /// <exception cref="NotSupportedException">The request is of a kind that the navigator does not know.</exception>
-    private void SetRoute(NavigationRequest request) => Route = RouteOf(request);
-
-    /// <summary>
     /// Gets the route that the navigator has once it has shown the page of the request, from the route of the region
     /// around it as it is now.
     /// </summary>
@@ -529,7 +523,7 @@ public abstract class Navigator
         var result = await NavigateCoreAsync(request);
         // Another navigation can show a page here before this one goes on on its own thread, so the order of the pages is
         // taken now, and so is the number of a page that was shown already
-        if (result.Success) attempts.Show(attempt, isNewPage: !result.IsSkipped);
+        if (result.Success) attempts.Show(attempt, result.Request, isNewPage: !result.IsSkipped);
         if (result.IsSkipped) attempts.Record(attempt);
         return result;
     }
@@ -576,8 +570,9 @@ public abstract class Navigator
 
     /// <summary>
     /// Sets the route and the name of the segment on the control together, to the page of the request, and takes the
-    /// region inside a new page, unless the region has another page instead by now or was emptied, or the navigation was
-    /// superseded and a newer one has shown its page in the region since.
+    /// region inside a new page, unless another page was shown in its place or the region was emptied, or the navigation
+    /// was superseded and a newer one has shown its page in the region since. A page that was found shown again meanwhile
+    /// for another value gets the route of the newer request, and only the navigation that showed the page records it.
     /// </summary>
     /// <param name="request">The request whose page was shown.</param>
     /// <param name="attempt">The navigation of the request in this region.</param>
@@ -588,11 +583,19 @@ public abstract class Navigator
     private bool TryRecordShown(NavigationRequest request, NavigationAttempts.Attempt attempt, bool isNewPage)
     {
         if (attempts.IsPageLost(attempt)
+            || attempts.IsShownOver(attempt)
             || (request.Superseded.IsCancellationRequested && attempts.IsOvertaken(attempt)))
             return false;
 
+        var route = RouteOf(request);
+        if (attempts.ShownAfter(attempt) is { } later && RouteOf(later) is var newer && !newer.IsSameLocationAs(route))
+        {
+            if (!isNewPage) return false;
+            route = newer;
+        }
+
         Target?.SetNestedSegmentName(request.NameSegment.Name);
-        SetRoute(request);
+        Route = route;
         if (isNewPage) FindChildNavigator(request.NameSegment);
         return true;
     }
