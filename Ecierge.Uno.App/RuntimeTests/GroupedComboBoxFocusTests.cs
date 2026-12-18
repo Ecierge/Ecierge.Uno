@@ -1,5 +1,6 @@
 namespace Ecierge.Uno.App.RuntimeTests;
 
+using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -7,6 +8,7 @@ using Ecierge.Uno.Controls;
 
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -271,6 +273,24 @@ public sealed class GroupedComboBoxFocusTests
         await page.SetDropDownOpenAsync(true);
 
         Assert.AreSame(items[1], page.FocusedItem);
+    }
+
+    [TestMethod]
+    public async Task Change_of_a_group_must_keep_the_focus_on_an_item_that_is_its_own_container()
+    {
+        ObservableCollection<GroupedComboBoxItem> rows = [new() { Content = "One" }, new() { Content = "Two" }];
+        ObservableCollection<ObservableCollection<GroupedComboBoxItem>> groups = [rows];
+        var page = await GroupedComboBoxPage.LoadAsync(configure: box => box.ItemsSource = new CollectionViewSource { IsSourceGrouped = true, Source = groups }.View);
+        await page.OpenWithKeyboardAsync();
+        var second = rows[1];
+        second.Focus(FocusState.Keyboard);
+        await UIHelper.WaitForIdle();
+        Assert.AreSame(second, page.Focused, "The item did not take the focus.");
+
+        rows.Add(new() { Content = "Three" });
+        await UIHelper.WaitForIdle();
+
+        Assert.AreSame(second, page.Focused);
     }
 
     private static string? FocusStateOf(GroupedComboBox box) =>
