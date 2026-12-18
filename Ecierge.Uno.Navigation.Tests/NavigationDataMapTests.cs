@@ -1195,6 +1195,26 @@ public class NavigationDataMapTests
     }
 
     [TestMethod]
+    [DataRow(false, DisplayName = "the attempt of the handle")]
+    [DataRow(true, DisplayName = "an attempt that a reload has replaced")]
+    public async Task A_tail_that_carries_a_task_that_its_handle_started_must_not_load_its_room_for_the_building_it_was_taken_from(bool isReloaded)
+    {
+        using var host = CreateItemHost();
+        var building = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["Building"].DataSegment!;
+        var read = new Routing.Route().Add(building, "b1").Add(building["Room"].DataSegment!, "r1").WithEntityHandles(host.Services);
+        var handle = (NavigationEntity<Room>)read.Data[ItemName];
+        // The step of a page with a view model carries the task by which the handle loads the room
+        var shown = new Routing.Route().Add(building, "b1").Add(building["Room"].DataSegment!, "r1", handle.LoadTask, read.Data);
+        if (isReloaded) await handle.ReloadAsync();
+        var tail = shown.TrimHead(shown.Segments[2]);
+
+        var joined = new Routing.Route().Add(building, "b2").Join(tail).WithEntityHandles(host.Services);
+        var room = await ((NavigationEntity<Room>)joined.Data[ItemName]).GetAsync();
+
+        Assert.AreEqual(new Room("b2", "r1"), room, "Expected the room to be loaded for the building that the tail is joined to.");
+    }
+
+    [TestMethod]
     public async Task A_task_that_is_supplied_for_a_step_must_win_over_an_inherited_handle_of_another_building()
     {
         using var host = CreateItemHost();
