@@ -457,6 +457,8 @@ public sealed class GroupedComboBoxKeyboardTests
     {
         var keys = new List<VirtualKey>();
         page.Panel.KeyDown += (_, e) => keys.Add(e.Key);
+        // The drop-down is not inside the panel in the visual tree
+        page.DropDown.KeyDown += (_, e) => keys.Add(e.Key);
         return keys;
     }
 
