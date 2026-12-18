@@ -130,9 +130,9 @@ public abstract class Navigator
     internal event EventHandler? ShownPageChanged;
 
     /// <summary>
-    /// Gets a value that tells whether the region shows what it showed when its page was hidden, and no navigation has
-    /// shown a page in it since. A move to a whole route empties what such a region and the regions inside it show
-    /// below the route.
+    /// Gets a value that tells whether the region shows what it showed when its page was hidden, or what its control had
+    /// selected already when the region was attached, and no navigation has shown a page in it since. A move to a whole
+    /// route empties what such a region and the regions inside it show below the route.
     /// </summary>
     internal bool IsRestored { get; set; }
 
@@ -677,6 +677,7 @@ public abstract class Navigator
 
         Target?.SetNestedSegmentName(segment.Name);
         Route = Route.Add(segment);
+        IsRestored = true;
         return true;
     }
 

@@ -202,6 +202,16 @@ internal sealed class FakeSelectorNavigator : SelectorNavigator<Microsoft.UI.Xam
     }
 
     /// <summary>
+    /// Does what a selector does when its control has a selection already as the region is attached: it takes the item
+    /// as the one that it shows.
+    /// </summary>
+    /// <param name="name">The name of the segment of the item.</param>
+    public void RestoreSelection(string name)
+    {
+        if (TryRestoreShown(Region.Segment.Nested.Single(s => s.Name == name))) Selected = name;
+    }
+
+    /// <summary>
     /// Attaches the region inside the page of an item, as the page does when it is laid out.
     /// </summary>
     /// <param name="name">The name of the segment of the item.</param>

@@ -503,6 +503,45 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
+    public async Task A_move_must_empty_what_the_controls_of_a_late_region_show_below_the_target()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        // Subscribed before the move waits, so the controls restore what they showed before the move goes on
+        SelectorOf(host).ChildNavigatorChanged += (_, e) =>
+        {
+            if (e.NewNavigator is not FakeSelectorNavigator region) return;
+
+            region.RestoreSelection("Leased");
+            ((FakeSelectorNavigator)region.AttachRegion("Leased")).RestoreSelection("Contract");
+        };
+        var pending = host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical/Leased")).AsTask();
+
+        SelectorOf(host).AttachRegion("Physical");
+        var response = await pending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(response.Success, "Expected the page of the target to be shown.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected only what the target has.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.Journal.Current!.Path, "Expected the history to have it too.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_of_a_page_whose_controls_restored_a_page_must_be_opened_over_the_page()
+    {
+        using var host = CreateHost();
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectAsync(SelectorOf(host), "Physical");
+        ((FakeSelectorNavigator)SelectorOf(host).AttachRegion("Physical")).RestoreSelection("Leased");
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical/!Edit"));
+
+        Assert.IsTrue(response.Success, "Expected the dialog to be opened.");
+        Assert.AreEqual("Form/Physical/!Edit", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page, without what the controls restored below it.");
+    }
+
+    [TestMethod]
     public async Task A_move_must_fail_when_what_the_target_does_not_have_cannot_be_emptied()
     {
         using var host = CreateHost();
