@@ -888,6 +888,34 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
+    public async Task A_selection_that_finds_its_item_selected_by_one_that_has_not_gone_on_must_not_be_given_up()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Mechanical");
+        host.Plan.AttachesLate = segment => segment.Name == "Physical";
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        var selector = SelectorOf(host);
+        Task<NavigationResponse>? again = null;
+        // The user selects the item again right after the thread of the user interface has selected it
+        dispatcher.AfterNextFunction = () =>
+        {
+            again = selector.SelectByUserAsync("Physical").AsTask();
+            return Task.CompletedTask;
+        };
+        dispatcher.HasThreadAccess = false;
+        var first = selector.SelectByUserAsync("Physical").AsTask();
+
+        // The page attaches its region on the thread of the user interface
+        dispatcher.HasThreadAccess = true;
+        selector.AttachRegion("Physical");
+        var responses = await Task.WhenAll(first, again!).WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(responses[0].Success, "Expected the item to be selected.");
+        Assert.IsTrue(responses[1].Success, "Expected the page that stays selected not to count as replaced.");
+        Assert.AreEqual("Form/Physical/Owned", host.Root.ActualRoute.ToPath(), "Expected the default page of the item.");
+    }
+
+    [TestMethod]
     [DataRow("Form/Report/1", DisplayName = "the item selected already")]
     [DataRow("Form/Mechanical", DisplayName = "the item selected by the older navigation")]
     public async Task A_navigation_from_another_thread_must_be_given_up_when_its_page_gets_another_value_before_it_goes_on(string start)

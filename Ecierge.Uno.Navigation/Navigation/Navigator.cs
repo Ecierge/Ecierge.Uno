@@ -452,6 +452,9 @@ public abstract class Navigator
         }
         if (result.Success)
         {
+            // A navigation whose page the region does not have any more records nothing in the region
+            if (!result.IsSkipped && !attempts.End(attempt)) return SupersededResult();
+
             // The page that the region records now, which a newer navigation may replace while the view loads. The caller
             // goes on from this page, so it gets the number of the page, not the one that the region has by then. A dialog
             // that the page asked for while it was created is given up once the region records another page
@@ -546,15 +549,25 @@ public abstract class Navigator
             attempts.Close(attempt);
         }
 
-        // Another navigation can show a page here before this one goes on on its own thread, so the order of the pages is
-        // taken now, and so is the number of a page that was shown already
-        if (result.Success) attempts.Show(attempt, result.Request, isNewPage: !result.IsSkipped);
-        if (result.IsSkipped) attempts.Record(attempt);
-        if (!result.Success || result.IsSkipped) return (result, attempts.Page);
+        if (!result.Success) return (result, attempts.Page);
+
+        // Another navigation can show a page here, or find this one shown, before this one goes on on its own thread, so
+        // the order of the pages and the number of the page are taken now
+        attempts.Show(attempt, result.Request);
+        if (result.IsSkipped)
+        {
+            // The content that is shown stays
+            attempts.Record(attempt);
+            return (result, attempts.Page);
+        }
 
         // A navigation that was left while its page was created, and after which a newer one has shown a page, records
         // nothing in the region
-        if (!attempts.Succeed(attempt, isLeft: request.Superseded.IsCancellationRequested, RemovesPage)) return (SupersededResult(), attempts.Page);
+        if (!attempts.Succeed(attempt, isLeft: request.Superseded.IsCancellationRequested, RemovesPage))
+        {
+            attempts.End(attempt);
+            return (SupersededResult(), attempts.Page);
+        }
 
         Content = result.Result;
         IsRestored = false;
@@ -621,7 +634,7 @@ public abstract class Navigator
     /// </returns>
     private bool TryRecordShown(NavigationRequest request, NavigationAttempts.Attempt attempt, bool isNewPage)
     {
-        if (attempts.IsPageLost(attempt) || attempts.IsShownOver(attempt)) return false;
+        if (attempts.IsPageLost(attempt)) return false;
 
         var route = RouteOf(request);
         if (attempts.ShownAfter(attempt) is { } later && RouteOf(later) is var newer && !newer.IsSameLocationAs(route))
