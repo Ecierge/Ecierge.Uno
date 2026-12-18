@@ -518,7 +518,7 @@ public partial class GroupedComboBox : ListViewBase
 
     private void FocusItem(int index, FocusState focusState) => (ContainerFromIndex(index) as Control)?.Focus(focusState);
 
-    private bool CanFocusItem(int index) => ContainerFromIndex(index) is Control { IsEnabled: true, Visibility: Visibility.Visible };
+    private bool CanFocusItem(int index) => ContainerFromIndex(index) is Control { IsEnabled: true, IsTabStop: true, Visibility: Visibility.Visible };
 
     /// <summary>
     /// The first item from the index on in the direction of the step whose container can take the focus, or -1.
