@@ -744,6 +744,28 @@ public sealed class GroupedComboBoxTests
         Assert.AreEqual("Room", peer.GetName());
     }
 
+    [TestMethod]
+    public async Task Ctrl_click_must_select_the_clicked_one_of_equal_items_after_the_items_before_it_changed()
+    {
+        ObservableCollection<Floor> items = [new("North", "N1"), new("North", "N1"), new("North", "N1")];
+        var second = items[1];
+        var page = await GroupedComboBoxPage.LoadAsync(configure: box => box.ItemsSource = items);
+        await page.SetDropDownOpenAsync(true);
+        // A click focuses the container of the item before it reports it
+        ((Control)page.Box.ContainerFromIndex(1)).Focus(FocusState.Pointer);
+        await UIHelper.WaitForIdle();
+
+        await TestInput.HoldAsync(page.Root, VirtualKey.Control, VirtualKeyModifiers.Control, async () =>
+        {
+            TestInput.Click(page.Box, 1, VirtualKeyModifiers.Control);
+            // The box accepts the clicked item later
+            items.RemoveAt(0);
+            await UIHelper.WaitForIdle();
+        });
+
+        Assert.AreSame(second, page.Box.SelectedItem);
+    }
+
     private static List<string> TextsOf(GroupedComboBoxPage page) => [.. UIHelper.GetChildren<TextBlock>(page.DropDown).Select(block => block.Text)];
 
     private static List<object?> CollectSelections(GroupedComboBox box)

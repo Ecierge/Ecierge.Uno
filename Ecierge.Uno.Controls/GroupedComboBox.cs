@@ -640,7 +640,23 @@ public partial class GroupedComboBox : ListViewBase
     /// The index of an item that had the given index: another one when the items changed since then, and -1 when the item is gone.
     /// </summary>
     private int CurrentIndexOf(object item, int index) =>
-        index >= 0 && index < Items.Count && Equals(Items[index], item) ? index : Items.ToList().IndexOf(item);
+        index >= 0 && index < Items.Count && IsSameItem(Items[index], item) ? index : IndexOfItem(item);
+
+    /// <summary>
+    /// Whether two references mean one item. Equal objects of a source are different rows, a value has no identity of its own.
+    /// </summary>
+    private static bool IsSameItem(object? one, object other) => one is ValueType ? one.Equals(other) : ReferenceEquals(one, other);
+
+    /// <summary>
+    /// The index of the item itself, or of an equal one when the source has other objects by now, and -1 when there is none.
+    /// </summary>
+    private int IndexOfItem(object item)
+    {
+        // Items of Uno does not find a row of a grouped source that is its own container
+        var items = Items.ToList();
+        var index = items.FindIndex(candidate => IsSameItem(candidate, item));
+        return index >= 0 ? index : items.IndexOf(item);
+    }
 
     /// <summary>
     /// The index of the clicked item. A click focuses the item first, which tells it apart from an equal item of another group.
@@ -648,7 +664,7 @@ public partial class GroupedComboBox : ListViewBase
     private int IndexOfClickedItem(object item)
     {
         var focusedIndex = GetFocusedIndex();
-        return focusedIndex >= 0 && Equals(Items[focusedIndex], item) ? focusedIndex : Items.IndexOf(item);
+        return focusedIndex >= 0 && IsSameItem(Items[focusedIndex], item) ? focusedIndex : IndexOfItem(item);
     }
 
 #if HAS_UNO
