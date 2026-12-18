@@ -1,0 +1,1132 @@
+namespace Ecierge.Uno.Navigation;
+
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
+using System.Linq;
+using System.Threading.Tasks;
+
+using Ecierge.Uno.Navigation.Navigators;
+using Ecierge.Uno.Navigation.Routing;
+
+using Microsoft.Extensions.DependencyInjection;
+
+/// <summary>
+/// A route that was read from text, with the navigator whose region it starts in.
+/// </summary>
+/// <param name="Navigator">The navigator whose region the route starts in.</param>
+/// <param name="Route">The route, relative to the region of the navigator.</param>
+/// <param name="Path">The text of the route, split into where it starts and the names that follow.</param>
+internal sealed record ResolvedRoute(Navigator Navigator, Routing.Route Route, RoutePath Path);
+
+/// <summary>
+/// Navigation of routes, segments and dialogs through a navigator, and going back and forward in the history.
+/// </summary>
+public static class NavigatorExtensions
+{
+    private static Navigator? GetAncestor(this Navigator navigator, int levels)
+    {
+        var ancestor = navigator;
+        for (var i = 0; i < levels && ancestor is not null; i++)
+        {
+            ancestor = ancestor.Parent;
+        }
+
+        return ancestor;
+    }
+
+    /// <summary>
+    /// Reads the text of a route, and finds the navigator whose region the route starts in.
+    /// </summary>
+    internal static bool TryResolveRoute(
+        [NotNull] this Navigator navigator,
+        string text,
+        INavigationData? navigationData,
+        [NotNullWhen(true)] out ResolvedRoute? resolved,
+        [NotNullWhen(false)] out Exception? error
+    )
+    {
+        resolved = null;
+        if (!RoutePath.TryParse(text, out var path))
+        {
+            error = new FormatException($"'{text}' is not a well formed route.");
+            return false;
+        }
+
+        Navigator? start = path.Start switch
+        {
+            RoutePathStart.Root => navigator.RootNavigator,
+            RoutePathStart.Nested => navigator.ChildNavigator,
+            RoutePathStart.Parent => navigator.GetAncestor(path.Levels),
+            RoutePathStart.Back => null,
+            _ => navigator
+        };
+        if (start is null)
+        {
+            error = path.Start == RoutePathStart.Back
+                ? new InvalidOperationException("A route that goes back has no segments.")
+                : new InvalidOperationException($"There is no region for the route '{text}': the region '{navigator.Region.Segment.Name}' has no {(path.Start == RoutePathStart.Nested ? "child" : "parent")} region to start in.");
+            return false;
+        }
+
+        if (!TryParseSegments(start, path.Segments, navigationData, out var route, out error)) return false;
+
+        resolved = new ResolvedRoute(start, route, path);
+        return true;
+    }
+
+    /// <summary>
+    /// Finds the dialog among the nested segments of the segment and of the segments above it.
+    /// </summary>
+    private static DialogSegment? FindDialogAbove(RouteSegment? segment, string dialogName)
+    {
+        for (var current = segment; current is not null; current = current.ParentSegment)
+        {
+            if (current.Nested.OfType<DialogSegment>().FirstOrDefault(dialog => dialog.Name == dialogName) is { } found)
+                return found;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Completes a text that names a dialog where the value of a segment is expected: the value comes from the data of
+    /// the route, as that of the last segment of a text does. An optional value that the data does not have is left
+    /// out.
+    /// </summary>
+    private static bool TryAppendSkippedValue(
+        NameSegment owner,
+        DataSegment dataSegment,
+        IServiceProvider serviceProvider,
+        List<RouteSegmentInstance> instances,
+        ref INavigationData data,
+        [NotNullWhen(false)] out Exception? error
+    )
+    {
+        error = null;
+        if (!data.ContainsKey(dataSegment.Name))
+        {
+            if (dataSegment.IsMandatory) error = new MissingRouteDataException(owner);
+            return error is null;
+        }
+
+        try
+        {
+            data = NameSegment.AppendValue(dataSegment, serviceProvider, instances, data);
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException)
+        {
+            error = ex;
+            return false;
+        }
+    }
+
+    private static bool TryParseSegments(
+        Navigator navigator,
+        IReadOnlyList<string> tokens,
+        INavigationData? navigationData,
+        [NotNullWhen(true)] out Routing.Route? route,
+        [NotNullWhen(false)] out Exception? error
+    )
+    {
+        route = null;
+        error = null;
+        var data = (navigator.Parent?.Route.Data ?? NavigationData.Empty).Union(navigationData);
+        var instances = new List<RouteSegmentInstance>(tokens.Count + 2);
+
+        // The last navigable segment from which nested segments are searched
+        RouteSegment current = navigator.Region.Segment is { DataSegment: { } regionData }
+            ? regionData
+            : navigator.Region.Segment;
+
+        foreach (var token in tokens)
+        {
+            // A value writes a leading dialog qualifier as an escape, so the token is a dialog also where a value is
+            // expected
+            var isDialog = token.StartsWith(Qualifiers.Dialog, StringComparison.Ordinal);
+            if (isDialog && current is NameSegment { DataSegment: { } skipped } owner)
+            {
+                if (!TryAppendSkippedValue(owner, skipped, navigator.ServiceProvider, instances, ref data, out error)) return false;
+                // The dialogs of the pages below the value are offered by the page itself when the value is optional
+                current = skipped;
+            }
+
+            RouteSegment? next;
+            if (current is NameSegment { DataSegment: { } valueSegment })
+            {
+                // The next is data: the token is its value
+                next = valueSegment;
+            }
+            else if (isDialog)
+            {
+                // The next is dialog: one of the segments that the text passed offers it, else a region around the
+                // navigator does. The pages of the text do not exist yet when a link is read, so the regions cannot
+                // be asked.
+                var dialogName = token[Qualifiers.Dialog.Length..];
+                next = FindDialogAbove(current, dialogName);
+                if (next is null)
+                {
+                    try
+                    {
+                        next = navigator.FindDialogSegmentToNavigate(dialogName);
+                    }
+                    catch (NestedSegmentMissingException ex)
+                    {
+                        error = ex;
+                        return false;
+                    }
+                }
+            }
+            else
+            {
+                // The next is nested
+                next = current.Nested.FirstOrDefault(s => s.Name == token);
+            }
+
+            if (next is null)
+            {
+                error = new NestedSegmentNotFoundException(current, token);
+                return false;
+            }
+
+            switch (next)
+            {
+                case DialogSegment dialog:
+                    instances.Add(new DialogSegmentInstance(dialog));
+                    break;
+                case NameSegment name:
+                    instances.Add(new NameSegmentInstance(name));
+                    break;
+                case DataSegment value:
+                    var primitive = RoutePath.UnescapeValue(token);
+                    if (value.DataMap is { } mapType)
+                    {
+                        // The handle that the routes above already hold is shared when the value is the same
+                        var map = (INavigationDataMap)navigator.ServiceProvider.GetRequiredService(mapType);
+                        data = data.SetItem(value.Name, map.GetOrCreateEntity(data, value.Name, primitive));
+                    }
+                    else
+                    {
+                        data = data.WithPlainValue(value, primitive);
+                    }
+
+                    instances.Add(new DataSegmentInstance(value, primitive, null));
+                    break;
+                default:
+                    error = new NotSupportedException("Not supported route segment");
+                    return false;
+            }
+
+            current = next;
+        }
+
+        try
+        {
+            var (withDefaults, missing) = NameSegment.AppendDefaultSegments(
+                current, parent => parent.Nested.FirstOrDefault(s => s.IsDefault), navigator.ServiceProvider, instances, data
+            );
+            if (missing is not null)
+            {
+                // A page that needs data cannot be shown without it
+                error = new MissingRouteDataException(missing);
+                return false;
+            }
+
+            route = new Routing.Route(instances.ToImmutableArray(), withDefaults);
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException)
+        {
+            error = ex;
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Reads a route that is written as text.
+    /// </summary>
+    /// <param name="navigator">The navigator whose region the route starts in, unless the text starts elsewhere.</param>
+    /// <param name="route">The route text, for example <c>Menu</c>, <c>Building/id/Details</c> or <c>/Login</c>.</param>
+    /// <param name="navigationData">The data to add to the route.</param>
+    /// <param name="parsedRoute">The route, relative to the region that the text starts in.</param>
+    /// <returns><see langword="true"/> if the text is a route.</returns>
+    public static bool TryParseRoute([NotNull] this Navigator navigator, string route, INavigationData? navigationData, [NotNullWhen(true)] out Routing.Route? parsedRoute)
+    {
+        if (navigator.TryResolveRoute(route, navigationData, out var resolved, out _))
+        {
+            parsedRoute = resolved.Route;
+            return true;
+        }
+
+        parsedRoute = null;
+        return false;
+    }
+
+    /// <summary>
+    /// Reads a route that is written as text.
+    /// </summary>
+    /// <param name="navigator">The navigator whose region the route starts in, unless the text starts elsewhere.</param>
+    /// <param name="route">The route text.</param>
+    /// <param name="navigationData">The data to add to the route.</param>
+    /// <returns>The route, relative to the region that the text starts in.</returns>
+    /// <exception cref="InvalidRouteException">A segment of the text is not a nested segment of the region.</exception>
+    /// <exception cref="FormatException">The text is not a well formed route.</exception>
+    public static Routing.Route ParseRoute([NotNull] this Navigator navigator, string route, INavigationData? navigationData = null)
+    {
+        if (navigator.TryResolveRoute(route, navigationData, out var resolved, out var error))
+            return resolved.Route;
+
+        throw error;
+    }
+
+    /// <summary>
+    /// Navigates to a route that is written as text. The text can say where the route starts (<c>/</c>, <c>./</c> or
+    /// <c>../</c>), go back in the history (<c>-</c>), or show the route as the only entry of a cleared history
+    /// (<c>-/</c>, which makes <paramref name="historyMode"/> <see cref="HistoryMode.Reset"/>).
+    /// </summary>
+    /// <param name="navigator">The navigator whose region the route starts in, unless the text starts elsewhere.</param>
+    /// <param name="initiator">The object that starts the navigation.</param>
+    /// <param name="route">The route text.</param>
+    /// <param name="navigationData">The data to add to the route.</param>
+    /// <param name="historyMode">What the navigation does to the history.</param>
+    /// <returns>The response of the navigation.</returns>
+    public static async ValueTask<NavigationResponse> NavigateRouteAsync(
+        [NotNull] this Navigator navigator,
+        object initiator,
+        string route,
+        INavigationData? navigationData = null,
+        HistoryMode historyMode = HistoryMode.Push
+    )
+    {
+        if (!RoutePath.TryParse(route, out var path))
+            throw new FormatException($"'{route}' is not a well formed route.");
+
+        if (path.Start == RoutePathStart.Back)
+            return await navigator.GoBackAsync(initiator, path.Levels);
+
+        // Nothing leads back to the pages before this one. The history is cleared when the route is recorded, so a text
+        // that cannot be read, a route that is refused or a navigation that fails does not lose it
+        if (path.Start == RoutePathStart.ClearHistory)
+        {
+            historyMode = HistoryMode.Reset;
+            // A bare -/ names no page, so the default pages of the region, which reading the text would add, are not
+            // shown for it
+            if (path.Segments.IsEmpty) return await navigator.ResetHistoryAsync();
+        }
+
+        var resolved = navigator.TryResolveRoute(route, navigationData, out var found, out var error)
+            ? found
+            : throw error;
+        if (resolved.Route.Segments.Length < 1)
+        {
+            if (historyMode == HistoryMode.Reset) return await navigator.ResetHistoryAsync();
+
+            // TODO: Consider another response
+            return new NavigationSuccessfulResponse(resolved.Route, navigator);
+        }
+
+        return await resolved.Navigator.NavigateRouteAsync(initiator, resolved.Route, historyMode);
+    }
+
+    /// <summary>
+    /// Clears the history without showing anything: the page that is shown becomes its only entry.
+    /// </summary>
+    private static ValueTask<NavigationResponse> ResetHistoryAsync(this Navigator navigator)
+    {
+        var root = navigator.RootNavigator;
+        return root.RunAsNavigationAsync(
+            HistoryMode.Reset,
+            NavigationMode.New,
+            _ => new(new NavigationSuccessfulResponse(root.ActualRoute, navigator))
+        );
+    }
+
+    /// <summary>
+    /// Navigates to a route, one segment after another, each through the navigator of its own region.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The pages below a data segment are created after the entity of the segment has loaded. A load that fails ends
+    /// the navigation with a <see cref="NavigationFailedResponse"/> that carries the exception and can be retried.
+    /// </para>
+    /// <para>
+    /// When the navigation succeeds, the whole route that is shown is recorded in the history of the window, as
+    /// <paramref name="historyMode"/> says.
+    /// </para>
+    /// <para>
+    /// Going back or forward before the navigation ends gives it up: it creates no more pages, and the response is a
+    /// <see cref="NavigationSupersededResponse"/>.
+    /// </para>
+    /// </remarks>
+    /// <param name="navigator">The navigator that navigates the first segment.</param>
+    /// <param name="initiator">The object that starts the navigation.</param>
+    /// <param name="route">The route.</param>
+    /// <param name="historyMode">What the navigation does to the history.</param>
+    /// <param name="mode">How the navigation was started.</param>
+    /// <returns>The response of the navigation.</returns>
+    public static async ValueTask<NavigationResponse> NavigateRouteAsync(
+        [NotNull] this Navigator navigator,
+        object initiator,
+        Routing.Route route,
+        HistoryMode historyMode = HistoryMode.Push,
+        NavigationMode mode = NavigationMode.New
+    )
+    {
+        navigator = navigator ?? throw new ArgumentNullException(nameof(navigator));
+        route = route ?? throw new ArgumentNullException(nameof(route));
+
+        return await navigator.RunAsNavigationAsync(
+            historyMode,
+            mode,
+            navigation => NavigateSegmentsAsync(navigation, navigator, initiator, route, historyMode, mode),
+            announced: route
+        );
+    }
+
+    private static Routing.Route RequestedRouteFromRoot(Navigator navigator, Routing.Route route)
+    {
+        // A route that starts with a dialog names no page: the dialog goes over the pages that are shown. It can be
+        // declared on a segment above the last of them, so it is not joined to them as a nested segment is
+        if (route.Segments is [{ IsDialog: true }, ..])
+        {
+            var pages = navigator.RootNavigator.ActualRoute.WithoutDialog();
+            return new(pages.Segments.AddRange(route.Segments), pages.Data.Union(route.Data));
+        }
+
+        if (navigator.Parent is not { } parent) return route;
+        try
+        {
+            return parent.Route.Join(route);
+        }
+        catch (InvalidOperationException)
+        {
+            return route;
+        }
+    }
+
+    private static IEnumerable<INavigationEntity> EntitiesOf(IEnumerable<RouteSegmentInstance> segments, INavigationData data)
+    {
+        foreach (var segment in segments)
+        {
+            if (segment is DataSegmentInstance step
+                && data.TryGetValue(step.DataSegment.Name, out var value)
+                && value is INavigationEntity entity)
+            {
+                yield return entity;
+            }
+        }
+    }
+
+    // Waits until the attempt ends or a reload replaces it: an attempt that was replaced may never end. A failure of
+    // the attempt is not thrown here
+    private static async Task WaitForAttemptAsync(INavigationEntity entity, Task attempt)
+    {
+        var replaced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnChanged(object? sender, EventArgs args)
+        {
+            if (!ReferenceEquals(entity.LoadTask, attempt)) replaced.TrySetResult();
+        }
+
+        entity.Changed += OnChanged;
+        try
+        {
+            // A reload can have replaced the attempt before anybody listened
+            if (ReferenceEquals(entity.LoadTask, attempt)) await Task.WhenAny(attempt, replaced.Task).ConfigureAwait(true);
+        }
+        finally
+        {
+            entity.Changed -= OnChanged;
+        }
+    }
+
+    private static async ValueTask<NavigationResponse> NavigateSegmentsAsync(
+        RouteNavigation navigation,
+        Navigator navigator,
+        object initiator,
+        Routing.Route route,
+        HistoryMode historyMode,
+        NavigationMode mode
+    )
+    {
+        // What the routes above hold is shared with this route: the handle of a building is the same for all its pages
+        var above = navigator.Parent?.Route.Data ?? NavigationData.Empty;
+        route = route with { Data = above.Union(route.Data) };
+        route = route.WithEntityHandles(navigator.ServiceProvider);
+
+        var requested = RequestedRouteFromRoot(navigator, route);
+        // The route of a failure starts at the root, also when the navigation started in a region below it: the steps of
+        // this route come after the same pages as in the requested route
+        var pagesBefore = requested.Segments.RemoveRange(requested.Segments.Length - route.Segments.Length, route.Segments.Length);
+        Routing.Route FromRoot(Routing.Route steps) => new(pagesBefore.AddRange(steps.Segments), steps.Data);
+        // A dialog can use the name of the data of a page for another value: the pages before the dialog get the value
+        // of the page, and the dialog gets its own
+        var (pagesData, dialogData) = route.SplitAtDialog(above, navigator.ServiceProvider);
+        route = route with { Data = pagesData };
+        NavigationSupersededResponse Superseded() => new(requested, navigator) { Mode = mode };
+        NavigationFailedResponse Failed(Routing.Route routeSoFar, IReadOnlyList<string>? errors = null, Exception? error = null, bool denied = false)
+        {
+            // Repeating the navigation shows only what is not shown yet; the entity loads again if it failed
+            ValueTask<NavigationResponse> Retry()
+             => navigator.RootNavigator.NavigateToAsync(initiator, requested, historyMode, NavigationMode.Refresh);
+
+            var reasons = errors ?? Array.Empty<string>();
+            return denied
+                ? new NavigationDeniedResponse(routeSoFar, navigator, reasons) { Mode = mode, Errors = reasons, RequestedRoute = requested, Retry = Retry }
+                : new NavigationFailedResponse(routeSoFar, navigator) { Mode = mode, Errors = reasons, Error = error, RequestedRoute = requested, Retry = Retry };
+        }
+
+        // The navigator of the dialog that this navigation opened
+        Navigator? dialog = null;
+        // The user closed the dialog before the page inside it was shown. Nothing failed: the page below it is shown
+        NavigationSuccessfulResponse DialogClosed() => new(navigator.RootNavigator.ActualRoute, navigator) { Mode = mode };
+        // The response when nobody waits for the rest of the route any more, or null
+        NavigationResponse? Left()
+        {
+            if (navigation.IsSuperseded) return Superseded();
+            return dialog is not null && !ReferenceEquals(dialog.Parent?.ChildNavigator, dialog) ? DialogClosed() : null;
+        }
+
+        var segmentsAbove = navigator.Parent?.Route.Segments ?? ImmutableArray<RouteSegmentInstance>.Empty;
+        var navigatableSegments = route.GetNavigatableSegments();
+        var currentNavigator = navigator;
+        NavigationResult result = default;
+        for (int i = 0; i < navigatableSegments.Length; i++)
+        {
+            var segment = navigatableSegments[i];
+            var stepIndex = route.Segments.IndexOf(segment);
+
+            // A page below a data segment needs its entity: it is created after the entity has loaded, and the
+            // navigation fails if the entity cannot be loaded. An entity that failed before is loaded again.
+            var stepsBefore = route.Segments.Take(Math.Max(stepIndex, 0));
+            foreach (var entity in EntitiesOf(segmentsAbove.Concat(stepsBefore), route.Data).ToList())
+            {
+                if (entity.IsLoaded) continue;
+                try
+                {
+                    // An attempt that failed before is loaded again here, and only here
+                    var loading = entity.LoadAsync();
+                    while (true)
+                    {
+                        await navigator.RaiseEntityLoading(entity, loading);
+                        await WaitForAttemptAsync(entity, loading);
+
+                        // A reload that started meanwhile replaced the attempt, and the pages read the new one, also
+                        // when it has failed already. LoadTask gives it without starting another
+                        if (Left() is not null || entity.IsLoaded || ReferenceEquals(entity.LoadTask, loading)) break;
+                        loading = entity.LoadTask;
+                    }
+
+                    // An attempt that a reload replaced may never end, and then nobody waits for it
+                    if (!entity.IsLoaded && loading.IsCompleted) await loading;
+                }
+#pragma warning disable CA1031 // Do not catch general exception types
+                catch (Exception ex)
+#pragma warning restore CA1031 // Do not catch general exception types
+                {
+                    // The load of a page that the user left is not reported
+                    return Left() ?? Failed(FromRoot(route.Take(Math.Max(stepIndex, 0))), error: ex);
+                }
+            }
+
+            // The user went back or forward or closed the dialog meanwhile, so no more pages are created
+            if (Left() is { } leftBefore) return leftBefore;
+
+            try
+            {
+                switch (segment)
+                {
+                    case NameSegmentInstance nameSegmentInstance:
+                        result = await currentNavigator.NavigateAsync(
+                            new NameSegmentNavigationRequest(initiator, nameSegmentInstance.NameSegment, route) { Superseded = navigation.Superseded }
+                        );
+                        break;
+                    case DataSegmentInstance dataSegmentInstance:
+                        // The route holds the handle of the entity, so the navigator creates the page with the shared handle
+                        result = await currentNavigator.NavigateAsync(
+                            new PrimitiveDataSegmentNavigationRequest(initiator, dataSegmentInstance.DataSegment, dataSegmentInstance.Primitive, route) { Superseded = navigation.Superseded }
+                        );
+                        if (result.Success)
+                            route = route with { Data = result.Request.Route.Data };
+                        break;
+                    case DialogSegmentInstance dialogSegmentInstance:
+                        // The dialog and the pages inside it get the values of the dialog
+                        route = route with { Data = route.Data.Union(dialogData) };
+                        var parentSegment =
+                            i > 0 ?
+                            navigatableSegments[i - 1].Segment :
+                            navigator.Region.Segment;
+                        result = await currentNavigator.NavigateAsync(
+                            new DialogSegmentNavigationRequest(initiator, dialogSegmentInstance.DialogSegment, parentSegment, route)
+                            {
+                                Superseded = navigation.Superseded,
+                                DataStep = stepIndex + 1 < route.Segments.Length ? route.Segments[stepIndex + 1] as DataSegmentInstance : null
+                            }
+                        );
+                        if (result.Success)
+                        {
+                            // The dialog is over the innermost region, which can be below the one that it was requested
+                            // through. The region inside the dialog is taken below, as the one inside a page: it is
+                            // attached already, because the dialog has loaded
+                            dialog = currentNavigator.ChildNavigator;
+                            while (dialog is not null && !ReferenceEquals(dialog.Region.Segment, dialogSegmentInstance.DialogSegment))
+                            {
+                                dialog = dialog.ChildNavigator;
+                            }
+
+                            if (dialog is null) return DialogClosed();
+                            currentNavigator = dialog;
+                        }
+                        break;
+                    default:
+                        throw new NotSupportedException("Unknown segment type.");
+                }
+            }
+            catch (Exception)
+            {
+                // The failure of a page that the user left is not reported
+                if (Left() is { } leftMeanwhile) return leftMeanwhile;
+                throw;
+            }
+
+            if (!result.Success)
+            {
+                if (Left() is { } leftMeanwhile) return leftMeanwhile;
+                return Failed(FromRoot(route.TrimTill(segment)), result.Errors, denied: result.IsDenied);
+            }
+
+            // Child navigator is created after UI is created and attached to a visual tree
+            await currentNavigator.WaitForVisualTreeAsync();
+            if (currentNavigator.ChildNavigator is { } childNavigator)
+            {
+                currentNavigator = childNavigator;
+            }
+            else if (i + 1 < navigatableSegments.Length && navigatableSegments[i + 1] is not DialogSegmentInstance)
+            {
+                // The next page would replace this one in its region
+                return Left() ?? Failed(
+                    currentNavigator.ActualRoute,
+                    [$"The page '{currentNavigator.ActualRoute.ToPath()}' has no region to show '{navigatableSegments[i + 1].Segment.Name}'"]
+                );
+            }
+        }
+
+        return Left() ?? new NavigationSuccessfulResponse(currentNavigator.ActualRoute, navigator) { Mode = mode };
+    }
+
+    /// <summary>
+    /// Navigates to a whole route, starting at the first navigator whose segment does not show what the route
+    /// needs. The shell, the layout and the other pages that are already right stay as they are.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Going back and forward, the browser buttons and the links use it: they know the route from the root to the page,
+    /// not the navigator that has to change. A dialog that is open and not part of the route is closed first.
+    /// </para>
+    /// <para>
+    /// When the route ends above what is shown, the region below its last page is emptied (see
+    /// <see cref="Navigator.TryClearContent"/>); a region that cannot be emptied fails the navigation. The rules are
+    /// asked about the route first, because emptying the region makes it the one that is shown. A route without
+    /// segments names no page and is refused.
+    /// </para>
+    /// <para>
+    /// Closing the dialogs and showing the rest of the route are one navigation, so the change of the route is announced
+    /// once, also when the route only closes a dialog. <see cref="INavigationStatus"/> announces the start and the end
+    /// of the whole route, also when it is refused before anything changes. Nothing is announced when the route is
+    /// shown already.
+    /// </para>
+    /// </remarks>
+    /// <param name="navigator">Any navigator of the window.</param>
+    /// <param name="initiator">The object that starts the navigation.</param>
+    /// <param name="target">The route from the root to the page.</param>
+    /// <param name="historyMode">What the navigation does to the history.</param>
+    /// <param name="mode">How the navigation was started.</param>
+    /// <returns>The response of the navigation.</returns>
+    public static async ValueTask<NavigationResponse> NavigateToAsync(
+        [NotNull] this Navigator navigator,
+        object initiator,
+        Routing.Route target,
+        HistoryMode historyMode = HistoryMode.Push,
+        NavigationMode mode = NavigationMode.New
+    )
+    {
+        navigator = navigator ?? throw new ArgumentNullException(nameof(navigator));
+        target = target ?? throw new ArgumentNullException(nameof(target));
+
+        return await ShowRouteAsync(navigator.RootNavigator, initiator, target, historyMode, mode, isAnnounced: true);
+    }
+
+    /// <summary>
+    /// Navigates to a whole route. A navigation that does more than show the route announces itself, and then the route
+    /// is not announced.
+    /// </summary>
+    private static async ValueTask<NavigationResponse> ShowRouteAsync(
+        Navigator root,
+        object initiator,
+        Routing.Route target,
+        HistoryMode historyMode,
+        NavigationMode mode,
+        bool isAnnounced
+    )
+    {
+        if (target.Segments.IsEmpty)
+            return new NavigationFailedResponse(root.ActualRoute, root) { Mode = mode, Errors = ["A route without segments names no page to show"] };
+
+        var chain = new List<Navigator>();
+        for (Navigator? current = root; current is not null; current = current.ChildNavigator)
+        {
+            chain.Add(current);
+        }
+
+        // The first navigator that does not show its step of the target has to navigate
+        var changed = 0;
+        var lengthBefore = 0;
+        while (changed < chain.Count)
+        {
+            var length = chain[changed].Route.Segments.Length;
+            if (length <= lengthBefore || chain[changed].Route.CommonPrefixLength(target) < length) break;
+            lengthBefore = length;
+            changed++;
+        }
+
+        // What the route still needs after the steps that are shown; none if the target is not longer than what is shown
+        var tail = lengthBefore >= target.Segments.Length
+            ? ImmutableArray<RouteSegmentInstance>.Empty
+            : target.Segments[lengthBefore..];
+
+        // A dialog that is open must not stay over the pages that change
+        var dialogs = chain.Skip(changed).Where(current => current is IDialogNavigator).Reverse().ToList();
+
+        // When the target ends above what is shown, the first region below its pages still shows another page
+        var extra = tail.IsEmpty && changed < chain.Count && chain[changed] is not IDialogNavigator
+            && chain[changed].Route.Segments.Length > lengthBefore
+                ? chain[changed]
+                : null;
+
+        // The route is shown already, so nothing changes and nothing is announced; a reset still clears the history
+        if (tail.IsEmpty && dialogs.Count == 0 && extra is null && historyMode != HistoryMode.Reset)
+            return new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode };
+
+        // When every navigator shows its step, or the navigator that has to change is a dialog that was closed, the
+        // route goes on below the last page. Only a dialog can be shown there: the page has no region for another page.
+        var hasNoRegion = changed >= chain.Count || chain[changed] is IDialogNavigator;
+        var start = hasNoRegion ? chain[Math.Max(changed - 1, 0)] : chain[changed];
+
+        ValueTask<NavigationResponse> Retry() => root.NavigateToAsync(initiator, target, historyMode, NavigationMode.Refresh);
+        NavigationFailedResponse Failed(string error)
+         => new(root.ActualRoute, root) { Mode = mode, Errors = [error], RequestedRoute = target, Retry = Retry };
+
+        // Closing the dialogs and showing the rest are one navigation, also when only dialogs close: the change is
+        // announced once, after both
+        return await root.RunAsNavigationAsync(historyMode, mode, async navigation =>
+        {
+            // A region that is emptied shows the target, which no page of a navigation is asked about. A dialog that is
+            // closed is gone also when the page behind it is refused, so the rules are asked before it closes
+            var rules = extra is not null || (dialogs.Count > 0 && !tail.IsEmpty)
+                ? await root.IsAllowedToNavigateAsync(target)
+                : null;
+
+            // The user went back or forward while the rules were asked, so what they answered does not matter any more
+            if (navigation.IsSuperseded) return new NavigationSupersededResponse(target, root) { Mode = mode };
+
+            if (rules is { IsAllowed: false })
+                return new NavigationDeniedResponse(root.ActualRoute, root, rules.Reasons)
+                {
+                    Mode = mode,
+                    Errors = rules.Reasons,
+                    RequestedRoute = target,
+                    Retry = Retry
+                };
+
+            // A dialog closes on its control, so on the thread of the user interface. One that refuses to close stays over
+            // its page, and then nothing below it changes. A later move in the history can have given this navigation up
+            // while it waited for that thread, and the move may keep the dialog
+            if (dialogs.Count > 0
+                && await root.Dispatcher.EnqueueAsync(() => navigation.IsSuperseded
+                    ? new ValueTask<string?>((string?)null)
+                    : Navigator.CloseDialogsAsync(dialogs)) is { } reason)
+            {
+                return navigation.IsSuperseded
+                    ? new NavigationSupersededResponse(target, root) { Mode = mode }
+                    : Failed(reason);
+            }
+
+            async ValueTask<NavigationResponse> ShowRestAsync()
+            {
+                // The user went back or forward while the dialogs closed
+                if (navigation.IsSuperseded) return new NavigationSupersededResponse(target, root) { Mode = mode };
+
+                if (tail.IsEmpty)
+                {
+                    if (extra is null) return new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode };
+
+                    // A page that the target does not have must not stay, or the history would show another page than
+                    // the screen. Whether the user went on is asked again on the thread of the user interface: a later
+                    // move may have shown its page in the region while this one waited for the thread
+                    var isEmptied = await extra.Dispatcher.EnqueueAsync(() => navigation.IsSuperseded ? (bool?)null : extra.TryClear());
+                    return isEmptied switch
+                    {
+                        true => new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode },
+                        false => Failed($"The region that shows '{extra.Route.ToPath()}' cannot be emptied to show '{target.ToPath()}'"),
+                        null => new NavigationSupersededResponse(target, root) { Mode = mode }
+                    };
+                }
+
+                if (hasNoRegion && !tail[0].IsDialog)
+                    return Failed($"The page '{start.Route.ToPath()}' has no region to show '{tail[0].Segment.Name}'");
+
+                var data = changed == 0 ? target.Data : target.Data.SharedWith(chain[changed - 1].Route, tail);
+                return await NavigateSegmentsAsync(navigation, start, initiator, new Routing.Route(tail, data), historyMode, mode);
+            }
+
+            return await ShowRestAsync();
+        }, announced: isAnnounced ? target : null);
+    }
+
+    // Runs the steps, which can close the dialogs over the navigator and the regions inside it. When they fail after
+    // that, the history must not stay at the entry of a dialog that is closed
+    private static async ValueTask<NavigationResponse> LeavingClosedDialogsAsync(
+        Navigator navigator,
+        RouteNavigation navigation,
+        Func<RouteNavigation, ValueTask<NavigationResponse>> steps
+    )
+    {
+        var dialogs = navigator.DialogsBelow();
+        NavigationResponse? response = null;
+        try
+        {
+            return response = await steps(navigation);
+        }
+        finally
+        {
+            // A dialog that refused to close stays, and so does its entry
+            var closed = response is { Success: true }
+                ? []
+                : dialogs.Where(dialog => !ReferenceEquals(dialog.Parent?.ChildNavigator, dialog)).ToList();
+            if (closed.Count > 0)
+            {
+                // The opening of a dialog may still wait to be recorded
+                var root = navigator.RootNavigator;
+                await root.ServiceProvider.GetRequiredService<IRouteUpdater>().PublishPendingAsync(root);
+                if (!navigation.IsSuperseded) closed.ForEach(DialogHistory.UpdateHistory);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Runs the steps as one navigation of the window: the navigations that the steps start are part of it, so the
+    /// history is updated and the change of the route is announced once, after the last step.
+    /// </summary>
+    /// <param name="navigator">Any navigator of the window.</param>
+    /// <param name="historyMode">What the navigation does to the history.</param>
+    /// <param name="mode">How the navigation was started.</param>
+    /// <param name="steps">The steps, which get the navigation and give its response.</param>
+    /// <param name="supersedes">Whether the navigations that have not ended are given up.</param>
+    /// <param name="announced">
+    /// The route whose start and end <see cref="INavigationStatus"/> announces, or <see langword="null"/> if the steps
+    /// announce what they navigate, or navigate nothing.
+    /// </param>
+    /// <returns>The response of the steps.</returns>
+    internal static async ValueTask<NavigationResponse> RunAsNavigationAsync(
+        this Navigator navigator,
+        HistoryMode historyMode,
+        NavigationMode mode,
+        Func<RouteNavigation, ValueTask<NavigationResponse>> steps,
+        bool supersedes = false,
+        Routing.Route? announced = null
+    )
+    {
+        var root = navigator.RootNavigator;
+        var navigation = root.ServiceProvider.GetRequiredService<IRouteUpdater>().StartNavigation(root, historyMode, mode, supersedes);
+        NavigationResponse? response = null;
+        Exception? error = null;
+        try
+        {
+            // Inside the try, so that a listener that fails does not leave the navigation open: an open navigation
+            // keeps the history and the announcements of every route after it waiting for it
+            if (announced is not null) await navigator.RaiseNavigationStarted(announced);
+            response = await LeavingClosedDialogsAsync(navigator, navigation, steps);
+            return response;
+        }
+        catch (Exception ex)
+        {
+            error = ex;
+            throw;
+        }
+        finally
+        {
+            response ??= new NavigationFailedResponse(announced ?? root.ActualRoute, navigator) { Mode = mode, Error = error };
+            // Read before the listeners of the end run: one of them can start another navigation, and the pages that it
+            // creates are not what this one showed
+            var shown = navigation.ReadShown();
+            // The listeners hear of the end after what was shown waits to be recorded
+            Func<ValueTask>? announceEnd = announced is null ? null : () => navigator.RaiseNavigationCompleted(response);
+            await navigation.CompleteAsync(response, shown, announceEnd);
+        }
+    }
+
+    /// <summary>
+    /// Goes back in the history of the window.
+    /// </summary>
+    /// <param name="navigator">Any navigator of the window.</param>
+    /// <param name="initiator">The object that starts the navigation.</param>
+    /// <param name="steps">The number of the entries to go back.</param>
+    /// <returns>The response of the navigation; a failure if there is no entry to go back to.</returns>
+    public static ValueTask<NavigationResponse> GoBackAsync([NotNull] this Navigator navigator, object initiator, int steps = 1)
+     => navigator.GoAsync(initiator, -steps);
+
+    /// <summary>
+    /// Goes forward in the history of the window.
+    /// </summary>
+    /// <param name="navigator">Any navigator of the window.</param>
+    /// <param name="initiator">The object that starts the navigation.</param>
+    /// <param name="steps">The number of the entries to go forward.</param>
+    /// <returns>The response of the navigation; a failure if there is no entry to go forward to.</returns>
+    public static ValueTask<NavigationResponse> GoForwardAsync([NotNull] this Navigator navigator, object initiator, int steps = 1)
+     => navigator.GoAsync(initiator, steps);
+
+    /// <summary>
+    /// Moves in the history of the window and shows the page of the entry that it reaches. The position moves only
+    /// after the page was shown, so a failure leaves the history where it was, and the change of the route is announced
+    /// once, after the position moved. The navigations that are still under way are given up.
+    /// </summary>
+    /// <param name="navigator">Any navigator of the window.</param>
+    /// <param name="initiator">The object that starts the navigation.</param>
+    /// <param name="delta">The number of the entries to move; negative goes back.</param>
+    /// <returns>The response of the navigation; a failure if there is no entry at the new position.</returns>
+    public static async ValueTask<NavigationResponse> GoAsync([NotNull] this Navigator navigator, object initiator, int delta)
+    {
+        var root = (navigator ?? throw new ArgumentNullException(nameof(navigator))).RootNavigator;
+        var mode = delta < 0 ? NavigationMode.Back : NavigationMode.Forward;
+        // The move starts from a history that has the pages that are shown already
+        await root.ServiceProvider.GetRequiredService<IRouteUpdater>().PublishPendingAsync(root);
+        if (delta == 0 || root.Journal.EntryAt(delta) is not { } entry)
+            return new NavigationFailedResponse(root.ActualRoute, root) { Mode = mode, Errors = ["The history has no entry to go to"] };
+
+        return await root.GoToEntryAsync(initiator, entry, mode);
+    }
+
+    /// <summary>
+    /// Shows the page of the entry and moves the position of the history to it.
+    /// </summary>
+    private static async ValueTask<NavigationResponse> GoToEntryAsync(this Navigator root, object initiator, JournalEntry entry, NavigationMode mode)
+    {
+        // The move of the position is part of the navigation, so the change of the route is announced once and after
+        // the move: whoever listens sees the entry of the page that is shown
+        return await root.RunAsNavigationAsync(HistoryMode.Skip, mode, async navigation =>
+        {
+            var response = await ShowRouteAsync(root, initiator, entry.Route, HistoryMode.Skip, mode, isAnnounced: false);
+            // A later move gave this one up, so the position is its business
+            if (navigation.IsSuperseded) return new NavigationSupersededResponse(entry.Route, root) { Mode = mode };
+
+            if (response.Success)
+            {
+                // Checked and moved in one step, so that a later move cannot start between them
+                JournalChangedEventArgs? moved = null;
+                var isFound = false;
+                if (!navigation.TryCommit(() => isFound = root.Journal.TryMoveQuietlyTo(entry.Id, out moved)))
+                    return new NavigationSupersededResponse(entry.Route, root) { Mode = mode };
+
+                root.Journal.Announce(moved);
+                // While the page of the entry was shown, the user can have closed its dialog, and the history can have
+                // dropped the entry; the page is recorded as a new one then
+                if (isFound) DialogHistory.LeaveClosedDialog(root, entry);
+                else navigation.RecordShownRoute();
+            }
+            else if (response is NavigationFailedResponse failed)
+            {
+                // The retry goes to the entry that failed, wherever the position is by then
+                response = failed with { Retry = () => root.RetryEntryAsync(initiator, entry.Id, mode) };
+            }
+
+            return response;
+        }, supersedes: true, announced: entry.Route);
+    }
+
+    private static ValueTask<NavigationResponse> RetryEntryAsync(this Navigator root, object initiator, long id, NavigationMode mode)
+     => root.Journal.Entries.FirstOrDefault(entry => entry.Id == id) is { } found
+        ? root.GoToEntryAsync(initiator, found, mode)
+        : new(new NavigationFailedResponse(root.ActualRoute, root) { Mode = mode, Errors = ["The history no longer has the entry"] });
+
+    /// <summary>
+    /// Finds the segment among the nested segments of the region of the navigator.
+    /// </summary>
+    /// <typeparam name="TSegment">The type of the segment to find.</typeparam>
+    /// <param name="navigator">The navigator whose region is searched.</param>
+    /// <param name="filter">Selects the nested segments of the type.</param>
+    /// <param name="segmentName">The name of the segment.</param>
+    /// <returns>The segment, or <see langword="null"/> if there is none.</returns>
+    public static TSegment? FindNestedSegmentToNavigateCore<TSegment>([NotNull] this Navigator navigator, Func<ImmutableArray<NameSegment>, IEnumerable<TSegment>> filter, string segmentName)
+        where TSegment : NameSegment
+    {
+        NameSegment segment = navigator.Region.Segment;
+        ImmutableArray<NameSegment> nested;
+        if (segment.DataSegment is DataSegment dataSegment)
+            nested = dataSegment.Nested;
+        else
+            nested = segment.Nested;
+
+        return filter(nested).FirstOrDefault(x => x.Name == segmentName);
+    }
+
+    /// <summary>
+    /// Finds the named segment among the nested segments of the region of the navigator.
+    /// </summary>
+    /// <param name="navigator">The navigator whose region is searched.</param>
+    /// <param name="segmentName">The name of the segment.</param>
+    /// <returns>The segment.</returns>
+    /// <exception cref="NestedSegmentMissingException">The region has no such nested segment.</exception>
+    public static NameSegment FindNestedSegmentToNavigate([NotNull] this Navigator navigator, string segmentName)
+    {
+        IEnumerable<NameSegment> OfExactType(ImmutableArray<NameSegment> segments) => segments.Where(s => s.GetType() == typeof(NameSegment));
+        var nestedSegment = FindNestedSegmentToNavigateCore(navigator, OfExactType, segmentName);
+        if (nestedSegment is not null) return nestedSegment;
+        else throw new NestedSegmentMissingException(segmentName, navigator.Region.Segment.Name);
+    }
+
+    /// <summary>
+    /// Finds the dialog segment among the nested segments of the region of the navigator or of its parents.
+    /// </summary>
+    /// <param name="navigator">The navigator whose region is searched first.</param>
+    /// <param name="segmentName">The name of the dialog segment.</param>
+    /// <returns>The segment.</returns>
+    /// <exception cref="NestedSegmentMissingException">No region has such a dialog segment.</exception>
+    public static DialogSegment FindDialogSegmentToNavigate([NotNull] this Navigator navigator, string segmentName)
+    {
+        Navigator targetNavigator = navigator.ChildNavigator ?? navigator;
+        for (Navigator? current = targetNavigator; current is not null; current = current.Parent)
+        {
+            var dialogSegment = FindNestedSegmentToNavigateCore(current, s => s.OfType<DialogSegment>(), segmentName);
+            if (dialogSegment is not null) return dialogSegment;
+        }
+
+        throw new NestedSegmentMissingException(segmentName, targetNavigator.Region.Segment.Name);
+    }
+
+    /// <summary>
+    /// Navigates to the default nested segment of the segment, and on to the defaults below it.
+    /// </summary>
+    /// <param name="navigator">The navigator that navigates the first segment.</param>
+    /// <param name="initiator">The object that starts the navigation.</param>
+    /// <param name="segment">The segment whose default nested segment is navigated.</param>
+    /// <returns>The response of the navigation.</returns>
+    public static async ValueTask<NavigationResponse> NavigateDefaultAsync([NotNull] this Navigator navigator, object initiator, RouteSegment segment)
+    {
+        var defaultSegment = segment.Nested.SingleOrDefault(x => x.IsDefault);
+        if (defaultSegment is not null)
+        {
+            var route = defaultSegment.BuildDefaultRoute(navigator.ServiceProvider);
+            return await navigator.NavigateRouteAsync(initiator, route);
+        }
+        else
+        {
+            return new NoDefaultSegmentNavigationResponse(navigator.Route, navigator);
+        }
+    }
+
+    /// <summary>
+    /// Navigates to a nested segment of the region inside the content of the navigator.
+    /// </summary>
+    /// <param name="navigator">The navigator whose child region is used.</param>
+    /// <param name="initiator">The object that starts the navigation.</param>
+    /// <param name="segmentName">The name of the segment.</param>
+    /// <param name="data">The data of the segment.</param>
+    /// <returns>The response of the navigation.</returns>
+    public static ValueTask<NavigationResponse> NavigateNestedSegmentAsync([NotNull] this Navigator navigator, object initiator, string segmentName, object? data = null)
+    {
+        var childNavigator = navigator.RequireChildNavigator();
+        var nestedSegment = childNavigator.FindNestedSegmentToNavigate(segmentName);
+        var route = nestedSegment.BuildDefaultRoute(navigator.ServiceProvider, data);
+        return childNavigator.NavigateRouteAsync(initiator, route);
+    }
+
+    /// <summary>
+    /// Navigates to a nested segment of the region of the navigator.
+    /// </summary>
+    /// <param name="navigator">The navigator whose region is used.</param>
+    /// <param name="initiator">The object that starts the navigation.</param>
+    /// <param name="segmentName">The name of the segment.</param>
+    /// <param name="data">The data of the segment.</param>
+    /// <returns>The response of the navigation.</returns>
+    public static ValueTask<NavigationResponse> NavigateLocalSegmentAsync([NotNull] this Navigator navigator, object initiator, string segmentName, object? data = null)
+    {
+        var nestedSegment = navigator.FindNestedSegmentToNavigate(segmentName);
+        return navigator.NavigateLocalSegmentAsync(initiator, nestedSegment, data);
+    }
+
+    /// <summary>
+    /// Navigates to a nested segment of the region of the navigator.
+    /// </summary>
+    /// <param name="navigator">The navigator whose region is used.</param>
+    /// <param name="initiator">The object that starts the navigation.</param>
+    /// <param name="segment">The segment.</param>
+    /// <param name="data">The data of the segment.</param>
+    /// <returns>The response of the navigation.</returns>
+    public static ValueTask<NavigationResponse> NavigateLocalSegmentAsync([NotNull] this Navigator navigator, object initiator, NameSegment segment, object? data = null)
+    {
+        var route = segment.BuildDefaultRoute(navigator.ServiceProvider, data);
+        return navigator.NavigateRouteAsync(initiator, route);
+    }
+
+    /// <summary>
+    /// Navigates to the segment of the item that the user selected, and to the default pages below it when the region
+    /// inside the item shows no page.
+    /// </summary>
+    /// <remarks>
+    /// The item is navigated alone first: an item that was selected before can still have its region with the pages
+    /// that the user left there, and these stay.
+    /// </remarks>
+    /// <param name="selector">The navigator of the selector.</param>
+    /// <param name="initiator">The object that starts the navigation.</param>
+    /// <param name="segment">The segment of the item.</param>
+    /// <returns>The response of the navigation, which is one for the item and the pages below it.</returns>
+    internal static ValueTask<NavigationResponse> NavigateSelectedAsync(this Navigator selector, object initiator, NameSegment segment)
+    {
+        const HistoryMode historyMode = HistoryMode.Push;
+        const NavigationMode mode = NavigationMode.New;
+        var item = Routing.Route.Empty.Add(segment);
+        return selector.RunAsNavigationAsync(historyMode, mode, async navigation =>
+        {
+            var response = await NavigateSegmentsAsync(navigation, selector, initiator, item, historyMode, mode);
+            if (!response.Success
+                || selector.ChildNavigator is not { } content
+                || (selector.Route.IsPrefixOf(content.Route) && content.Route.Segments.Length > selector.Route.Segments.Length)
+                || DefaultPagesBelow(segment, selector) is not { } defaultPages)
+                return response;
+
+            return await NavigateSegmentsAsync(navigation, content, initiator, defaultPages, historyMode, mode);
+        }, announced: item);
+    }
+
+    /// <summary>
+    /// Gets the route of the default pages below the segment, relative to its region, or <see langword="null"/> if it
+    /// has none or one of them needs data that the route of the navigator does not have.
+    /// </summary>
+    private static Routing.Route? DefaultPagesBelow(NameSegment segment, Navigator navigator)
+    {
+        // The pages below a value are not shown without it, and an item is selected without one
+        if (segment.HasData) return null;
+
+        var steps = new List<RouteSegmentInstance>();
+        var (data, missing) = NameSegment.AppendDefaultSegments(
+            segment, parent => parent.Nested.FirstOrDefault(s => s.IsDefault), navigator.ServiceProvider, steps, navigator.Route.Data
+        );
+        return missing is not null || steps.Count == 0 ? null : new Routing.Route(steps.ToImmutableArray(), data);
+    }
+
+    /// <summary>
+    /// Navigates to a dialog.
+    /// </summary>
+    /// <param name="navigator">The navigator that the dialog is requested through.</param>
+    /// <param name="initiator">The object that starts the navigation.</param>
+    /// <param name="segmentName">The name of the dialog segment.</param>
+    /// <param name="data">The data of the dialog.</param>
+    /// <returns>The response of the navigation.</returns>
+    public static ValueTask<NavigationResponse> NavigateDialogSegmentAsync([NotNull] this Navigator navigator, object initiator, string segmentName, object? data = default)
+    {
+        var dialogSegment = navigator.FindDialogSegmentToNavigate(segmentName);
+        var route = dialogSegment.BuildDefaultRoute(navigator.ServiceProvider, data);
+        return navigator.NavigateRouteAsync(initiator, route);
+    }
+}

@@ -7,10 +7,22 @@ using Microsoft.Extensions.DependencyInjection;
 
 public static class FrameworkElementExtensions
 {
+    /// <summary>
+    /// Marks the control as the element of the root region of the scope.
+    /// </summary>
+    /// <param name="control">The control that the scope was created for.</param>
+    /// <param name="scope">The scope of the root region.</param>
+    /// <returns>The scope.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="scope"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// The region of the scope shows its content in another control, which its navigator keeps using.
+    /// </exception>
     public static IServiceScope AttachRootNavigationRegion([NotNull] this Control control, NavigationScope scope)
     {
         scope = scope ?? throw new ArgumentNullException(nameof(scope));
-        control.SetNavigationRegion(new(scope) { Target = control });
+        if (scope.Region.Target is { } target && !ReferenceEquals(target, control))
+            throw new ArgumentException("The scope was created for another control.", nameof(control));
+        control.SetNavigationRegion(scope.Region);
         return scope;
     }
 

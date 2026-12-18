@@ -1,0 +1,623 @@
+namespace Ecierge.Uno.Navigation.Tests;
+
+using Ecierge.Uno.Navigation;
+using Ecierge.Uno.Navigation.Tests.Doubles;
+
+using Microsoft.Extensions.DependencyInjection;
+
+/// <summary>
+/// Dialogs and the history. By default an open dialog is an entry of the history, so going back closes it; with
+/// <see cref="NavigationOptions.DialogsInHistory"/> off the history holds the page below the dialog.
+/// </summary>
+[TestClass, UnitTestCategory, NavigationTestCategory]
+public class NavigationDialogTests
+{
+    private static string[] Paths(NavigationTestHost host) => host.Root.Journal.Entries.Select(e => e.Path).ToArray();
+
+    private static FakeDialogNavigator Dialog(NavigationTestHost host)
+    {
+        Navigator? current = host.Root;
+        while (current is not null and not FakeDialogNavigator) current = current.ChildNavigator;
+        var dialog = current as FakeDialogNavigator;
+        Assert.IsNotNull(dialog, "Expected a dialog over the page.");
+        return dialog;
+    }
+
+    /// <summary>Opens the menu of building b1 and then the dialog AddAsset over it.</summary>
+    private static async Task<(NavigationTestHost Host, FakeNavigator Layout)> OpenMenuWithDialog(bool dialogsInHistory)
+    {
+        var host = TestRoutes.CreateHost(
+            new BuildingServer(),
+            configureOptions: options => options with { DialogsInHistory = dialogsInHistory });
+        await host.Root.NavigateRouteAsync(typeof(NavigationDialogTests), "Building/b1/Menu");
+        var layout = (FakeNavigator)host.Root.ChildNavigator!;
+        var response = await layout.NavigateRouteAsync(typeof(NavigationDialogTests), "!AddAsset");
+        Assert.IsTrue(response.Success, "Expected the dialog to open.");
+        return (host, layout);
+    }
+
+    /// <summary>
+    /// Registers the page Login with the dialogs Confirm and Edit, which has a page Name inside, and the page Other.
+    /// </summary>
+    private static void RegisterPageWithDialogs(IViewRegistryBuilder views, INavigationDataRegistryBuilder data, IRouteRegistryBuilder routes)
+    {
+        views.Register(new ViewMap<PageView>());
+        routes.Register((v, _) => [
+            new NameSegment(
+                "Login",
+                v[typeof(PageView)],
+                nested: [
+                    new DialogSegment("Confirm", v[typeof(PageView)]),
+                    new DialogSegment("Edit", v[typeof(PageView)], nested: [new NameSegment("Name", v[typeof(PageView)])])
+                ]),
+            new NameSegment("Other", v[typeof(PageView)])
+        ]);
+    }
+
+    [TestMethod]
+    public async Task Closing_a_dialog_must_not_move_back_to_a_page_whose_name_differs_only_in_case()
+    {
+        using var host = NavigationTestHost.Create((views, _, routes) =>
+        {
+            views.Register(new ViewMap<PageView>());
+            routes.Register((v, _) => [
+                new NameSegment("login", v[typeof(PageView)]),
+                new NameSegment("Login", v[typeof(PageView)], nested: [new DialogSegment("Confirm", v[typeof(PageView)])])
+            ]);
+        });
+        await host.Root.NavigateRouteAsync(this, "login");
+        await host.Root.NavigateRouteAsync(this, "Login/!Confirm");
+
+        Dialog(host).CloseByUser();
+
+        Assert.AreSequenceEqual(new[] { "login", "Login", "Login/!Confirm" }, Paths(host), "Expected the page under the dialog to have an entry of its own, which is not the page before it.");
+        Assert.AreEqual(1, host.Root.Journal.CurrentIndex, "Expected the page under the dialog to be current.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_must_be_an_entry_of_the_history_by_default()
+    {
+        var (host, _) = await OpenMenuWithDialog(true);
+        using var _ = host;
+
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu", "Building/b1/Menu/!AddAsset" }, Paths(host), "Expected the open dialog to be a step of the history.");
+        Assert.IsTrue(Dialog(host).IsOpen, "Expected the dialog to be open.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_must_close_a_dialog_that_is_an_entry_and_keep_the_page_below()
+    {
+        var (host, layout) = await OpenMenuWithDialog(true);
+        using var _ = host;
+        var dialog = Dialog(host);
+        var pagesBefore = layout.Requests.Count;
+
+        var response = await layout.GoBackAsync(this);
+
+        Assert.IsTrue(response.Success, "Expected going back to succeed.");
+        Assert.AreEqual(1, dialog.CloseCount, "Expected the dialog to be closed once.");
+        Assert.HasCount(pagesBefore, layout.Requests, "Expected the page below the dialog, which is right, not to be created again.");
+        Assert.AreEqual(0, host.Root.Journal.CurrentIndex, "Expected the position to move to the page.");
+        Assert.AreSame(layout, host.Root.LeafNavigator, "Expected the page to be the innermost region again.");
+    }
+
+    [TestMethod]
+    [DataRow(false, DisplayName = "going back")]
+    [DataRow(true, DisplayName = "going to a route of another page")]
+    public async Task A_dialog_that_refuses_to_close_must_stay_with_its_page_and_its_entry(bool isToAnotherPage)
+    {
+        var (host, layout) = await OpenMenuWithDialog(true);
+        using var _ = host;
+        var dialog = Dialog(host);
+        dialog.RefusesToClose = true;
+        var paths = Paths(host);
+        var pagesBefore = layout.Requests.Count;
+
+        var response = isToAnotherPage
+            ? await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Building/b1/Assets"))
+            : await host.Root.GoBackAsync(this);
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the navigation not to happen.");
+        Assert.AreEqual("The dialog 'AddAsset' did not close", Assert.ContainsSingle(failed.Errors!), "Expected the reason.");
+        Assert.AreSame(dialog, host.Root.LeafNavigator, "Expected the dialog to stay over its page.");
+        Assert.HasCount(pagesBefore, layout.Requests, "Expected the page below the dialog to stay.");
+        Assert.AreSequenceEqual(paths, Paths(host), "Expected the history not to change.");
+        Assert.AreEqual(1, host.Root.Journal.CurrentIndex, "Expected the entry of the dialog to stay the current one.");
+    }
+
+    [TestMethod]
+    [DataRow(null, DisplayName = "going back")]
+    [DataRow("Building/b1/Assets", DisplayName = "going to a route of another page")]
+    public async Task A_navigation_from_another_thread_must_close_the_dialog_on_the_thread_of_the_user_interface(string? route)
+    {
+        var (host, _) = await OpenMenuWithDialog(true);
+        using var _ = host;
+        var dialog = Dialog(host);
+        host.Services.GetRequiredService<ImmediateDispatcher>().HasThreadAccess = false;
+
+        var response = route is null
+            ? await host.Root.GoBackAsync(this)
+            : await host.Root.NavigateToAsync(this, host.Root.ParseRoute(route));
+
+        Assert.IsTrue(response.Success, "Expected the page to be shown.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog to be closed.");
+    }
+
+    [TestMethod]
+    [DataRow(true, "/Login", "Login", DisplayName = "a text route from the root")]
+    [DataRow(false, "Assets", "Building/b1/Assets", DisplayName = "a text route of the region of the page")]
+    public async Task A_route_to_another_page_must_close_the_dialog_over_the_page(bool fromRoot, string route, string shown)
+    {
+        var (host, layout) = await OpenMenuWithDialog(true);
+        using var _ = host;
+        var dialog = Dialog(host);
+
+        var response = await (fromRoot ? host.Root : layout).NavigateRouteAsync(this, route);
+
+        Assert.IsTrue(response.Success, "Expected the page to open.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog not to stay over another page.");
+        Assert.AreEqual(shown, host.Root.ActualRoute.ToPath(), "Expected the page without the dialog.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu", "Building/b1/Menu/!AddAsset", shown }, Paths(host), "Expected the new page after the dialog.");
+    }
+
+    [TestMethod]
+    public async Task A_route_that_fails_after_it_closed_a_dialog_must_not_leave_the_history_at_the_dialog()
+    {
+        var server = new BuildingServer();
+        using var host = TestRoutes.CreateHost(server);
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu/!AddAsset");
+        var dialog = Dialog(host);
+        server.IsDown = true;
+
+        var response = await host.Root.NavigateRouteAsync(this, "/Building/b2/Menu");
+
+        Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the menu not to open without its building.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog to be closed, as its page is replaced.");
+        Assert.AreEqual("Building/b2", host.Root.Journal.Current!.Path, "Expected the entry of the page that is shown.");
+    }
+
+    [TestMethod]
+    public async Task A_route_must_not_replace_the_page_below_a_dialog_that_refuses_to_close()
+    {
+        var (host, layout) = await OpenMenuWithDialog(true);
+        using var _ = host;
+        var dialog = Dialog(host);
+        dialog.RefusesToClose = true;
+        var paths = Paths(host);
+
+        var response = await host.Root.NavigateRouteAsync(this, "/Login");
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the navigation not to happen.");
+        Assert.AreEqual("The dialog 'AddAsset' did not close", Assert.ContainsSingle(failed.Errors!), "Expected the reason.");
+        Assert.AreSame(dialog, host.Root.LeafNavigator, "Expected the dialog to stay over its page.");
+        Assert.AreSame(layout, host.Root.ChildNavigator, "Expected the pages below the root to stay.");
+        Assert.AreSequenceEqual(paths, Paths(host), "Expected the history not to change.");
+    }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "going to a whole route")]
+    [DataRow(false, DisplayName = "navigating the region of the page")]
+    public async Task A_superseded_navigation_that_waits_for_the_user_interface_thread_must_not_close_the_dialog(bool isWholeRoute)
+    {
+        using var host = NavigationTestHost.Create(RegisterPageWithDialogs);
+        // Only the dialog Edit has a region, as a page with dialogs only has none
+        host.Plan.ChildNavigatorType = segment => segment.Name == "Edit" ? typeof(FakeNavigator) : null;
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Login/!Edit");
+        var dialog = Dialog(host);
+        await dialog.ChildNavigator!.NavigateRouteAsync(this, "Name");
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        var queue = new TaskCompletionSource();
+        void HoldClosing(object? sender, Routing.Route route)
+        {
+            host.Status.NavigationStarted -= HoldClosing;
+            // The next call that waits for the thread of the user interface closes the dialog
+            dispatcher.HoldNextAction = queue.Task;
+        }
+
+        host.Status.NavigationStarted += HoldClosing;
+        dispatcher.HasThreadAccess = false;
+        var leaving = (isWholeRoute
+            ? host.Root.NavigateToAsync(this, host.Root.ParseRoute("Other"))
+            : host.Root.NavigateRouteAsync(this, "Other")).AsTask();
+        dispatcher.HasThreadAccess = true;
+
+        var back = await host.Root.GoBackAsync(this);
+        queue.SetResult();
+        var response = await leaving;
+
+        Assert.IsTrue(back.Success, "Expected the later move to stay in the dialog.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the earlier navigation to be given up.");
+        Assert.IsTrue(dialog.IsOpen, "Expected the dialog that the later move keeps to stay open.");
+        Assert.AreEqual("Login/!Edit", host.Root.ActualRoute.ToPath(), "Expected the page of the later move.");
+        Assert.AreEqual("Login/!Edit", host.Root.Journal.Current!.Path, "Expected the entry of the page that is shown.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_over_a_dialog_must_announce_the_change_once_with_the_position_already_moved()
+    {
+        var (host, layout) = await OpenMenuWithDialog(true);
+        using var _ = host;
+        var seen = new List<string?>();
+        host.Services.GetRequiredService<IRouteNotifier>().RouteChanged += (s, e) => seen.Add(host.Root.Journal.Current?.Path);
+
+        await layout.GoBackAsync(this);
+
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu" }, seen, "Expected one announcement, although only the dialog closed, and the entry of the page to be current by then.");
+    }
+
+    [TestMethod]
+    public async Task NavigateToAsync_must_announce_a_route_that_only_closes_a_dialog()
+    {
+        var (host, _) = await OpenMenuWithDialog(true);
+        using var _ = host;
+        var announced = new List<string>();
+        host.Services.GetRequiredService<IRouteNotifier>().RouteChanged += (s, e) => announced.Add(host.Root.ActualRoute.ToPath());
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Building/b1/Menu"));
+
+        Assert.IsTrue(response.Success, "Expected the dialog to close.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu" }, announced, "Expected one announcement, which finds the page and not the dialog.");
+    }
+
+    [TestMethod]
+    public async Task Going_forward_must_open_the_dialog_again()
+    {
+        var (host, layout) = await OpenMenuWithDialog(true);
+        using var _ = host;
+        await layout.GoBackAsync(this);
+
+        var response = await layout.GoForwardAsync(this);
+
+        Assert.IsTrue(response.Success, "Expected the dialog to open again.");
+        Assert.IsTrue(Dialog(host).IsOpen, "Expected a dialog over the page.");
+        Assert.AreEqual(1, host.Root.Journal.CurrentIndex, "Expected the position of the dialog entry.");
+    }
+
+    [TestMethod]
+    public async Task Going_forward_must_open_a_dialog_without_a_data_segment_with_the_data_that_it_was_opened_with()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var layout = (FakeNavigator)host.Root.ChildNavigator!;
+        await layout.NavigateRouteAsync(this, "!AddAsset", NavigationData.Empty.SetItem("Note", "Boiler"));
+        await host.Root.GoBackAsync(this);
+
+        var response = await host.Root.GoForwardAsync(this);
+
+        Assert.IsTrue(response.Success, "Expected the dialog to open again.");
+        Assert.IsTrue(host.Root.ActualRoute.Data.TryGetValue("Note", out var note), "Expected the route of the dialog to have the data that the dialog was opened with.");
+        Assert.AreEqual("Boiler", note, "Expected the value that the dialog was opened with.");
+    }
+
+    [TestMethod]
+    public async Task Closing_the_dialog_with_its_own_buttons_must_move_the_history_back()
+    {
+        var (host, _) = await OpenMenuWithDialog(true);
+        using var _ = host;
+
+        Dialog(host).CloseByUser();
+
+        Assert.AreEqual("Building/b1/Menu", host.Root.Journal.Current!.Path, "Expected the page below the dialog to be the current entry.");
+        Assert.IsTrue(host.Root.Journal.CanGoForward, "Expected the dialog to be available through Forward.");
+    }
+
+    [TestMethod]
+    [DataRow(HistoryMode.Push, "Login,Building/b1/Menu,Building/b1/Menu/!AddAsset", DisplayName = "added")]
+    [DataRow(HistoryMode.Replace, "Building/b1/Menu,Building/b1/Menu/!AddAsset", DisplayName = "in place of the current entry")]
+    [DataRow(HistoryMode.Reset, "Building/b1/Menu,Building/b1/Menu/!AddAsset", DisplayName = "in a cleared history")]
+    public async Task A_dialog_that_is_opened_with_its_page_must_have_the_entry_of_the_page_before_its_own(HistoryMode mode, string expected)
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        await host.Root.NavigateRouteAsync(this, "Login");
+
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu/!AddAsset", historyMode: mode);
+
+        Assert.AreSequenceEqual(expected.Split(','), Paths(host), "Expected the same entries as when the dialog is opened over its page.");
+        Assert.IsFalse(host.Root.Journal.CanGoForward, "Expected the dialog to be the current entry.");
+    }
+
+    [TestMethod]
+    public async Task Closing_a_dialog_that_was_opened_with_its_page_must_move_the_history_back_to_the_page()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        await host.Root.NavigateRouteAsync(this, "Login");
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu/!AddAsset");
+
+        Dialog(host).CloseByUser();
+
+        Assert.AreEqual("Building/b1/Menu", host.Root.Journal.Current!.Path, "Expected the page that is left to be the current entry.");
+        Assert.IsTrue(host.Root.Journal.CanGoForward, "Expected the dialog to be available through Forward, as when it was opened over the page.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_from_a_dialog_that_was_opened_with_its_page_must_only_close_the_dialog()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        await host.Root.NavigateRouteAsync(this, "Login");
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu/!AddAsset");
+        var dialog = Dialog(host);
+
+        var response = await host.Root.GoBackAsync(this);
+
+        Assert.IsTrue(response.Success, "Expected going back to succeed.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog to be closed.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page of the dialog, not the page before both.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_takes_the_place_of_another_must_not_repeat_the_entry_of_the_page()
+    {
+        using var host = NavigationTestHost.Create(RegisterPageWithDialogs);
+        await host.Root.NavigateRouteAsync(this, "Login/!Confirm");
+
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Login/!Edit"), HistoryMode.Replace);
+
+        Assert.AreSequenceEqual(new[] { "Login", "Login/!Edit" }, Paths(host), "Expected the page once, before the dialog that is open.");
+    }
+
+    [TestMethod]
+    public async Task Closing_a_dialog_after_its_page_changed_must_move_the_history_back_to_the_page_below_it()
+    {
+        using var host = NavigationTestHost.Create(RegisterPageWithDialogs);
+        await host.Root.NavigateRouteAsync(this, "Login/!Edit");
+        host.Root.Journal.RecordShown(host.Root.ParseRoute("Login/!Edit/Name"), HistoryMode.Push);
+        var pathsWithTheDialog = Paths(host);
+
+        Dialog(host).CloseByUser();
+
+        Assert.AreSequenceEqual(new[] { "Login", "Login/!Edit", "Login/!Edit/Name" }, pathsWithTheDialog, "Expected no entry of the page between the pages of one dialog, which hides it all the time.");
+        Assert.AreEqual(0, host.Root.Journal.CurrentIndex, "Expected the page that is shown to be current.");
+    }
+
+    [TestMethod]
+    public async Task Closing_a_dialog_whose_page_the_history_dropped_must_show_the_page_in_the_entry_of_the_dialog()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer(), configureOptions: options => options with { JournalCapacity = 1 });
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu/!AddAsset");
+
+        Dialog(host).CloseByUser();
+
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu" }, Paths(host), "Expected the only entry not to keep the dialog that is closed.");
+        Assert.AreEqual(0, host.Root.Journal.CurrentIndex, "Expected the position to stay.");
+    }
+
+    [TestMethod]
+    public async Task Closing_a_dialog_while_its_opening_waits_to_be_recorded_must_move_the_history_back()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        var queue = new TaskCompletionSource();
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        host.Services.GetRequiredService<ImmediateDispatcher>().HoldNextAction = queue.Task;
+        var opening = host.Root.ChildNavigator!.NavigateRouteAsync(this, "!AddAsset").AsTask();
+
+        Dialog(host).CloseByUser();
+        queue.SetResult();
+        await opening;
+
+        Assert.AreEqual("Building/b1/Menu", host.Root.Journal.Current!.Path, "Expected the closed dialog not to become the current entry afterwards.");
+        Assert.IsTrue(host.Root.Journal.CanGoForward, "Expected the dialog to be available through Forward.");
+    }
+
+    [TestMethod]
+    public async Task A_page_inside_a_dialog_must_be_shown_in_the_region_of_the_dialog()
+    {
+        using var host = NavigationTestHost.Create(RegisterPageWithDialogs);
+
+        var response = await host.Root.NavigateRouteAsync(this, "Login/!Edit/Name");
+
+        Assert.IsTrue(response.Success, "Expected the region inside the dialog to show the page.");
+        Assert.AreSame(Dialog(host), host.Root.LeafNavigator.Parent, "Expected the page in the region right inside the dialog.");
+        Assert.AreSequenceEqual(new[] { "Login", "Login/!Edit/Name" }, Paths(host), "Expected the dialog with its page after the page below it.");
+    }
+
+    [TestMethod]
+    public async Task A_page_inside_a_dialog_must_not_replace_the_page_below_the_dialog()
+    {
+        using var host = NavigationTestHost.Create((views, _, routes) =>
+        {
+            views.Register(new ViewMap<PageView>());
+            routes.Register((v, _) => [
+                new NameSegment(
+                    "Layout",
+                    v[typeof(PageView)],
+                    nested: [
+                        new NameSegment("Home", v[typeof(PageView)], nested: [new NameSegment("Tab", v[typeof(PageView)])]),
+                        new DialogSegment("Edit", v[typeof(PageView)], nested: [new NameSegment("Name", v[typeof(PageView)])])
+                    ])
+            ]);
+        });
+        await host.Root.NavigateRouteAsync(this, "Layout/Home");
+        var layout = host.Root.ChildNavigator!;
+        var home = (FakeNavigator)layout.ChildNavigator!;
+
+        // The dialog is requested through the region of the layout and shown over the region inside the home page
+        var response = await layout.NavigateRouteAsync(this, "!Edit/Name");
+
+        Assert.IsTrue(response.Success, "Expected the region inside the dialog to show the page.");
+        Assert.IsEmpty(home.Requests, "Expected the region below the dialog to stay as it is.");
+        Assert.AreEqual("Layout/Home/!Edit/Name", host.Root.ActualRoute.ToPath(), "Expected the page inside the dialog over the home page.");
+    }
+
+    [TestMethod]
+    [DataRow(0, DisplayName = "requested through the root")]
+    [DataRow(1, DisplayName = "requested through the region of the layout")]
+    [DataRow(2, DisplayName = "requested through the region of the page")]
+    public async Task Retry_of_a_dialog_that_is_declared_above_its_page_must_show_the_page_below_it_again(int depth)
+    {
+        using var host = NavigationTestHost.Create((views, _, routes) =>
+        {
+            views.Register(new ViewMap<PageView>());
+            routes.Register((v, _) => [
+                new NameSegment(
+                    "Layout",
+                    v[typeof(PageView)],
+                    nested: [
+                        new NameSegment("Home", v[typeof(PageView)], nested: [new NameSegment("Tab", v[typeof(PageView)])]),
+                        new NameSegment("Other", v[typeof(PageView)]),
+                        new DialogSegment("Edit", v[typeof(PageView)], nested: [new NameSegment("Name", v[typeof(PageView)])])
+                    ])
+            ]);
+        });
+        await host.Root.NavigateRouteAsync(this, "Layout/Home/Tab");
+        Navigator requester = host.Root;
+        for (var i = 0; i < depth; i++) requester = requester.RequireChildNavigator();
+        host.Plan.Intercept = (_, request) => request.NameSegment.Name == "Name" ? new NavigationResult("The page cannot be shown") : null;
+        var opened = await requester.NavigateRouteAsync(this, "!Edit/Name");
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(opened, "Expected the page inside the dialog to fail.");
+        Assert.AreEqual("Layout/Home/Tab/!Edit/Name", failed.Route.ToPath(), "Expected the route from the root to the page that failed.");
+        host.Plan.Intercept = null;
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Layout/Other"));
+
+        var response = await failed.Retry!();
+
+        Assert.AreEqual("Layout/Home/Tab/!Edit/Name", failed.RequestedRoute!.ToPath(), "Expected the requested route to start with the page below the dialog.");
+        Assert.IsTrue(response.Success, "Expected the retry to open the page and the dialog.");
+        Assert.AreEqual("Layout/Home/Tab/!Edit/Name", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page that it was requested over.");
+    }
+
+    [TestMethod]
+    [DataRow(false, DisplayName = "and is shown")]
+    [DataRow(true, DisplayName = "and fails")]
+    public async Task Closing_a_dialog_while_the_page_inside_it_loads_must_leave_the_page_below_it(bool fails)
+    {
+        using var host = NavigationTestHost.Create(RegisterPageWithDialogs);
+        var creation = new TaskCompletionSource();
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == "Name" ? creation.Task : null;
+        var opening = host.Root.NavigateRouteAsync(this, "Login/!Edit/Name").AsTask();
+
+        Dialog(host).CloseByUser();
+        if (fails) creation.SetException(new InvalidOperationException("The view is gone."));
+        else creation.SetResult();
+        var response = await opening;
+
+        Assert.IsTrue(response.Success, "Expected no failure, because the user closed the dialog.");
+        Assert.AreSequenceEqual(new[] { "Login" }, Paths(host), "Expected the page that is shown, and no entry of the closed dialog.");
+    }
+
+    [TestMethod]
+    public async Task Closing_a_dialog_as_soon_as_it_is_shown_must_not_be_a_failure()
+    {
+        using var host = NavigationTestHost.Create(RegisterPageWithDialogs);
+        var regionOf = host.Plan.ChildNavigatorType;
+        host.Plan.ChildNavigatorType = segment =>
+        {
+            // The dialog has loaded, and the navigation has not gone on yet
+            if (segment.Name == "Edit") Dialog(host).CloseByUser();
+            return regionOf(segment);
+        };
+
+        var response = await host.Root.NavigateRouteAsync(this, "Login/!Edit/Name");
+
+        Assert.IsTrue(response.Success, "Expected no failure, because the user closed the dialog.");
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the page below the dialog.");
+        Assert.AreSequenceEqual(new[] { "Login" }, Paths(host), "Expected the page that is shown, and no entry of the closed dialog.");
+    }
+
+    [TestMethod]
+    public async Task Closing_a_dialog_that_forward_opens_while_the_page_inside_it_loads_must_move_the_history_back()
+    {
+        using var host = NavigationTestHost.Create(RegisterPageWithDialogs);
+        await host.Root.NavigateRouteAsync(this, "Login/!Edit/Name");
+        await host.Root.GoBackAsync(this);
+        var creation = new TaskCompletionSource();
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == "Name" ? creation.Task : null;
+        var forward = host.Root.GoForwardAsync(this).AsTask();
+
+        Dialog(host).CloseByUser();
+        creation.SetResult();
+        await forward;
+
+        Assert.AreEqual("Login", host.Root.Journal.Current!.Path, "Expected the page that is shown to be current, and not the closed dialog.");
+        Assert.IsTrue(host.Root.Journal.CanGoForward, "Expected the dialog to be available through Forward.");
+    }
+
+    [TestMethod]
+    public async Task Closing_the_dialog_after_the_history_moved_on_must_not_move_it_back()
+    {
+        var (host, _) = await OpenMenuWithDialog(true);
+        using var _ = host;
+        var dialog = Dialog(host);
+        host.Root.Journal.Record(host.Root.ParseRoute("Login"), HistoryMode.Push);
+
+        dialog.CloseByUser();
+
+        Assert.AreEqual("Login", host.Root.Journal.Current!.Path, "Expected a dialog that is not the current entry to leave the position alone.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_must_not_be_an_entry_when_the_option_is_off()
+    {
+        var (host, _) = await OpenMenuWithDialog(false);
+        using var _ = host;
+
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu" }, Paths(host), "Expected the history to hold the page below the dialog.");
+        Assert.IsTrue(Dialog(host).IsOpen, "Expected the dialog to be open all the same.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_with_a_dialog_that_is_not_an_entry_must_close_it_and_show_the_previous_page()
+    {
+        var (host, layout) = await OpenMenuWithDialog(false);
+        using var _ = host;
+        await layout.NavigateRouteAsync(this, "/Login");
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Assets");
+        var layout2 = (FakeNavigator)host.Root.ChildNavigator!;
+        await layout2.NavigateRouteAsync(this, "!AddAsset");
+        var dialog = Dialog(host);
+
+        var response = await layout2.GoBackAsync(this);
+
+        Assert.IsTrue(response.Success, "Expected going back to succeed.");
+        Assert.AreEqual(1, dialog.CloseCount, "Expected the dialog to be closed, as its page is replaced.");
+        Assert.AreEqual("Login", host.Root.Journal.Current!.Path, "Expected the page before the page below the dialog.");
+    }
+
+    [TestMethod]
+    public async Task Closing_a_dialog_that_is_not_an_entry_must_leave_the_history_alone()
+    {
+        var (host, _) = await OpenMenuWithDialog(false);
+        using var _ = host;
+
+        Dialog(host).CloseByUser();
+
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu" }, Paths(host), "Expected the history not to change.");
+        Assert.AreEqual(0, host.Root.Journal.CurrentIndex, "Expected the position not to move.");
+    }
+
+    [TestMethod]
+    public async Task A_route_text_with_a_dialog_must_open_the_dialog_over_the_page()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+
+        var response = await host.Root.NavigateRouteAsync(this, "Building/b1/Menu/!AddAsset");
+
+        Assert.IsTrue(response.Success, "Expected the page and the dialog to open.");
+        Assert.IsTrue(Dialog(host).IsOpen, "Expected the dialog over the page.");
+        Assert.AreEqual("Building/b1/Menu/!AddAsset", host.Root.Journal.Current!.Path, "Expected the dialog to be in the location.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_does_not_exist_must_not_be_found()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+
+        Assert.IsFalse(host.Root.TryParseRoute("Building/b1/Menu/!Unknown", null, out _), "Expected a dialog of no region to be refused.");
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Closing_a_dialog_with_its_own_buttons_must_announce_the_page_once(bool dialogsInHistory)
+    {
+        var (host, _) = await OpenMenuWithDialog(dialogsInHistory);
+        using var _ = host;
+        var seen = new List<string>();
+        host.Services.GetRequiredService<IRouteNotifier>().RouteChanged += (s, e) => seen.Add($"{host.Root.ActualRoute.ToPath()} {host.Root.Journal.Current?.Path}");
+
+        Dialog(host).CloseByUser();
+
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu Building/b1/Menu" }, seen, "Expected one announcement, with the page shown and current in the history.");
+    }
+}
