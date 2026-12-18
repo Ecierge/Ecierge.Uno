@@ -164,6 +164,26 @@ public sealed class GroupedComboBoxLookupTests
         Assert.AreEqual("West", page.DisplayedText());
     }
 
+    [TestMethod]
+    public async Task Text_of_a_closed_box_must_follow_the_selected_item_that_is_renamed()
+    {
+        var room = new Room("Hall", notifies: true);
+        List<Room> rooms = [room];
+        var page = await GroupedComboBoxPage.LoadAsync(configure: box =>
+        {
+            box.ItemsSource = rooms;
+            box.DisplayMemberPath = nameof(Room.Name);
+        });
+        page.Box.SelectedItem = room;
+        await UIHelper.WaitForIdle();
+        Assert.AreEqual("Hall", page.DisplayedText());
+
+        room.Name = "Lobby";
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual("Lobby", page.DisplayedText());
+    }
+
     private static Task<GroupedComboBoxPage> LoadByBuildingAsync(bool isEditable = true) =>
         GroupedComboBoxPage.LoadAsync(isEditable, configure: box => box.DisplayMemberPath = nameof(Floor.Building));
 

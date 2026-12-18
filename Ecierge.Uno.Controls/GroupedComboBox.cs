@@ -106,6 +106,11 @@ public partial class GroupedComboBox : ListViewBase
     /// </summary>
     private readonly List<INotifyPropertyChanged> watchedItems = [];
 
+    /// <summary>
+    /// The selected item while the box watches the changes of its properties.
+    /// </summary>
+    private INotifyPropertyChanged? watchedSelection;
+
     private readonly BindingEvaluator bindingEvaluator = new();
 
 #if HAS_UNO
@@ -325,7 +330,9 @@ public partial class GroupedComboBox : ListViewBase
             IsDropDownOpen = false;
             // The items can live longer than the box
             ForgetTexts();
+            WatchSelection(null);
         };
+        Loaded += (_, _) => UpdateDisplay(keepText: true);
         Items.VectorChanged += (_, _) => ForgetTexts();
 #if HAS_UNO
         // Uno reports no change of Items when the items of a group change, so the box observes the groups itself
@@ -413,6 +420,7 @@ public partial class GroupedComboBox : ListViewBase
     private void UpdateDisplay(bool keepText)
     {
         var content = ContentOf(SelectedItem);
+        WatchSelection(IsLoaded ? content : null);
         var text = GetItemText(SelectedItem);
         if (textBox is not null && !keepText && textBox.Text != text)
         {
@@ -490,6 +498,19 @@ public partial class GroupedComboBox : ListViewBase
     /// <summary>
     /// What the fields show for an item: the content of an item that is its own container.
     /// </summary>
+    private void WatchSelection(object? selection)
+    {
+        if (ReferenceEquals(selection, watchedSelection)) return;
+
+        if (watchedSelection is not null) watchedSelection.PropertyChanged -= OnSelectionPropertyChanged;
+        watchedSelection = selection as INotifyPropertyChanged;
+        if (watchedSelection is not null) watchedSelection.PropertyChanged += OnSelectionPropertyChanged;
+    }
+
+    // The text that the user typed stays. An item can report a change on any thread
+    private void OnSelectionPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
+        DispatcherQueue.TryEnqueue(() => UpdateDisplay(keepText: true));
+
     private static object? ContentOf(object? item) => item is GroupedComboBoxItem row ? row.Content : item;
 
     private string GetItemText(object? item) => ContentOf(item) switch
