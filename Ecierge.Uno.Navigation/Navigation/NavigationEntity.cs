@@ -3,6 +3,7 @@ namespace Ecierge.Uno.Navigation;
 using System;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 
 /// <summary>
@@ -84,10 +85,10 @@ internal interface IRouteBoundEntity
     INavigationData? Context { get; }
 
     /// <summary>
-    /// Gets the task that the handle was made with, or <see langword="null"/> if it was made without one. A reload does
-    /// not replace it.
+    /// Tells whether the handle was made with the task or started it, also when a later attempt has replaced it.
     /// </summary>
-    Task? GivenTask { get; }
+    /// <param name="task">The task.</param>
+    bool IsAttempt(Task task);
 }
 
 /// <summary>
@@ -98,7 +99,10 @@ public sealed class NavigationEntity<TEntity> : INavigationEntity, IRouteBoundEn
 {
     private readonly Func<string, Task<TEntity>> loader;
     private readonly object gate = new();
-    private readonly Task<TEntity>? given;
+
+    // The attempts of the handle. A route step keeps the one that loaded its entity, and weak keys do not keep the
+    // ones that a reload has replaced
+    private readonly ConditionalWeakTable<Task, object?> attempts = new();
     private Task<TEntity>? task;
 
     /// <summary>
@@ -108,7 +112,7 @@ public sealed class NavigationEntity<TEntity> : INavigationEntity, IRouteBoundEn
 
     INavigationData? IRouteBoundEntity.Context => Context;
 
-    Task? IRouteBoundEntity.GivenTask => given;
+    bool IRouteBoundEntity.IsAttempt(Task task) => attempts.TryGetValue(task, out _);
 
     /// <summary>
     /// Creates a handle of an entity that is not loaded yet.
@@ -131,6 +135,7 @@ public sealed class NavigationEntity<TEntity> : INavigationEntity, IRouteBoundEn
         : this(primitive, loader)
     {
         task = Task.FromResult(entity);
+        attempts.Add(task, null);
     }
 
     /// <summary>
@@ -142,7 +147,8 @@ public sealed class NavigationEntity<TEntity> : INavigationEntity, IRouteBoundEn
     public NavigationEntity(string primitive, Task<TEntity> task, Func<string, Task<TEntity>> loader)
         : this(primitive, loader)
     {
-        this.task = given = task ?? throw new ArgumentNullException(nameof(task));
+        this.task = task ?? throw new ArgumentNullException(nameof(task));
+        attempts.Add(task, null);
     }
 
     /// <inheritdoc/>
@@ -300,15 +306,20 @@ public sealed class NavigationEntity<TEntity> : INavigationEntity, IRouteBoundEn
 
     private Task<TEntity> StartLoad()
     {
+        Task<TEntity> attempt;
         try
         {
-            return loader(Primitive);
+            attempt = loader(Primitive);
         }
         catch (Exception ex)
         {
             // A loader that fails before it returns a task fails the attempt like one that fails later
-            return Task.FromException<TEntity>(ex);
+            attempt = Task.FromException<TEntity>(ex);
         }
+
+        // A loader can give the same task again
+        attempts.AddOrUpdate(attempt, null);
+        return attempt;
     }
 
     /// <inheritdoc/>

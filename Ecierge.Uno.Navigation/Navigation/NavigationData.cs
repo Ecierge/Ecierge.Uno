@@ -217,7 +217,7 @@ internal static class RouteExtensions
     /// <remarks>
     /// A step that carries the task of its entity, as <see cref="Routing.Route.Add(DataSegment, string, Task, INavigationData)"/>
     /// gives it, gets a handle that loads the entity with that task, unless the data holds a handle for the value that fits
-    /// the parents of the route, or one that was made with the same task under other parents.
+    /// the parents of the route, or one under other parents that was made with the task or started it.
     /// A task of another type is ignored.
     /// </remarks>
     /// <param name="route">The route.</param>
@@ -247,8 +247,8 @@ internal static class RouteExtensions
             var held = HandleOf(data, name, map.EntityType, step.Primitive);
             var seen = data.SeenOnceBy(step.DataSegment, serviceProvider, steps, looks);
             // A step that was taken from another route keeps the task that loaded its entity there. When the handle that was
-            // made with that task is under other parents here, the task goes with it. A task that the caller supplies for
-            // the step is another one, and stays
+            // made with that task or started it is under other parents here, the task goes with it. A task that the caller
+            // supplies for the step is another one, and stays
             var entity = step.Data is { } task && GetTaskResultType(task) == map.EntityType && !HoldsHandleOf(seen, name, map.EntityType, step.Primitive)
                 && !looks.LoadedUnderOtherParents(held, task)
                 ? map.CreateEntity(task, step.Primitive, seen.Remove(name))
@@ -515,11 +515,11 @@ internal static class RouteExtensions
         /// <summary>The handles that a look found under other parents than the ones of the route.</summary>
         public HashSet<INavigationEntity> UnderOtherParents { get; } = [];
 
-        /// <summary>Tells whether the task loaded the entity of other parents: the handle that was made with it is under them.</summary>
+        /// <summary>Tells whether the task loaded the entity of other parents: the handle that it is an attempt of is under them.</summary>
         /// <param name="handle">The handle that the data holds for the value, if it holds one.</param>
         /// <param name="task">The task of a step.</param>
         public bool LoadedUnderOtherParents(INavigationEntity? handle, Task task)
-         => handle is IRouteBoundEntity bound && ReferenceEquals(bound.GivenTask, task) && UnderOtherParents.Contains(handle);
+         => handle is IRouteBoundEntity bound && bound.IsAttempt(task) && UnderOtherParents.Contains(handle);
     }
 
     /// <summary>
