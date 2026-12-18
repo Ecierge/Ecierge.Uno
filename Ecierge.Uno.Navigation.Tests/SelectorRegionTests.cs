@@ -1693,6 +1693,76 @@ public class SelectorRegionTests
         Assert.AreSequenceEqual(new[] { "The region that shows 'Form/Report/1/Details' cannot be emptied to show 'Form/Report/2'" }, failed.Errors, "Expected the reason.");
     }
 
+    /// <summary>
+    /// Creates a host in which the page of Report has a region of its own.
+    /// </summary>
+    private static NavigationTestHost CreateReportHost(bool isReportValueOptional)
+    {
+        var host = CreateHost(isReportValueOptional: isReportValueOptional);
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Report" => typeof(FakeNavigator),
+            _ => null
+        };
+        return host;
+    }
+
+    [TestMethod]
+    [DataRow("Form/Report/1", "Form/Report/2", false, DisplayName = "the value changes")]
+    [DataRow("Form/Report/1", "Form/Report", true, DisplayName = "the value is left out")]
+    [DataRow("Form/Report", "Form/Report/2", true, DisplayName = "the value is added")]
+    public async Task A_move_to_another_value_of_a_page_whose_region_shows_no_page_must_give_the_region_the_value(
+        string shown,
+        string target,
+        bool isValueOptional
+    )
+    {
+        using var host = CreateReportHost(isValueOptional);
+        await host.Root.NavigateRouteAsync(this, shown);
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute(target));
+
+        Assert.IsTrue(response.Success, "Expected the page of the value to be shown.");
+        Assert.AreEqual(target, response.Route.ToPath(), "Expected the response to name what is shown.");
+        Assert.AreEqual(target, host.Root.ActualRoute.ToPath(), "Expected the region to have the value of its page.");
+        Assert.AreEqual(target, host.Root.Journal.Current!.Path, "Expected the history to have it.");
+    }
+
+    [TestMethod]
+    public async Task A_move_that_leaves_out_the_optional_value_of_a_page_must_empty_what_the_page_showed_for_the_value()
+    {
+        using var host = CreateReportHost(isReportValueOptional: true);
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1/Details");
+        var region = (FakeNavigator)SelectorOf(host).ChildNavigator!;
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report"));
+
+        Assert.IsTrue(response.Success, "Expected the page without the value to be shown.");
+        Assert.AreEqual("Form/Report", response.Route.ToPath(), "Expected the response to name what is shown.");
+        Assert.AreEqual(1, region.ClearCount, "Expected the region to be emptied of the page of the value.");
+        Assert.IsNull(region.NavigatedName, "Expected the page of the value to be gone from the region.");
+    }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "an optional value")]
+    [DataRow(false, DisplayName = "a mandatory value")]
+    public async Task A_page_with_a_value_that_the_user_selects_again_must_keep_what_is_shown_below_it(bool isValueOptional)
+    {
+        using var host = CreateReportHost(isValueOptional);
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1/Details");
+        var region = (FakeNavigator)SelectorOf(host).ChildNavigator!;
+        await SelectorOf(host).SelectByUserAsync("Mechanical");
+
+        var response = await SelectorOf(host).SelectByUserAsync("Report");
+
+        Assert.IsTrue(response.Success, "Expected the page to be shown.");
+        Assert.AreEqual("Form/Report/1/Details", host.Root.ActualRoute.ToPath(), "Expected the route to have what the region of the page shows.");
+        Assert.AreEqual(0, region.ClearCount, "Expected the region to keep the page of the value.");
+    }
+
     [TestMethod]
     [DataRow("Form/Report", "Form/Report/2", DisplayName = "the value is added")]
     [DataRow("Form/Report/2", "Form/Report", DisplayName = "the value is left out")]

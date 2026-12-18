@@ -495,7 +495,8 @@ public static class NavigatorExtensions
     /// Navigates the segments of the route one after another, each through the navigator of its own region.
     /// <paramref name="reached"/> is the page that the first step goes on from; it moves on with every step.
     /// <paramref name="isStartedOnScreen"/> tells whether the region of <paramref name="navigator"/> was on the screen
-    /// when the navigation was started.
+    /// when the navigation was started, and <paramref name="isSelection"/> whether the route is that of an item that was
+    /// selected in the control, which gives no value of the page of the item.
     /// </summary>
     /// <exception cref="NotSupportedException">A segment of the route is of a kind that is not known.</exception>
     private static async ValueTask<NavigationResponse> NavigateSegmentsAsync(
@@ -506,7 +507,8 @@ public static class NavigatorExtensions
         HistoryMode historyMode,
         NavigationMode mode,
         ReachedPage reached,
-        bool isStartedOnScreen
+        bool isStartedOnScreen,
+        bool isSelection = false
     )
     {
         // What the routes above hold is shared with this route: the handle of a building is the same for all its pages
@@ -561,6 +563,17 @@ public static class NavigatorExtensions
         // for the rest of the route any more or the region cannot be emptied, or null
         async ValueTask<NavigationResponse?> EmptyRegionAsync(Navigator region, string action)
         {
+            // A region that shows no page has nothing to empty, also one that cannot be emptied, but it can have the
+            // value that its page had before: it gets the route of its page
+            if (region.Route.LastNamedSegment?.NameSegment == region.Region.Segment)
+            {
+                await region.Dispatcher.EnqueueAsync(() =>
+                {
+                    if (!HasLeft()) region.StartAt(currentNavigator.Route);
+                });
+                return Left();
+            }
+
             // A dialog over what the region shows stays over the page, so a selector that keeps its item keeps the dialog.
             // Emptying the region would drop it from the route while it stays on the screen: it closes first, and the
             // region keeps what it shows when the dialog refuses to close
@@ -710,7 +723,7 @@ public static class NavigatorExtensions
                 // the route, whatever follows
                 var isDialogNext = i + 1 < navigatableSegments.Length;
                 if (child is not null
-                    && (ShowsOtherValue(child, currentNavigator)
+                    && (ShowsOtherValue(child, currentNavigator, isSelection)
                         || (isDialogNext
                             && child.Route.Segments.Length > currentNavigator.Route.Segments.Length
                             && IsInRestoredRegion(child))))
@@ -727,7 +740,7 @@ public static class NavigatorExtensions
             {
                 // The page below replaces what the region shows, unless the region has it already, as the item of a selector
                 // does, and then everything below the item stays
-                if (ShowsOtherValue(childNavigator, currentNavigator)
+                if (ShowsOtherValue(childNavigator, currentNavigator, isSelection)
                     && await EmptyRegionAsync(childNavigator, $"show '{currentNavigator.Route.ToPath()}'") is { } notEmptied)
                     return notEmptied;
 
@@ -793,18 +806,27 @@ public static class NavigatorExtensions
     }
 
     /// <summary>
-    /// Gets a value that tells whether the region of a page still shows pages of another value of the page, for example
-    /// the pages of the value 1 when the page is shown for the value 2, after a selector hid the page or while its item
-    /// stays selected. The pages are not those of the route that shows the page, and nothing says that they will be
-    /// replaced. A dialog over the page is not a page inside it, and it stays.
+    /// Gets a value that tells whether the region of a page still has another value of the page than the page has, for
+    /// example the value 1 when the page is shown for the value 2 or without a value, after a selector hid the page or
+    /// while its item stays selected. The pages that the region shows for that value are not those of the route that shows
+    /// the page, and nothing says that they will be replaced. A route cannot leave out a mandatory value, and the
+    /// selection of an item in the control gives none: the region keeps the value that it has then. A dialog over the page
+    /// is not a page inside it, and it stays.
     /// </summary>
     /// <param name="region">The navigator of the region inside the page.</param>
     /// <param name="page">The navigator of the region that shows the page.</param>
-    /// <returns><see langword="true"/> if the region shows pages of another value of the page.</returns>
-    private static bool ShowsOtherValue(Navigator region, Navigator page)
-     => region is not IDialogNavigator
-        && region.Route.Segments.Length > page.Route.Segments.Length
-        && region.Route.CommonPrefixLength(page.Route) < page.Route.Segments.Length;
+    /// <param name="isSelection">Whether the page is shown because its item was selected in the control.</param>
+    /// <returns><see langword="true"/> if the region has another value of the page.</returns>
+    private static bool ShowsOtherValue(Navigator region, Navigator page, bool isSelection)
+    {
+        if (region is IDialogNavigator) return false;
+
+        var length = page.Route.Segments.Length;
+        return region.Route.CommonPrefixLength(page.Route) < length
+            || (!isSelection
+                && region.Route.Segments.Length > length
+                && region.Route.Segments[length] is DataSegmentInstance { DataSegment.IsMandatory: false });
+    }
 
     /// <summary>
     /// Gets a value that tells whether a wait for the region inside a page that ended without a region was given up:
@@ -1495,7 +1517,7 @@ public static class NavigatorExtensions
         var reached = new ReachedPage(selector.Parent);
         return selector.RunAsNavigationAsync(historyMode, mode, async navigation =>
         {
-            var response = await NavigateSegmentsAsync(navigation, selector, initiator, item, historyMode, mode, reached, isStartedOnScreen);
+            var response = await NavigateSegmentsAsync(navigation, selector, initiator, item, historyMode, mode, reached, isStartedOnScreen, isSelection: true);
             if (!response.Success || DefaultPagesBelow(segment, selector) is not { } defaultPages) return response;
 
             // The page of the item, as the region numbered it when the item was selected, or as it was when the item was
@@ -1522,7 +1544,7 @@ public static class NavigatorExtensions
             if (selector.Route.IsPrefixOf(content.Route) && content.Route.Segments.Length > selector.Route.Segments.Length)
                 return response with { Route = selector.ActualRoute };
 
-            return await NavigateSegmentsAsync(navigation, content, initiator, defaultPages, historyMode, mode, reached, isStartedOnScreen);
+            return await NavigateSegmentsAsync(navigation, content, initiator, defaultPages, historyMode, mode, reached, isStartedOnScreen, isSelection: true);
         }, announced: item);
     }
 
