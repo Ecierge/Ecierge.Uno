@@ -232,17 +232,17 @@ public abstract class Navigator
     internal long ShownPage => attempts.Shown;
 
     /// <summary>
-    /// Gets the number of the newest navigation of the region that has started. While a page is created it is the number
-    /// of the navigation that creates it, unless a newer one has started meanwhile.
+    /// Gets the newest navigation of the region that has started, or <see langword="null"/> if none has. While a page is
+    /// created it is the navigation that creates it, unless a newer one has started meanwhile.
     /// </summary>
-    internal long LatestAttempt => attempts.Latest;
+    internal NavigationAttempts.Attempt? LatestAttempt => attempts.Latest;
 
     /// <summary>
-    /// Tells whether the region shows the page of a newer navigation, or was emptied, after the navigation started.
+    /// Tells whether the region does not show the page of a navigation any more, or will not show it.
     /// </summary>
-    /// <param name="attempt">The number of the navigation, as <see cref="LatestAttempt"/> gave it.</param>
-    /// <returns><see langword="true"/> if the page of the navigation can not be shown any more.</returns>
-    internal bool IsOvertakenSince(long attempt) => attempts.IsOvertaken(attempt);
+    /// <param name="attempt">The navigation, as <see cref="LatestAttempt"/> gave it.</param>
+    /// <returns><see langword="true"/> if the region has something else instead of the page of the navigation.</returns>
+    internal bool IsPageLost(NavigationAttempts.Attempt attempt) => attempts.IsPageLost(attempt);
 
     /// <summary>
     /// Gets the route of the innermost navigator, which is the route that is shown.
@@ -464,8 +464,9 @@ public abstract class Navigator
             }
 
             // The page that the region records now, which a newer navigation may replace while the view loads. The caller
-            // goes on from this page, so it gets the number of the page, not the one that the region has by then
-            var shown = attempts.Shown;
+            // goes on from this page, so it gets the number of the page, not the one that the region has by then. A dialog
+            // that the page asked for while it was created is given up once the region records another page
+            var shown = attempts.Record(attempt);
             result = result with { ShownPage = shown };
 
             // If it is data requests save new request with data load task

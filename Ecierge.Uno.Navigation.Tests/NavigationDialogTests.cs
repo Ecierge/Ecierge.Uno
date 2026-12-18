@@ -682,6 +682,29 @@ public class NavigationDialogTests
     }
 
     [TestMethod]
+    public async Task A_dialog_that_a_page_asks_for_while_it_is_created_must_be_given_up_when_an_older_navigation_replaces_the_page()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var (host, asking) = CreateHostWhereLoginAsksForWelcome(rules);
+        using var _ = host;
+        var creation = new TaskCompletionSource();
+        var askForWelcome = host.Plan.Hold!;
+        host.Plan.Hold = (navigator, request) => request.NameSegment.Name == "Other" ? creation.Task : askForWelcome(navigator, request);
+        var slow = host.Root.NavigateRouteAsync(this, "Other").AsTask();
+        await host.Root.NavigateRouteAsync(this, "Login");
+        creation.SetResult();
+        var replaced = await slow;
+
+        rules.SetResult(true);
+        var response = await asking();
+
+        Assert.IsTrue(replaced.Success, "Expected the other page to be shown.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the dialog of the page that was replaced to be given up.");
+        Assert.IsNull(host.Root.ChildNavigator, "Expected no dialog over the other page.");
+        Assert.AreEqual("Other", host.Root.ActualRoute.ToPath(), "Expected the other page to stay.");
+    }
+
+    [TestMethod]
     public async Task A_dialog_that_does_not_exist_must_not_be_found()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer());
