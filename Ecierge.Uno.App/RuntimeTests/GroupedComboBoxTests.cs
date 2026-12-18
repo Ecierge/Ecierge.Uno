@@ -659,6 +659,23 @@ public sealed class GroupedComboBoxTests
         Assert.AreEqual(clicked, page.Box.SelectedIndex);
     }
 
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Header_and_field_must_share_the_height_of_the_box(bool isEditable)
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable, configure: box =>
+        {
+            box.Height = 80;
+            box.Header = "Floor";
+        });
+
+        var field = UIHelper.GetChild<Grid>("MainGrid", page.Box);
+
+        var bottom = field.TransformToVisual(page.Box).TransformPoint(new Point(0, field.ActualHeight)).Y;
+        Assert.AreEqual(80, bottom, delta: 0.5, "The header and the field do not fill the height of the box.");
+    }
+
     private static List<string> TextsOf(GroupedComboBoxPage page) => [.. UIHelper.GetChildren<TextBlock>(page.DropDown).Select(block => block.Text)];
 
     private static List<object?> CollectSelections(GroupedComboBox box)
