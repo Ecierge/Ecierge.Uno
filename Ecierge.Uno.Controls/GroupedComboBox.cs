@@ -601,10 +601,22 @@ public partial class GroupedComboBox : ListViewBase
     {
         var index = IndexOfClickedItem(e.ClickedItem);
 
+        if (!IsKeyDown(VirtualKey.Control))
+        {
+            AcceptItem(index);
+            return;
+        }
+
         // The base class selects the clicked item after this event, and with Ctrl down it clears the selection of an item that is selected already, so the box accepts the item after that
-        if (IsKeyDown(VirtualKey.Control)) DispatcherQueue.TryEnqueue(() => AcceptItem(index));
-        else AcceptItem(index);
+        var item = e.ClickedItem;
+        DispatcherQueue.TryEnqueue(() => AcceptItem(CurrentIndexOf(item, index)));
     }
+
+    /// <summary>
+    /// The index of an item that had the given index: another one when the items changed since then, and -1 when the item is gone.
+    /// </summary>
+    private int CurrentIndexOf(object item, int index) =>
+        index >= 0 && index < Items.Count && Equals(Items[index], item) ? index : Items.ToList().IndexOf(item);
 
     /// <summary>
     /// The index of the clicked item. A click focuses the item first, which tells it apart from an equal item of another group.

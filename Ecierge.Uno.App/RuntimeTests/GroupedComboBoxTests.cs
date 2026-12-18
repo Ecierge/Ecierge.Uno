@@ -2,6 +2,7 @@ namespace Ecierge.Uno.App.RuntimeTests;
 
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -686,6 +687,24 @@ public sealed class GroupedComboBoxTests
         await page.PressAsync(VirtualKey.Enter);
 
         Assert.AreEqual(page.Floors[1], page.Box.SelectedItem);
+    }
+
+    [TestMethod]
+    public async Task Ctrl_click_must_select_the_clicked_item_after_the_items_before_it_changed()
+    {
+        ObservableCollection<string> items = ["N1", "N2", "N3"];
+        var page = await GroupedComboBoxPage.LoadAsync(configure: box => box.ItemsSource = items);
+        await page.SetDropDownOpenAsync(true);
+
+        await TestInput.HoldAsync(page.Root, VirtualKey.Control, VirtualKeyModifiers.Control, async () =>
+        {
+            TestInput.Click(page.Box, 1, VirtualKeyModifiers.Control);
+            // The box accepts the clicked item later
+            items.RemoveAt(0);
+            await UIHelper.WaitForIdle();
+        });
+
+        Assert.AreEqual("N2", page.Box.SelectedItem);
     }
 
     private static List<string> TextsOf(GroupedComboBoxPage page) => [.. UIHelper.GetChildren<TextBlock>(page.DropDown).Select(block => block.Text)];
