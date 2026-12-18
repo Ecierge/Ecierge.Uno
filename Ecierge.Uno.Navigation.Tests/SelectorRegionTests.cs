@@ -28,7 +28,7 @@ public class SelectorRegionTests
     /// dialog Note. The pages of Physical and Digital have a selector of their own, and Physical has the dialog Edit.
     /// The page of Report is for the report of a value, with the page Details below it.
     /// </summary>
-    private static NavigationTestHost CreateHost(FakeTimeProvider? time = null, IAuthorizationService? rules = null)
+    private static NavigationTestHost CreateHost(FakeTimeProvider? time = null, IAuthorizationService? rules = null, bool isReportValueOptional = false)
     {
         var host = NavigationTestHost.Create(
             (views, _, routes) =>
@@ -45,7 +45,7 @@ public class SelectorRegionTests
                             new DialogSegment("Edit", v[typeof(PageView)])
                         ]),
                         new NameSegment("Digital", nested: [new NameSegment("Domain", isDefault: true), new NameSegment("Website")]),
-                        new NameSegment("Report", v[typeof(PageView)], new DataSegment("ReportId", null, true, new NameSegment("Details", v[typeof(PageView)]))),
+                        new NameSegment("Report", v[typeof(PageView)], new DataSegment("ReportId", null, !isReportValueOptional, new NameSegment("Details", v[typeof(PageView)]))),
                         new DialogSegment("Note", v[typeof(PageView)])
                     ])
                 ]);
@@ -1304,6 +1304,28 @@ public class SelectorRegionTests
         Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation in the page of the value before to be given up.");
         Assert.IsNull(region.NavigatedName, "Expected no page of the value before to be created in the region.");
         Assert.AreEqual("Form/Report/2", SelectorOf(host).Route.ToPath(), "Expected the page of the new value to stay.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_of_a_page_without_a_value_must_be_given_up_when_the_page_gets_one_while_its_rules_are_asked()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var isHeld = false;
+        using var host = CreateHost(
+            rules: new GatedAuthorizationService(asked => isHeld && asked.ToPath().EndsWith("!Note") ? rules.Task : null),
+            isReportValueOptional: true
+        );
+        await host.Root.NavigateRouteAsync(this, "Form/Report");
+        isHeld = true;
+        var opening = SelectorOf(host).NavigateRouteAsync(this, "!Note").AsTask();
+        var newer = await SelectorOf(host).NavigateRouteAsync(this, "Report/2");
+
+        rules.SetResult(true);
+        var response = await opening;
+
+        Assert.IsTrue(newer.Success, "Expected the page of the value to be shown.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the dialog of the page without the value to be given up.");
+        Assert.AreEqual("Form/Report/2", host.Root.ActualRoute.ToPath(), "Expected no dialog over the page of the value.");
     }
 
     [TestMethod]
