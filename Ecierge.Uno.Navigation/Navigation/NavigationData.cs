@@ -203,7 +203,8 @@ internal static class RouteExtensions
     /// </summary>
     /// <remarks>
     /// A step that carries the task of its entity, as <see cref="Routing.Route.Add(DataSegment, string, Task, INavigationData)"/>
-    /// gives it, gets a handle that loads the entity with that task, unless the data holds a handle for the value already.
+    /// gives it, gets a handle that loads the entity with that task, unless the data holds a handle for the value that fits
+    /// the parents of the route, or one that was made with the same task under other parents.
     /// A task of another type is ignored.
     /// </remarks>
     /// <param name="route">The route.</param>
@@ -230,12 +231,13 @@ internal static class RouteExtensions
             if (!HoldsHandleOf(data, name, map.EntityType, step.Primitive)
                 && (HandleOf(route.Data, name, map.EntityType, step.Primitive) ?? step.KeptHandle) is { } known)
                 data = data.SetItem(name, known);
-            var held = HoldsHandleOf(data, name, map.EntityType, step.Primitive);
+            var held = HandleOf(data, name, map.EntityType, step.Primitive);
             var seen = data.SeenOnceBy(step.DataSegment, serviceProvider, steps, looks);
-            // The task of a step that was taken from another route loaded the entity under the parents of that route: when the
-            // handle of those parents is rejected here, the task goes with it
-            var entity = !held
-                && step.Data is { } task && GetTaskResultType(task) == map.EntityType && !HoldsHandleOf(seen, name, map.EntityType, step.Primitive)
+            // A step that was taken from another route keeps the task that loaded its entity there. When the handle that was
+            // made with that task is under other parents here, the task goes with it. A task that the caller supplies for
+            // the step is another one, and stays
+            var entity = step.Data is { } task && GetTaskResultType(task) == map.EntityType && !HoldsHandleOf(seen, name, map.EntityType, step.Primitive)
+                && !looks.LoadedUnderOtherParents(held, task)
                 ? map.CreateEntity(task, step.Primitive, seen.Remove(name))
                 : map.GetOrCreateEntity(seen, name, step.Primitive);
             data = data.SetItem(name, entity);
@@ -448,6 +450,7 @@ internal static class RouteExtensions
         // made again, and keeps the entity that it has loaded.
         if (place == HandlePlace.Same && !ReferenceEquals(normalized, made)) place = HandlePlace.Unknown;
         if (place == HandlePlace.Same) return data;
+        if (place == HandlePlace.Other) looks.UnderOtherParents.Add(held);
 
         // An entity that was given before its place was known is the entity of this place, so it is not requested again.
         // Its task goes to the data map, because the entity of a map can be text, which is read as a value
@@ -494,7 +497,17 @@ internal static class RouteExtensions
     /// <summary>
     /// What segments may see of the data that was looked at, by the segment and the data.
     /// </summary>
-    private sealed class Looks() : Dictionary<(DataSegment Segment, INavigationData Data), INavigationData>(new SameLook());
+    private sealed class Looks() : Dictionary<(DataSegment Segment, INavigationData Data), INavigationData>(new SameLook())
+    {
+        /// <summary>The handles that a look found under other parents than the ones of the route.</summary>
+        public HashSet<INavigationEntity> UnderOtherParents { get; } = [];
+
+        /// <summary>Tells whether the task loaded the entity of other parents: the handle that was made with it is under them.</summary>
+        /// <param name="handle">The handle that the data holds for the value, if it holds one.</param>
+        /// <param name="task">The task of a step.</param>
+        public bool LoadedUnderOtherParents(INavigationEntity? handle, Task task)
+         => handle is IRouteBoundEntity bound && ReferenceEquals(bound.GivenTask, task) && UnderOtherParents.Contains(handle);
+    }
 
     /// <summary>
     /// Takes two looks for the same one when they are of one segment and of data that hold the very same values.

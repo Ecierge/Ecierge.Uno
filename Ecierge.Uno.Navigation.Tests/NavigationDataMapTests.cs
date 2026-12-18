@@ -1178,6 +1178,50 @@ public class NavigationDataMapTests
 
         Assert.AreEqual(new Room("b2", "r1"), room, "Expected the room to be loaded for the building that the tail is joined to.");
     }
+
+    [TestMethod]
+    public async Task A_tail_whose_room_was_reloaded_must_not_load_it_for_the_building_it_was_taken_from()
+    {
+        using var host = CreateItemHost();
+        var building = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["Building"].DataSegment!;
+        var shown = new Routing.Route().Add(building, "b1").Add(building["Room"].DataSegment!, "r1", Task.FromResult(new Room("b1", "r1"))).WithEntityHandles(host.Services);
+        await ((NavigationEntity<Room>)shown.Data[ItemName]).ReloadAsync();
+        var tail = shown.TrimHead(shown.Segments[2]);
+
+        var joined = new Routing.Route().Add(building, "b2").Join(tail).WithEntityHandles(host.Services);
+        var room = await ((NavigationEntity<Room>)joined.Data[ItemName]).GetAsync();
+
+        Assert.AreEqual(new Room("b2", "r1"), room, "Expected the room to be loaded for the building that the tail is joined to.");
+    }
+
+    [TestMethod]
+    public async Task A_task_that_is_supplied_for_a_step_must_win_over_an_inherited_handle_of_another_building()
+    {
+        using var host = CreateItemHost();
+        var building = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["Building"].DataSegment!;
+        var shown = new Routing.Route().Add(building, "b1").Add(building["Room"].DataSegment!, "r1", Task.FromResult(new Room("b1", "r1"))).WithEntityHandles(host.Services);
+        var supplied = Task.FromResult(new Room("b2", "r1"));
+
+        var route = new Routing.Route().Add(building, "b2").Add(building["Room"].DataSegment!, "r1", supplied, shown.Data).WithEntityHandles(host.Services);
+        var handle = (NavigationEntity<Room>)route.Data[ItemName];
+
+        Assert.AreSame(supplied, handle.LoadTask, "Expected the room to be loaded by the task that was supplied for the step.");
+        Assert.AreEqual(new Room("b2", "r1"), await handle.ReloadAsync(), "Expected a reload to find the room in the building of the route.");
+    }
+
+    [TestMethod]
+    public void A_pending_task_of_a_step_must_be_kept_when_the_building_of_its_room_is_known_only_later()
+    {
+        using var host = CreateItemHost();
+        var building = host.Services.GetRequiredService<IRouteRegistry>().RootSegment["Building"].DataSegment!;
+        var pending = new TaskCompletionSource<Room>().Task;
+        var alone = new Routing.Route().Add(building["Room"].DataSegment!, "r1", pending).WithEntityHandles(host.Services);
+
+        var joined = new Routing.Route().Add(building, "b1").Join(alone).WithEntityHandles(host.Services);
+
+        Assert.AreSame(pending, ((INavigationEntity)joined.Data[ItemName]).LoadTask, "Expected the task of the step to go on loading the room.");
+    }
+
     /// <summary>Counts how many times the map of the buildings is asked for, which is once before every look at a handle.</summary>
     private sealed class CountingServices(IServiceProvider services) : IServiceProvider
     {
