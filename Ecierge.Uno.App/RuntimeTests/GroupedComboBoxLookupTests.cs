@@ -148,6 +148,22 @@ public sealed class GroupedComboBoxLookupTests
         Assert.AreSame(room, page.Box.SelectedItem);
     }
 
+    [TestMethod]
+    public async Task DisplayMemberPath_must_give_the_text_of_an_item_that_is_its_own_container()
+    {
+        GroupedComboBoxItem[] rows = [new() { Content = new Floor("East", "E1") }, new() { Content = new Floor("West", "W1") }];
+        var page = await GroupedComboBoxPage.LoadAsync(configure: box =>
+        {
+            box.ItemsSource = rows;
+            box.DisplayMemberPath = nameof(Floor.Building);
+        });
+
+        page.Box.SelectedItem = rows[1];
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual("West", page.DisplayedText());
+    }
+
     private static Task<GroupedComboBoxPage> LoadByBuildingAsync(bool isEditable = true) =>
         GroupedComboBoxPage.LoadAsync(isEditable, configure: box => box.DisplayMemberPath = nameof(Floor.Building));
 
