@@ -626,9 +626,13 @@ public static class NavigatorExtensions
     /// </para>
     /// <para>
     /// When the route ends above what is shown, the region below its last page is emptied (see
-    /// <see cref="Navigator.TryClearContent"/>); a region that cannot be emptied fails the navigation. The rules are
-    /// asked about the route first, because emptying the region makes it the one that is shown. A route without
+    /// <see cref="Navigator.TryClearContent"/>); a region that cannot be emptied fails the navigation. A route without
     /// segments names no page and is refused.
+    /// </para>
+    /// <para>
+    /// The rules are asked about the whole route before anything changes, also when only its last page changes or the
+    /// region below it is emptied. They are not asked when the route only closes dialogs, as the page below them is
+    /// shown already.
     /// </para>
     /// <para>
     /// Closing the dialogs and showing the rest of the route are one navigation, so the change of the route is announced
@@ -721,9 +725,11 @@ public static class NavigatorExtensions
         // announced once, after both
         return await root.RunAsNavigationAsync(historyMode, mode, async navigation =>
         {
-            // A region that is emptied shows the target, which no page of a navigation is asked about. A dialog that is
-            // closed is gone also when the page behind it is refused, so the rules are asked before it closes
-            var rules = extra is not null || (dialogs.Count > 0 && !tail.IsEmpty)
+            // The steps below are asked about the route in their own region only, without the pages that stay above it,
+            // and nobody asks about a region that is emptied, so the rules are asked about the whole route here. They
+            // are asked before anything changes: a dialog that is closed is gone also when the page behind it is
+            // refused. A navigation that only closes dialogs leaves a page that was allowed when it was shown
+            var rules = extra is not null || !tail.IsEmpty
                 ? await root.IsAllowedToNavigateAsync(target)
                 : null;
 

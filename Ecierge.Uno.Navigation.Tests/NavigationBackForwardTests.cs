@@ -370,6 +370,55 @@ public class NavigationBackForwardTests
         Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the route that is shown not to change.");
     }
 
+    /// <summary>
+    /// Opens the menu of building b1 and then its assets, with rules that refuse the route from the time that the
+    /// returned action is called. They allow the names of its pages in any other route.
+    /// </summary>
+    private static async Task<(NavigationTestHost Host, FakeNavigator Layout, Action Refuse)> OpenMenuThenAssetsWithRules(string refused)
+    {
+        var isRefused = false;
+        var host = TestRoutes.CreateHost(
+            new BuildingServer(),
+            services => services
+                .RemoveAll<IAuthorizationService>()
+                .AddSingleton<IAuthorizationService>(new PredicateAuthorizationService(route => !isRefused || route.ToPath() != refused))
+        );
+        await host.Root.NavigateRouteAsync(typeof(NavigationBackForwardTests), "Building/b1/Menu");
+        var layout = (FakeNavigator)host.Root.ChildNavigator!;
+        await layout.NavigateRouteAsync(typeof(NavigationBackForwardTests), "Assets");
+        return (host, layout, () => isRefused = true);
+    }
+
+    [TestMethod]
+    public async Task A_route_that_changes_only_the_last_page_must_ask_the_rules_about_the_whole_route()
+    {
+        var (host, layout, refuse) = await OpenMenuThenAssetsWithRules("Building/b1/Menu");
+        using var _ = host;
+        refuse();
+
+        // The page of the building stays, and the navigator of the pages below it is asked to show only the menu
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Building/b1/Menu"));
+
+        var denied = Assert.IsInstanceOfType<NavigationDeniedResponse>(response, "Expected the rules to refuse the whole route.");
+        Assert.AreEqual("Building/b1/Menu", denied.RequestedRoute!.ToPath(), "Expected the refused route to be kept for the retry.");
+        Assert.AreSequenceEqual(new[] { "Menu", "Assets" }, Names(layout), "Expected the page of the refused route not to be created.");
+        Assert.AreEqual("Building/b1/Assets", host.Root.ActualRoute.ToPath(), "Expected the route that is shown not to change.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_to_a_route_that_the_rules_refuse_by_now_must_keep_the_page_and_the_position()
+    {
+        var (host, layout, refuse) = await OpenMenuThenAssetsWithRules("Building/b1/Menu");
+        using var _ = host;
+        refuse();
+
+        var response = await layout.GoBackAsync(this);
+
+        Assert.IsInstanceOfType<NavigationDeniedResponse>(response, "Expected the rules to be asked about the route of the entry.");
+        Assert.AreEqual("Building/b1/Assets", host.Root.ActualRoute.ToPath(), "Expected the route that is shown not to change.");
+        Assert.AreEqual(1, host.Root.Journal.CurrentIndex, "Expected the position to stay with the page that is shown.");
+    }
+
     [TestMethod]
     public async Task A_route_without_segments_must_not_empty_the_window()
     {
