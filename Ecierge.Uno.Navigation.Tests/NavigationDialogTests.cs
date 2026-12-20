@@ -1095,23 +1095,31 @@ public class NavigationDialogTests
     }
 
     /// <summary>
-    /// Creates a host whose page Report opens the dialog Edit while it is created, with rules that answer at once.
+    /// Creates a host whose page Report opens the dialog Edit while it is created.
     /// </summary>
     /// <param name="before">The route that is shown before, or <see langword="null"/> for none.</param>
     /// <param name="dialog">The route of the dialog, which has the page Name.</param>
+    /// <param name="rules">Gives the answer of the rules for a route, or <see langword="null"/> for an answer at once.</param>
     /// <returns>The host and the request of the dialog, which exists once Report is created.</returns>
-    private static async Task<(NavigationTestHost Host, Func<Task<NavigationResponse>> Opening)> CreateHostWhereReportOpensEdit(string? before, string dialog = "!Edit")
+    private static async Task<(NavigationTestHost Host, Func<Task<NavigationResponse>> Opening)> CreateHostWhereReportOpensEdit(
+        string? before,
+        string dialog = "!Edit",
+        Func<Routing.Route, Task<bool>?>? rules = null
+    )
     {
-        var host = NavigationTestHost.Create((views, _, routes) =>
-        {
-            views.Register(new ViewMap<PageView>());
-            routes.Register((v, _) => [
-                new NameSegment("Login", v[typeof(PageView)]),
-                new NameSegment("Other", v[typeof(PageView)]),
-                new NameSegment("Report", v[typeof(PageView)], new DataSegment("ReportId", null, true)),
-                new DialogSegment("Edit", v[typeof(PageView)], nested: [new NameSegment("Name", v[typeof(PageView)])])
-            ]);
-        });
+        var host = NavigationTestHost.Create(
+            (views, _, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                routes.Register((v, _) => [
+                    new NameSegment("Login", v[typeof(PageView)]),
+                    new NameSegment("Other", v[typeof(PageView)]),
+                    new NameSegment("Report", v[typeof(PageView)], new DataSegment("ReportId", null, true)),
+                    new DialogSegment("Edit", v[typeof(PageView)], nested: [new NameSegment("Name", v[typeof(PageView)])])
+                ]);
+            },
+            services => services.RemoveAll<IAuthorizationService>().AddSingleton<IAuthorizationService>(new GatedAuthorizationService(rules ?? (_ => null)))
+        );
         if (before is not null) await host.Root.NavigateRouteAsync(typeof(NavigationDialogTests), before);
         Task<NavigationResponse>? opening = null;
         // The view model of a page is created before the region records the page
@@ -1253,6 +1261,191 @@ public class NavigationDialogTests
         Assert.IsTrue(response.Success, "Expected the dialog to open again.");
         Assert.AreEqual("Report/1/!Edit", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page that stayed.");
         Assert.AreEqual("7", given, "Expected the value that the dialog was opened with first.");
+    }
+
+    [TestMethod]
+    [DataRow(false, DisplayName = "that the page opens while it is created")]
+    [DataRow(true, DisplayName = "that is opened over the page while its view loads")]
+    public async Task A_dialog_must_be_closed_with_its_page_when_the_view_of_the_page_is_not_loaded(bool isOpenedLater)
+    {
+        var (host, opening) = await CreateHostWhereReportOpensEdit("Other");
+        using var _ = host;
+        var load = new TaskCompletionSource();
+        host.Plan.CanClear = _ => true;
+        host.Plan.Loading = segment => segment.Name == "Report" ? load.Task : null;
+        if (isOpenedLater) host.Plan.Hold = null;
+        var showing = host.Root.NavigateRouteAsync(this, "Report/2").AsTask();
+        if (isOpenedLater) await host.Root.NavigateRouteAsync(this, "!Edit");
+        else await opening();
+        var dialogs = OpenDialogs(host);
+
+        load.SetException(new TimeoutException("The view of 'Report' was not loaded."));
+        var response = await showing;
+
+        Assert.AreSequenceEqual(new[] { "Edit" }, dialogs, "Expected the dialog over the page while its view loads.");
+        Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the page not to be shown.");
+        Assert.IsEmpty(OpenDialogs(host), "Expected no dialog of a page that was taken back.");
+        Assert.AreEqual(string.Empty, host.Root.ActualRoute.ToPath(), "Expected the region to be emptied.");
+        Assert.AreSequenceEqual(new[] { "Other" }, Paths(host), "Expected no page in the history that was taken back.");
+    }
+
+    [TestMethod]
+    public async Task A_page_whose_view_is_not_loaded_must_stay_under_a_dialog_that_refuses_to_close()
+    {
+        var (host, opening) = await CreateHostWhereReportOpensEdit("Other");
+        using var _ = host;
+        host.Plan.CanClear = _ => true;
+        host.Plan.NeverLoads = segment => segment.Name == "Report";
+        host.Plan.DialogContent = _ =>
+        {
+            Dialog(host).RefusesToClose = true;
+            return null;
+        };
+
+        var response = await host.Root.NavigateRouteAsync(this, "Report/2");
+        await opening();
+
+        Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the page not to be loaded.");
+        Assert.AreSequenceEqual(new[] { "Edit" }, OpenDialogs(host), "Expected the dialog that refused to stay on the screen.");
+        Assert.AreEqual("Report/2/!Edit", host.Root.ActualRoute.ToPath(), "Expected the dialog over its page.");
+        Assert.AreSequenceEqual(new[] { "Other", "Report/2", "Report/2/!Edit" }, Paths(host), "Expected the history to have what is on the screen.");
+
+        Dialog(host).CloseByUser();
+
+        Assert.AreEqual("Report/2", host.Root.ActualRoute.ToPath(), "Expected the page to stay.");
+        Assert.AreEqual("Report/2", host.Root.Journal.Current!.Path, "Expected the history to move back to the page.");
+
+        host.Plan.Intercept = (_, _) => new NavigationResult("The page cannot be created");
+        await host.Root.NavigateRouteAsync(this, "Login");
+
+        Assert.AreEqual("Report/2", host.Root.ActualRoute.ToPath(), "Expected nothing to take the page back any more.");
+    }
+
+    [TestMethod]
+    public async Task A_page_whose_view_is_not_loaded_must_stay_under_the_dialog_of_a_page_that_fails_after_it()
+    {
+        var (host, opening) = await CreateHostWhereReportOpensEdit("Other");
+        using var _ = host;
+        var load = new TaskCompletionSource();
+        var creation = new TaskCompletionSource();
+        host.Plan.CanClear = _ => true;
+        host.Plan.Loading = segment => segment.Name == "Login" ? load.Task : null;
+        var opensDialog = host.Plan.Hold!;
+        host.Plan.Hold = (navigator, request) =>
+        {
+            opensDialog(navigator, request);
+            return request.NameSegment.Name == "Report" ? creation.Task : null;
+        };
+        host.Plan.Intercept = (_, request) => request.NameSegment.Name == "Report" ? new NavigationResult("The page cannot be created") : null;
+        var showing = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+        var failing = host.Root.NavigateRouteAsync(this, "Report/2").AsTask();
+        await opening();
+        Dialog(host).RefusesToClose = true;
+        load.SetException(new TimeoutException("The view of 'Login' was not loaded."));
+        await showing;
+
+        creation.SetResult();
+        await failing;
+
+        Assert.AreSequenceEqual(new[] { "Edit" }, OpenDialogs(host), "Expected the dialog that refused to stay on the screen.");
+        Assert.AreEqual("Login/!Edit", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page that the region keeps for it.");
+
+        Dialog(host).CloseByUser();
+        await host.Root.NavigateRouteAsync(this, "Report/2");
+
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected nothing to take the page back any more, also not after another page that fails.");
+    }
+
+    [TestMethod]
+    public async Task Two_pages_that_are_taken_back_one_after_the_other_must_not_be_in_the_history()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var (host, opening) = await CreateHostWhereReportOpensEdit("Other", rules: route => route.ToPath() == "Login" ? rules.Task : null);
+        using var _ = host;
+        var load = new TaskCompletionSource();
+        host.Plan.CanClear = _ => true;
+        host.Plan.Loading = segment => segment.Name == "Report" ? load.Task : null;
+        host.Plan.NeverLoads = segment => segment.Name == "Login";
+        var first = host.Root.NavigateRouteAsync(this, "Report/2").AsTask();
+        await opening();
+        // It has started before the first one ends, so the history waits for both
+        var second = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+        load.SetException(new TimeoutException("The view of 'Report' was not loaded."));
+        await first;
+
+        rules.SetResult(true);
+        await second;
+
+        Assert.AreEqual(2, ((FakeNavigator)host.Root).ClearCount, "Expected both pages to be taken back.");
+        Assert.AreEqual(string.Empty, host.Root.ActualRoute.ToPath(), "Expected the region to be empty.");
+        Assert.AreSequenceEqual(new[] { "Other" }, Paths(host), "Expected neither page in the history.");
+    }
+
+    [TestMethod]
+    [DataRow(false, DisplayName = "when it is shown")]
+    [DataRow(true, DisplayName = "while it is created")]
+    public async Task A_dialog_of_the_page_that_takes_the_place_of_one_whose_view_is_not_loaded_must_stay(bool isCreating)
+    {
+        var (host, opening) = await CreateHostWhereReportOpensEdit("Other");
+        using var _ = host;
+        var load = new TaskCompletionSource();
+        var creation = new TaskCompletionSource();
+        host.Plan.CanClear = _ => true;
+        host.Plan.Loading = segment => segment.Name == "Login" ? load.Task : null;
+        var opensDialog = host.Plan.Hold!;
+        host.Plan.Hold = (navigator, request) =>
+        {
+            opensDialog(navigator, request);
+            return isCreating && request.NameSegment.Name == "Report" ? creation.Task : null;
+        };
+        var failing = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+        var showing = host.Root.NavigateRouteAsync(this, "Report/2").AsTask();
+        await opening();
+
+        load.SetException(new TimeoutException("The view of 'Login' was not loaded."));
+        await failing;
+        creation.SetResult();
+        var shown = await showing;
+
+        Assert.IsTrue(shown.Success, "Expected the newer page to be shown.");
+        Assert.AreSequenceEqual(new[] { "Edit" }, OpenDialogs(host), "Expected the dialog of the newer page to stay.");
+        Assert.AreEqual("Report/2/!Edit", host.Root.ActualRoute.ToPath(), "Expected the newer page under its dialog.");
+        Assert.AreEqual(0, ((FakeNavigator)host.Root).ClearCount, "Expected the region not to be emptied.");
+        Assert.AreSequenceEqual(new[] { "Other", "Report/2", "Report/2/!Edit" }, Paths(host), "Expected the newer page with its dialog in the history.");
+    }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "that the page is taken back before")]
+    [DataRow(false, DisplayName = "that takes the place of the page")]
+    public async Task A_page_that_is_shown_while_the_dialog_of_a_page_that_was_not_loaded_closes_must_stay(bool isTakenBackFirst)
+    {
+        var (host, opening) = await CreateHostWhereReportOpensEdit("Other");
+        using var _ = host;
+        // Both navigations close the dialog, and each can hear before the other that it is closed
+        var closing = new TaskCompletionSource();
+        var closingForNewer = new TaskCompletionSource();
+        host.Plan.CanClear = _ => true;
+        host.Plan.NeverLoads = segment => segment.Name == "Report";
+        host.Plan.DialogContent = _ =>
+        {
+            Dialog(host).Closing = closing.Task;
+            return null;
+        };
+        var failing = host.Root.NavigateRouteAsync(this, "Report/2").AsTask();
+        await opening();
+        Dialog(host).Closing = closingForNewer.Task;
+        var showing = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+
+        (isTakenBackFirst ? closing : closingForNewer).SetResult();
+        (isTakenBackFirst ? closingForNewer : closing).SetResult();
+        await failing;
+        var shown = await showing;
+
+        Assert.IsTrue(shown.Success, "Expected the newer page to be shown.");
+        Assert.IsEmpty(OpenDialogs(host), "Expected the dialog to be closed.");
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the newer page to stay.");
+        Assert.AreEqual(isTakenBackFirst ? 1 : 0, ((FakeNavigator)host.Root).ClearCount, "Expected the region to be emptied only before the newer page is shown.");
+        Assert.AreSequenceEqual(new[] { "Other", "Login" }, Paths(host), "Expected no page in the history that was taken back.");
     }
 
     [TestMethod]

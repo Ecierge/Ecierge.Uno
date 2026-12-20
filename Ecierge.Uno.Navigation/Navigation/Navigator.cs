@@ -340,6 +340,13 @@ public abstract class Navigator
     internal bool IsPageLost(NavigationAttempts.Attempt attempt) => attempts.IsPageLost(attempt);
 
     /// <summary>
+    /// Tells whether the region has taken a page back because its view was not loaded.
+    /// </summary>
+    /// <param name="shownPage">The number that the region gave the page (see <see cref="ShownPage"/>).</param>
+    /// <returns><see langword="true"/> if the page was taken back.</returns>
+    internal bool IsTakenBack(long shownPage) => attempts.IsTakenBack(shownPage);
+
+    /// <summary>
     /// Gets the route of the innermost navigator, which is the route that is shown.
     /// </summary>
     public Routing.Route ActualRoute => LeafNavigator.Route;
@@ -655,8 +662,16 @@ public abstract class Navigator
         await CloseDialogsBelowAsync(_ => !ReferenceEquals(attempts.Pending, attempt));
         var undo = attempts.Abandon(attempt);
         undo?.Invoke();
-        attempts.TakeWithdrawal()?.Invoke();
-        if (undo is not null && ChildNavigator is IDialogNavigator) MoveDialogOverShownPage();
+        if (undo is not null && ChildNavigator is IDialogNavigator)
+        {
+            // The page that is under the dialog now stays there, also when its view was not loaded
+            attempts.KeepUnloaded();
+            MoveDialogOverShownPage();
+        }
+        else
+        {
+            await TakeBackDuePageAsync();
+        }
     }
 
     /// <summary>
@@ -814,7 +829,18 @@ public abstract class Navigator
     {
         // Whether the page is still the one to remove is asked on the thread of the user interface: a newer navigation
         // may show its page while this waits for the thread
-        if (attempts.HasWithdrawal) await Dispatcher.EnqueueAsync(() => attempts.TakeWithdrawal()?.Invoke());
+        if (attempts.HasWithdrawal) await Dispatcher.EnqueueAsync(TakeBackDuePageAsync);
+    }
+
+    /// <summary>
+    /// Closes the dialogs over a page whose view was not loaded, and then removes the page. A dialog that refuses to close
+    /// stays, and the page stays under it. Nothing is closed or removed while a navigation that may replace the page is
+    /// under way, also one that starts while a dialog closes: the page that it shows can have dialogs of its own.
+    /// </summary>
+    private async ValueTask TakeBackDuePageAsync()
+    {
+        if (await CloseDialogsBelowAsync(_ => !attempts.IsWithdrawalDue) is null) attempts.TakeWithdrawal()?.Invoke();
+        else attempts.KeepUnloaded();
     }
 
     /// <summary>

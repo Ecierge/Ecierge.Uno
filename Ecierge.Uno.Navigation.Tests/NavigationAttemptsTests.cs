@@ -81,4 +81,25 @@ public class NavigationAttemptsTests
 
         Assert.IsFalse(attempts.IsOvertakenSince(started), "Expected the region to be free for the navigation.");
     }
+
+    [TestMethod]
+    public void A_page_that_stays_although_its_view_was_not_loaded_must_be_put_back_with_the_page_that_replaces_it()
+    {
+        var attempts = new NavigationAttempts();
+        var putBack = new List<string>();
+        void ShowUnloaded(string page)
+        {
+            attempts.Succeed(attempts.Begin(Routing.Route.Empty, () => { }, () => putBack.Add(page)), isLeft: false);
+            attempts.Withdraw(attempts.Shown, () => true);
+        }
+
+        ShowUnloaded("first");
+        attempts.KeepUnloaded();
+        var isDue = attempts.IsWithdrawalDue;
+        ShowUnloaded("second");
+        attempts.TakeWithdrawal()!();
+
+        Assert.IsFalse(isDue, "Expected a page that stays not to be taken back.");
+        Assert.AreSequenceEqual(new[] { "second", "first" }, putBack, "Expected the state from before both pages, the newer one first.");
+    }
 }

@@ -190,14 +190,26 @@ internal sealed class RouteNavigation
 /// The navigation that was creating the page below the open dialog at that time, as the page can open the dialog while it
 /// is created, or <see langword="null"/> if the page was shown.
 /// </param>
-internal readonly record struct ShownRoute(Routing.Route Route, Routing.Route Page, Navigator Leaf, NavigationAttempts.Attempt? Creating)
+/// <param name="PageNumber">
+/// The number of the page below the open dialog (see <see cref="Navigator.ShownPage"/>) when the page was shown.
+/// </param>
+internal readonly record struct ShownRoute(
+    Routing.Route Route,
+    Routing.Route Page,
+    Navigator Leaf,
+    NavigationAttempts.Attempt? Creating = null,
+    long PageNumber = 0
+)
 {
     /// <summary>
     /// Reads what is shown now from the navigators.
     /// </summary>
     /// <param name="leaf">The navigator of the innermost region.</param>
     /// <returns>What is shown.</returns>
-    public static ShownRoute Read(Navigator leaf) => new(leaf.Route, ReadPage(leaf), leaf, DialogOf(leaf)?.Parent?.CreatingAttempt);
+    public static ShownRoute Read(Navigator leaf)
+     => DialogOf(leaf)?.Parent is { } below
+        ? new(leaf.Route, ReadPage(leaf), leaf, below.CreatingAttempt, below.ShownPage)
+        : new(leaf.Route, ReadPage(leaf), leaf);
 
     /// <summary>
     /// Reads the route of the page below the open dialog from the navigator of that page. The route of the dialog has one
@@ -224,8 +236,8 @@ internal readonly record struct ShownRoute(Routing.Route Route, Routing.Route Pa
 
     /// <summary>
     /// Gets what is left of it after a navigation that ended later has failed. When the dialog was closed since, that is the
-    /// page below it. The page that opened the dialog while it was created can have failed too, and then a dialog that did
-    /// not close is over the page that was shown before.
+    /// page below it, unless the page was taken back because its view was not loaded. The page that opened the dialog while
+    /// it was created can have failed too, and then a dialog that did not close is over the page that was shown before.
     /// </summary>
     /// <returns>
     /// The same when the dialog is still open over its page or none was, or <see langword="null"/> if nothing is left.
@@ -235,9 +247,12 @@ internal readonly record struct ShownRoute(Routing.Route Route, Routing.Route Pa
         if (DialogOf(Leaf) is not { Parent: { } below } dialog) return this;
 
         var isOpen = ReferenceEquals(below.ChildNavigator, dialog);
-        if (Creating is { IsAbandoned: true }) return isOpen ? Read(dialog.LeafNavigator) : null;
+        // A page that was being created has got its number if it was shown
+        var number = Creating is null ? PageNumber : Creating.Page;
+        var hasNoPage = number is { } page ? below.IsTakenBack(page) : Creating is { IsAbandoned: true };
+        if (hasNoPage) return isOpen ? Read(dialog.LeafNavigator) : null;
 
-        return isOpen ? this : new(Page, Page, below, Creating: null);
+        return isOpen ? this : new(Page, Page, below);
     }
 }
 

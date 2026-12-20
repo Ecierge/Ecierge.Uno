@@ -214,13 +214,19 @@ public class NavigatorOrchestrationTests
         host.Plan.Loading = segment => segment.Name == "Login" ? load.Task : null;
         var overtaken = host.Root.NavigateRouteAsync(this, "Login").AsTask();
         var queue = new TaskCompletionSource();
-        host.Services.GetRequiredService<ImmediateDispatcher>().HoldNextAction = queue.Task;
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        dispatcher.HoldNextAction = queue.Task;
+        // The wait ends on another thread, so the removal of the page waits for the thread of the user interface
+        dispatcher.HasThreadAccess = false;
         load.SetException(new TimeoutException("The view of 'Login' was not loaded."));
+        dispatcher.HasThreadAccess = true;
+        var isWaiting = dispatcher.HoldNextAction is null && !overtaken.IsCompleted;
 
         await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
         queue.SetResult();
         await overtaken;
 
+        Assert.IsTrue(isWaiting, "Expected the removal of the page to wait.");
         Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page of the newer navigation to stay.");
         Assert.AreEqual(0, ((FakeNavigator)host.Root).ClearCount, "Expected the region not to be emptied after the newer page was shown.");
     }

@@ -110,10 +110,9 @@ internal sealed class NavigationAttempts
     private Action? putBackUnloaded;
 
     /// <summary>
-    /// The number of the page that was taken back last because its view was not loaded, or <see langword="null"/> while
-    /// none was. A page that the control restored has the first number, which no navigation gave it.
+    /// The numbers of the pages that were taken back because their views were not loaded.
     /// </summary>
-    private long? takenBack;
+    private readonly HashSet<long> takenBack = new();
 
     /// <summary>
     /// Gets the number of the page that the region records as shown. Every page has its own; a navigation that finds its
@@ -242,7 +241,7 @@ internal sealed class NavigationAttempts
         lock (gate)
         {
             // Taking the page back gave the region the next number, which it has while nothing else happens to it
-            return shown != shownPage && !(shown == takenBack && shownPage == takenBack + 1);
+            return shown != shownPage && !(takenBack.Contains(shown) && shownPage == shown + 1);
         }
     }
 
@@ -295,6 +294,45 @@ internal sealed class NavigationAttempts
     }
 
     /// <summary>
+    /// Gets a value that tells whether there is a page to take back now (see <see cref="TakeWithdrawal"/>).
+    /// </summary>
+    public bool IsWithdrawalDue
+    {
+        get
+        {
+            lock (gate)
+            {
+                return pending.Count == 0 && withdrawal is not null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Leaves a page whose view was not loaded where it is, because a dialog stays over it. What the page would put back is
+    /// kept, in case the view of the page that replaces it is not loaded either.
+    /// </summary>
+    public void KeepUnloaded()
+    {
+        lock (gate)
+        {
+            withdrawal = null;
+        }
+    }
+
+    /// <summary>
+    /// Tells whether a page was taken back because its view was not loaded.
+    /// </summary>
+    /// <param name="shown">The value of <see cref="Shown"/> when the page was recorded.</param>
+    /// <returns><see langword="true"/> if the page was taken back.</returns>
+    public bool IsTakenBack(long shown)
+    {
+        lock (gate)
+        {
+            return takenBack.Contains(shown);
+        }
+    }
+
+    /// <summary>
     /// Gets what has to be taken back now. Nothing is due while a navigation that may replace the page is under way.
     /// The caller is on the thread of the user interface and takes it back at once: a navigation that shows its page
     /// later could not stop it any more. The region counts as taken over then, as by <see cref="Overtake"/>.
@@ -308,7 +346,7 @@ internal sealed class NavigationAttempts
 
             // A repeat of the navigation that still waits for the same view must not take the page back once more and
             // put back the entities that it found, which are those of the page
-            takenBack = shownPage;
+            takenBack.Add(shownPage);
             var overtakenBefore = overtaken;
             Overtake();
             // The region is free now for a navigation that waits for the thread of the user interface
