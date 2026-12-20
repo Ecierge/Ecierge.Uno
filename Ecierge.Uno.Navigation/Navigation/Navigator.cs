@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Ecierge.Uno.Navigation;
@@ -363,8 +364,17 @@ public abstract class Navigator
                 : await Dispatcher.EnqueueAsync(() => TryRecordShown(page, attempt));
             if (!isRecorded) return result;
 
-            // The view is a control, which is read on the thread of the user interface only
-            await Dispatcher.EnqueueAsync(() => WaitForVisualTree());
+            try
+            {
+                // The view is a control, which is read on the thread of the user interface only. A move that replaced the
+                // view before it was loaded leaves nothing to wait for: a view that was taken out never loads
+                var superseded = request.Superseded;
+                await Dispatcher.EnqueueAsync(() => WaitForVisualTree(superseded));
+            }
+            catch (OperationCanceledException) when (request.Superseded.IsCancellationRequested)
+            {
+                return SupersededResult();
+            }
         }
         else
         {
@@ -536,6 +546,11 @@ public abstract class Navigator
     /// <summary>
     /// Waits until the content that was just shown is loaded. The default does not wait.
     /// </summary>
-    /// <returns>A task that completes when the content is loaded.</returns>
-    protected virtual ValueTask WaitForVisualTree() => ValueTask.CompletedTask;
+    /// <param name="cancellationToken">
+    /// Tells that nobody waits for the content any more, as when the navigation was superseded: a view that a newer
+    /// navigation replaced before it was loaded never loads, so the wait must end and release what it holds.
+    /// </param>
+    /// <returns>A task that completes when the content is loaded, or is cancelled with the token.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    protected virtual ValueTask WaitForVisualTree(CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }

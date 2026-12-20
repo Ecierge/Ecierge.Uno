@@ -12,6 +12,8 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 [TestClass, UnitTestCategory, NavigationTestCategory]
 public class SupersededNavigationTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     private static string[] Paths(NavigationTestHost host) => host.Root.Journal.Entries.Select(e => e.Path).ToArray();
 
     /// <summary>A host whose building b2 loads only when the test says so.</summary>
@@ -52,6 +54,28 @@ public class SupersededNavigationTests
         Assert.AreEqual(0, host.Root.Journal.CurrentIndex, "Expected the position to be where the move went.");
     }
 
+    [TestMethod]
+    [DataRow("Building", DisplayName = "the view of the page with the region")]
+    [DataRow("Menu", DisplayName = "the view of the page in the region")]
+    public async Task Going_back_while_the_view_of_a_page_loads_must_give_that_navigation_up(string held)
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        await host.Root.NavigateRouteAsync(this, "Login");
+        var load = new TaskCompletionSource();
+        var isHeld = 1;
+        // Only the view of the navigation that is left is held: the page that the user goes back to loads at once
+        host.Plan.Loading = segment => segment.Name == held && Interlocked.Exchange(ref isHeld, 0) == 1 ? load.Task : null;
+        var pending = host.Root.NavigateRouteAsync(this, "Building/b2/Menu").AsTask();
+
+        var back = await host.Root.GoBackAsync(this);
+        var response = await pending.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken);
+
+        Assert.IsTrue(back.Success, "Expected the previous page to be shown.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation whose view the user did not wait for to be given up.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page that the user went back to.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu", "Login" }, Paths(host), "Expected the page that was left not to be recorded.");
+    }
     [TestMethod]
     public async Task A_region_that_waits_to_be_emptied_must_keep_the_page_of_a_later_move()
     {

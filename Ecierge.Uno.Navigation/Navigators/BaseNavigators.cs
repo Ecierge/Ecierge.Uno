@@ -1,6 +1,7 @@
 namespace Ecierge.Uno.Navigation.Navigators;
 
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Ecierge.Uno.Navigation;
@@ -89,7 +90,7 @@ public abstract class FactoryNavigator<TTarget> : Navigator<TTarget>
     protected virtual FrameworkElement? WaitForVisualTreeTarget => Target;
 
     /// <inheritdoc/>
-    protected override async ValueTask WaitForVisualTree()
+    protected override async ValueTask WaitForVisualTree(CancellationToken cancellationToken)
     {
         FrameworkElement? target = WaitForVisualTreeTarget;
         if (target is null) return;
@@ -103,7 +104,15 @@ public abstract class FactoryNavigator<TTarget> : Navigator<TTarget>
                     tcs.TrySetResult();
             }
             target.Loaded += Loaded;
-            await tcs.Task;
+            try
+            {
+                await tcs.Task.WaitAsync(cancellationToken);
+            }
+            finally
+            {
+                // A view that was replaced before it was loaded never raises Loaded: nothing may keep the handler
+                target.Loaded -= Loaded;
+            }
         }
     }
 }

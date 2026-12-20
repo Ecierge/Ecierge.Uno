@@ -37,6 +37,11 @@ internal sealed class FakeRegionPlan
     public Func<FakeNavigator, bool> CanClear { get; set; } = _ => false;
 
     /// <summary>
+    /// Gets or sets a function that may give the task that the load of a view takes.
+    /// </summary>
+    public Func<NameSegment, Task?>? Loading { get; set; }
+
+    /// <summary>
     /// Gets the requests of all the navigators in the order in which they were navigated.
     /// </summary>
     public List<(FakeNavigator Navigator, NavigationRequest Request)> Navigated { get; } = new();
@@ -105,10 +110,16 @@ internal class FakeNavigator : Navigator
         return true;
     }
 
-    protected override ValueTask WaitForVisualTree()
+    protected override async ValueTask WaitForVisualTree(CancellationToken cancellationToken)
     {
         // As the navigators of the library, which read the view of the page from its control
         if (!Dispatcher.HasThreadAccess) throw new InvalidOperationException("The view is read off the thread of the user interface.");
+
+        if (Route.LastNamedSegment?.NameSegment is { } shown)
+        {
+            // A view that was replaced before it was loaded never loads: the wait ends with the navigation
+            if (Plan.Loading?.Invoke(shown) is { } loading) await loading.WaitAsync(cancellationToken);
+        }
 
         if (!lastResultWasSkipped
             && Route.LastNamedSegment?.NameSegment is { } segment
@@ -116,8 +127,6 @@ internal class FakeNavigator : Navigator
         {
             Scope.CreateScope(this, segment, navigatorType);
         }
-
-        return ValueTask.CompletedTask;
     }
 }
 
@@ -172,7 +181,7 @@ internal sealed class FakeSelectorNavigator : SelectorNavigator<Microsoft.UI.Xam
         return true;
     }
 
-    protected override async ValueTask WaitForVisualTree()
+    protected override async ValueTask WaitForVisualTree(CancellationToken cancellationToken)
     {
         if (!Dispatcher.HasThreadAccess) throw new InvalidOperationException("The view is read off the thread of the user interface.");
 
@@ -215,7 +224,7 @@ internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
         return new(new NavigationResult(request));
     }
 
-    protected override ValueTask WaitForVisualTree()
+    protected override ValueTask WaitForVisualTree(CancellationToken cancellationToken)
     {
         if (!Dispatcher.HasThreadAccess) throw new InvalidOperationException("The view is read off the thread of the user interface.");
 
