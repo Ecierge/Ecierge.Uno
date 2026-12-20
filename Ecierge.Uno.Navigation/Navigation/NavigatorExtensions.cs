@@ -910,16 +910,28 @@ public static class NavigatorExtensions
         // The first navigator that does not show its step of the target has to navigate
         var changed = 0;
         var lengthBefore = 0;
-        while (changed < chain.Count)
+        for (; changed < chain.Count; changed++)
         {
-            var length = chain[changed].Route.Segments.Length;
-            if (length <= lengthBefore || chain[changed].Route.CommonPrefixLength(target) < length) break;
+            if (ShowsItsStep(chain[changed])) lengthBefore = chain[changed].Route.Segments.Length;
+            else if (!IsEmptyUnderDialog(changed)) break;
+        }
+
+        bool ShowsItsStep(Navigator region)
+        {
+            var length = region.Route.Segments.Length;
             // A value belongs to the step of its page, so a navigator whose page lacks the value that the target gives
             // it does not show its step yet. The route goes through that navigator, not below it
-            if (length < target.Segments.Length && target.Segments[length] is DataSegmentInstance) break;
-            lengthBefore = length;
-            changed++;
+            return length > lengthBefore
+                && region.Route.CommonPrefixLength(target) == length
+                && !(length < target.Segments.Length && target.Segments[length] is DataSegmentInstance);
         }
+
+        // The dialog of the target can be open over a region that shows no page, which is no step of a route
+        bool IsEmptyUnderDialog(int index)
+         => chain[index].Route.Segments.Length <= lengthBefore
+            && index + 1 < chain.Count
+            && chain[index + 1] is IDialogNavigator
+            && ShowsItsStep(chain[index + 1]);
 
         // What the route still needs after the steps that are shown; none if the target is not longer than what is shown
         var tail = lengthBefore >= target.Segments.Length

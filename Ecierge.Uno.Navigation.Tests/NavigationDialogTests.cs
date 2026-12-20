@@ -531,6 +531,60 @@ public class NavigationDialogTests
         Assert.AreEqual("Layout/Home/!Edit/Name", host.Root.ActualRoute.ToPath(), "Expected the page inside the dialog over the home page.");
     }
 
+    /// <summary>
+    /// Opens the dialog Edit with its page Name over the page Home, whose region shows no page.
+    /// </summary>
+    private static async Task<NavigationTestHost> OpenDialogOverEmptyRegion()
+    {
+        var host = NavigationTestHost.Create((views, _, routes) =>
+        {
+            views.Register(new ViewMap<PageView>());
+            routes.Register((v, _) => [
+                new NameSegment(
+                    "Home",
+                    v[typeof(PageView)],
+                    nested: [
+                        new NameSegment("Tab", v[typeof(PageView)]),
+                        new DialogSegment(
+                            "Edit",
+                            v[typeof(PageView)],
+                            nested: [new NameSegment("Name", v[typeof(PageView)]), new NameSegment("Color", v[typeof(PageView)])])
+                    ])
+            ]);
+        });
+        var response = await host.Root.NavigateRouteAsync(typeof(NavigationDialogTests), "Home/!Edit/Name");
+        Assert.IsTrue(response.Success, "Expected the dialog to open.");
+        return host;
+    }
+
+    [TestMethod]
+    public async Task A_move_to_the_route_that_is_shown_must_keep_its_dialog_over_a_region_that_shows_no_page()
+    {
+        using var host = await OpenDialogOverEmptyRegion();
+        var dialog = Dialog(host);
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Home/!Edit/Name"));
+
+        Assert.IsTrue(response.Success, "Expected the route that is shown already to be a success.");
+        Assert.AreEqual(0, dialog.CloseCount, "Expected the dialog, which is right, not to be closed.");
+        Assert.AreSame(dialog, Dialog(host), "Expected the dialog that was open and not another one.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_between_the_pages_of_a_dialog_must_keep_the_dialog_over_a_region_that_shows_no_page()
+    {
+        using var host = await OpenDialogOverEmptyRegion();
+        var dialog = Dialog(host);
+        await dialog.ChildNavigator!.NavigateRouteAsync(this, "Color");
+
+        var response = await host.Root.GoBackAsync(this);
+
+        Assert.IsTrue(response.Success, "Expected going back to succeed.");
+        Assert.AreEqual("Home/!Edit/Name", host.Root.ActualRoute.ToPath(), "Expected the page of the entry in the dialog.");
+        Assert.AreEqual("Home/!Edit/Name", host.Root.Journal.Current!.Path, "Expected the history to stand at the entry.");
+        Assert.AreEqual(0, dialog.CloseCount, "Expected the dialog, which is right, not to be closed.");
+    }
+
     [TestMethod]
     [DataRow(0, DisplayName = "requested through the root")]
     [DataRow(1, DisplayName = "requested through the region of the layout")]
