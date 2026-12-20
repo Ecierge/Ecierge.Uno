@@ -25,8 +25,12 @@ public interface INavigationStatus
 
     /// <summary>
     /// Raised, after <see cref="NavigationFinished"/>, when the navigation failed or was refused, also when a listener of
-    /// <see cref="NavigationFinished"/> throws.
+    /// <see cref="NavigationFinished"/> throws while it is told of that failure.
     /// </summary>
+    /// <remarks>
+    /// A listener of <see cref="NavigationFinished"/> that throws when it is told of a navigation that succeeded does not
+    /// raise it: the exception reaches the code that started the navigation.
+    /// </remarks>
     event EventHandler<NavigationFailedResponse> NavigationFailed;
 
     /// <summary>
