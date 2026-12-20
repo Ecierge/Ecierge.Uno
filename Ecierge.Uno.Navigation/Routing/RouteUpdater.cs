@@ -464,6 +464,8 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
         {
             var route = options.Value.DialogsInHistory ? shown.Route : shown.Page;
             if (!route.Segments.IsEmpty) root.Journal.RecordShown(route, publication.HistoryMode, shown.Page);
+            // No page is left to be the only entry, as after a dialog that was shown over no page
+            else if (publication.HistoryMode == HistoryMode.Reset) root.Journal.Clear();
         }
 
         if (logger.IsEnabled(LogLevel.Trace))

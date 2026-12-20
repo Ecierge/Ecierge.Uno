@@ -331,7 +331,8 @@ public static class NavigatorExtensions
     }
 
     /// <summary>
-    /// Clears the history without showing anything: the page that is shown becomes its only entry.
+    /// Clears the history without showing anything: the page that is shown becomes its only entry. When no page is shown,
+    /// no entry is left.
     /// </summary>
     private static ValueTask<NavigationResponse> ResetHistoryAsync(this Navigator navigator)
     {

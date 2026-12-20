@@ -85,6 +85,26 @@ public class NavigationDialogTests
     }
 
     [TestMethod]
+    public async Task A_bare_clear_qualifier_must_clear_the_history_when_no_page_is_shown()
+    {
+        using var host = NavigationTestHost.Create((views, _, routes) =>
+        {
+            views.Register(new ViewMap<PageView>());
+            routes.Register((v, _) => [new DialogSegment("Welcome", v[typeof(PageView)]), new DialogSegment("News", v[typeof(PageView)])]);
+        });
+        await host.Root.NavigateRouteAsync(this, "!Welcome");
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("!News"));
+        await host.Root.GoBackAsync(this);
+        Dialog(host).CloseByUser();
+
+        var response = await host.Root.NavigateRouteAsync(this, "-/");
+
+        Assert.IsTrue(response.Success, "Expected the history to be cleared.");
+        Assert.IsEmpty(Paths(host), "Expected no entry, as no page is shown.");
+        Assert.IsFalse(host.Root.Journal.CanGoForward, "Expected no way forward to the dialogs.");
+    }
+
+    [TestMethod]
     public async Task Going_back_must_close_a_dialog_that_is_an_entry_and_keep_the_page_below()
     {
         var (host, layout) = await OpenMenuWithDialog(true);
