@@ -565,7 +565,8 @@ public static class NavigatorExtensions
         NavigationResponse? Left()
         {
             if (navigation.IsSuperseded) return Superseded();
-            if (dialog is not null && !ReferenceEquals(dialog.Parent?.ChildNavigator, dialog)) return DialogClosed();
+            if (dialog is not null && !ReferenceEquals(dialog.Parent?.ChildNavigator, dialog))
+                return reached.IsShownUnder(dialog) ? DialogClosed() : Superseded();
 
             // A newer navigation can have replaced a page that this one goes on from, or the region that it goes on in
             var isReplaced = !reached.IsShown || (reached.IsStartedOnScreen && !currentNavigator.IsOnScreen);
@@ -686,7 +687,10 @@ public static class NavigatorExtensions
                                 dialog = dialog.ChildNavigator;
                             }
 
-                            if (dialog is null) return DialogClosed();
+                            if (dialog is null) return Left() ?? DialogClosed();
+                            // That region shows the page under the dialog, which the dialog is for, unless the page is still
+                            // created and gets its number later
+                            if (dialog.Parent is { IsNavigating: false } below) reached.MoveTo(below, below.Route, below.ShownPage);
                             currentNavigator = dialog;
                             // The page of a dialog is the one that its own navigator shows, which the navigator of the page
                             // below it did not number

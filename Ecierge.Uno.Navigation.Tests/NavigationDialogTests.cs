@@ -672,6 +672,48 @@ public class NavigationDialogTests
     }
 
     [TestMethod]
+    [DataRow("Layout/Home/!Edit/Name", "/Login", "Login", DisplayName = "a page around the one under the dialog is replaced")]
+    [DataRow("Layout/Home/!Edit/Name", "/Layout/Other", "Layout/Other", DisplayName = "the page under the dialog is replaced")]
+    [DataRow("!Edit/Name", "/Layout/Other", "Layout/Other", DisplayName = "the page under a dialog that was requested through the root is replaced")]
+    public async Task A_page_inside_a_dialog_must_be_given_up_when_a_newer_navigation_closes_the_dialog_and_replaces_the_page_under_it(
+        string route,
+        string newer,
+        string shown
+    )
+    {
+        using var host = NavigationTestHost.Create((views, _, routes) =>
+        {
+            views.Register(new ViewMap<PageView>());
+            routes.Register((v, _) => [
+                new NameSegment("Login", v[typeof(PageView)]),
+                new NameSegment(
+                    "Layout",
+                    v[typeof(PageView)],
+                    nested: [
+                        new NameSegment("Home", v[typeof(PageView)]),
+                        new NameSegment("Other", v[typeof(PageView)]),
+                        new DialogSegment("Edit", v[typeof(PageView)], nested: [new NameSegment("Name", v[typeof(PageView)])])
+                    ])
+            ]);
+        });
+        await host.Root.NavigateRouteAsync(this, "Layout/Home");
+        var creation = new TaskCompletionSource();
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == "Name" ? creation.Task : null;
+        var opening = host.Root.NavigateRouteAsync(this, route).AsTask();
+        var dialog = Dialog(host);
+        var replaced = await host.Root.NavigateToAsync(this, host.Root.ParseRoute(newer));
+
+        creation.SetResult();
+        var response = await opening;
+
+        Assert.IsTrue(replaced.Success, "Expected the newer page to be shown.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog to be closed for it.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation to be given up, as the user has not closed its dialog.");
+        Assert.AreEqual(shown, host.Root.ActualRoute.ToPath(), "Expected the newer page to stay.");
+        Assert.AreEqual(shown, host.Root.Journal.Current!.Path, "Expected the history to have it.");
+    }
+
+    [TestMethod]
     public async Task Closing_a_dialog_as_soon_as_it_is_shown_must_not_be_a_failure()
     {
         using var host = NavigationTestHost.Create(RegisterPageWithDialogs);
@@ -688,6 +730,29 @@ public class NavigationDialogTests
         Assert.IsTrue(response.Success, "Expected no failure, because the user closed the dialog.");
         Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the page below the dialog.");
         Assert.AreSequenceEqual(new[] { "Login" }, Paths(host), "Expected the page that is shown, and no entry of the closed dialog.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_must_be_given_up_when_a_newer_navigation_replaces_its_page_before_the_dialog_has_loaded()
+    {
+        using var host = NavigationTestHost.Create(RegisterPageWithDialogs);
+        await host.Root.NavigateRouteAsync(this, "Login");
+        var regionOf = host.Plan.ChildNavigatorType;
+        Task<NavigationResponse>? newer = null;
+        host.Plan.ChildNavigatorType = segment =>
+        {
+            // The dialog is on the screen, and its navigation still waits for its view
+            if (segment.Name == "Edit") newer = host.Root.NavigateRouteAsync(this, "Other").AsTask();
+            return regionOf(segment);
+        };
+
+        var response = await host.Root.NavigateRouteAsync(this, "!Edit/Name");
+        var replaced = await newer!;
+
+        Assert.IsTrue(replaced.Success, "Expected the newer page to be shown.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the dialog to be given up, as the user has not closed it.");
+        Assert.AreEqual("Other", host.Root.ActualRoute.ToPath(), "Expected the newer page to stay.");
+        Assert.AreSequenceEqual(new[] { "Login", "Other" }, Paths(host), "Expected no entry of the dialog.");
     }
 
     [TestMethod]

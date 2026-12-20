@@ -125,13 +125,18 @@ internal sealed class ReachedPages
     /// It is <see langword="true"/> if there is no page to go on from.
     /// </summary>
     public bool IsShown
-    {
-        get
-        {
-            var reached = pages;
-            return reached.All(page => page.IsThere)
-                && (!IsStartedOnScreen || reached.IsEmpty || reached[^1].Region.IsOnScreen)
-                && (creatingAttempt is null || !(creating?.IsPageLost(creatingAttempt) ?? false));
-        }
-    }
+     => AreShown(pages) && (creatingAttempt is null || !(creating?.IsPageLost(creatingAttempt) ?? false));
+
+    /// <summary>
+    /// Tells whether the pages under a dialog that the navigation has opened are still shown, as <see cref="IsShown"/> does
+    /// for all the pages. They are when the user has closed the dialog, and are not when a newer navigation has closed it to
+    /// replace one of them.
+    /// </summary>
+    /// <param name="dialog">The navigator of the dialog.</param>
+    /// <returns><see langword="true"/> if the pages that the navigation reached before the dialog are still shown.</returns>
+    public bool IsShownUnder(Navigator dialog)
+     => AreShown([.. pages.TakeWhile(page => !ReferenceEquals(page.Region, dialog))]);
+
+    private bool AreShown(ImmutableArray<Page> reached)
+     => reached.All(page => page.IsThere) && (!IsStartedOnScreen || reached.IsEmpty || reached[^1].Region.IsOnScreen);
 }
