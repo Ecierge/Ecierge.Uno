@@ -6,6 +6,14 @@ using System.Threading.Tasks;
 using System.Threading.Tasks.Sources;
 using Microsoft.UI.Dispatching;
 
+/// <summary>
+/// Runs work on the thread of a <see cref="DispatcherQueue"/> and waits for it.
+/// </summary>
+/// <remarks>
+/// Every method reads the task of its builder before it queues the work. The builder creates the task when it is read
+/// first and loses a result that is set at that moment, so work that ends on the other thread by then would leave its
+/// caller waiting forever.
+/// </remarks>
 public static class DispatcherQueueExtensions
 {
     private static readonly bool IsHasThreadAccessPropertyAvailable = true;
@@ -22,6 +30,7 @@ public static class DispatcherQueueExtensions
         static ValueTask TryEnqueueAsync(DispatcherQueue dispatcher, Action function, DispatcherQueuePriority priority)
         {
             var taskCompletionSource = PoolingAsyncValueTaskMethodBuilder.Create();
+            var task = taskCompletionSource.Task;
             if (!dispatcher.TryEnqueue(priority, delegate
             {
                 try
@@ -38,7 +47,7 @@ public static class DispatcherQueueExtensions
                 taskCompletionSource.SetException(GetEnqueueException("Failed to enqueue the operation"));
             }
 
-            return taskCompletionSource.Task;
+            return task;
         }
     }
 
@@ -53,6 +62,7 @@ public static class DispatcherQueueExtensions
         static ValueTask<T> TryEnqueueAsync(DispatcherQueue dispatcher, Func<T> function, DispatcherQueuePriority priority)
         {
             var taskCompletionSource = PoolingAsyncValueTaskMethodBuilder<T>.Create();
+            var task = taskCompletionSource.Task;
             if (!dispatcher.TryEnqueue(priority, delegate
             {
                 try
@@ -68,7 +78,7 @@ public static class DispatcherQueueExtensions
                 taskCompletionSource.SetException(GetEnqueueException("Failed to enqueue the operation"));
             }
 
-            return taskCompletionSource.Task;
+            return task;
         }
     }
 
@@ -83,6 +93,7 @@ public static class DispatcherQueueExtensions
         static ValueTask TryEnqueueAsync(DispatcherQueue dispatcher, Func<ValueTask> function, DispatcherQueuePriority priority)
         {
             var taskCompletionSource = PoolingAsyncValueTaskMethodBuilder.Create();
+            var task = taskCompletionSource.Task;
             if (!dispatcher.TryEnqueue(priority, async delegate
             {
                 try
@@ -99,7 +110,7 @@ public static class DispatcherQueueExtensions
                 taskCompletionSource.SetException(GetEnqueueException("Failed to enqueue the operation"));
             }
 
-            return taskCompletionSource.Task;
+            return task;
         }
     }
 
@@ -115,6 +126,7 @@ public static class DispatcherQueueExtensions
         {
             Func<ValueTask<T>> function2 = function;
             PoolingAsyncValueTaskMethodBuilder<T> taskCompletionSource = PoolingAsyncValueTaskMethodBuilder<T>.Create();
+            var task = taskCompletionSource.Task;
             if (!dispatcher.TryEnqueue(priority, async delegate
             {
                 try
@@ -132,7 +144,7 @@ public static class DispatcherQueueExtensions
                 taskCompletionSource.SetException(GetEnqueueException("Failed to enqueue the operation"));
             }
 
-            return taskCompletionSource.Task;
+            return task;
         }
     }
 
