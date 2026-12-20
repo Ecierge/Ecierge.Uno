@@ -509,6 +509,39 @@ public sealed class NavigationRegionTests
         Assert.AreEqual("Details/42/History", tree.RootRegion.Navigator.ActualRoute.ToPath(), "Expected the page of the item after the value.");
     }
 
+    // A view loses its selection on some platforms when it is unloaded, so the test detaches its region itself
+    [TestMethod]
+    public async Task A_selector_bar_item_without_a_segment_name_after_the_value_of_an_item_must_be_reported_when_the_regions_are_attached_again()
+    {
+        using var services = CreateCatalogServices();
+        var tree = await CreateTreeAsync(services, services.GetRequiredService<IRouteRegistry>().RootSegment);
+        var (view, bar) = await ShowBarInsideViewAsync(tree);
+        await NavigatorOf(bar).NavigateRouteAsync(this, "History");
+        var shown = tree.RootRegion.Navigator.ActualRoute;
+
+        bar.DetachRegion();
+        view.DetachRegion();
+        view.AttachRegion("Catalog");
+        bar.AttachRegion("Details");
+
+        var restored = tree.RootRegion.Navigator.ActualRoute;
+        Assert.AreEqual("Details/42/History", shown.ToPath(), "Expected the page after the value before the regions are attached again.");
+        Assert.AreEqual("Details/42/History", restored.ToPath(), "Expected the page of the item that the bar names by its text.");
+    }
+
+    [TestMethod]
+    public async Task A_selection_of_a_selector_bar_item_without_a_segment_name_after_the_value_of_an_item_must_navigate_to_its_page()
+    {
+        using var services = CreateCatalogServices();
+        var tree = await CreateTreeAsync(services, services.GetRequiredService<IRouteRegistry>().RootSegment);
+        var (_, bar) = await ShowBarInsideViewAsync(tree);
+
+        var started = await CountNavigationsAsync(tree, () => bar.SelectedItem = bar.Items[0]);
+
+        Assert.AreEqual(1, started, "Expected one navigation for one selection.");
+        Assert.AreEqual("Details/42/History", tree.RootRegion.Navigator.ActualRoute.ToPath(), "Expected the page of the item that the bar names by its text.");
+    }
+
     /// <summary>
     /// Shows a navigation view of the page Catalog that has opened the item 42, with a navigation view of the page Details
     /// inside, whose item History is not selected yet.
@@ -529,6 +562,26 @@ public sealed class NavigationRegionTests
         inner.AttachRegion("Details");
         await UIHelper.WaitForIdle();
         return (outer, inner);
+    }
+
+    /// <summary>
+    /// Shows a navigation view of the page Catalog that has opened the item 42, with a selector bar of the page Details
+    /// inside, whose item History has no segment name and is not selected yet.
+    /// </summary>
+    private async Task<(NavigationView View, SelectorBar Bar)> ShowBarInsideViewAsync(TestTree tree)
+    {
+        var details = new NavigationViewItem { Content = "Details" };
+        global::Ecierge.Uno.Navigation.Route.SetSegmentName(details, "Details");
+        var bar = new SelectorBar { Items = { new SelectorBarItem { Text = "History" } } };
+        var view = new NavigationView { PaneDisplayMode = NavigationViewPaneDisplayMode.Top, MenuItems = { details }, Content = bar };
+        await ShowInHostAsync(tree, view);
+        await UIHelper.WaitForLoaded(bar);
+        view.AttachRegion("Catalog");
+        var opened = await NavigatorOf(view).NavigateRouteAsync(this, "Details/42");
+        Assert.IsTrue(opened.Success, "Expected the item to open for its value.");
+        bar.AttachRegion("Details");
+        await UIHelper.WaitForIdle();
+        return (view, bar);
     }
 
     /// <summary>

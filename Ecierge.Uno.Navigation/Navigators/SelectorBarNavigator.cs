@@ -71,7 +71,7 @@ internal class SelectorBarNavigator : SelectorNavigator<SelectorBar>
     {
         var segmentName = RouteProperties.GetSegmentName(item);
         return Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == segmentName)
-            ?? Region.Segment.Nested.FirstOrDefault(s => s.Name == item.Text);
+            ?? Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == item.Text);
     }
 
     protected override NavigationResult SelectItem(NavigationRequest request)
