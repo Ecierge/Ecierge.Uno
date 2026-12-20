@@ -567,7 +567,11 @@ public abstract class Navigator
     /// route of the region around it. A navigator that can tell what its control shows overrides this and calls
     /// <see cref="TryRestoreShown"/>; the default does nothing, so a region shows nothing until it navigates.
     /// </summary>
-    internal virtual void RestoreShown() { }
+    /// <param name="shownBefore">
+    /// The route that the last region of the control had when it was detached, or <see langword="null"/> if the control had
+    /// none.
+    /// </param>
+    internal virtual void RestoreShown(Routing.Route? shownBefore) { }
 
     /// <summary>
     /// Takes the page of the segment as the one that the region shows, without navigating to it. The route and the
@@ -575,15 +579,23 @@ public abstract class Navigator
     /// announced or recorded: the control shows the page, and the history has it from the navigation that showed it.
     /// </summary>
     /// <param name="segment">The segment of the page that the control shows.</param>
+    /// <param name="shownBefore">
+    /// The route that the last region of the control had, as <see cref="RestoreShown"/> gets it. The control tells only the
+    /// segment of the page, and the value that the page is shown for is taken from this route, with the handle of its
+    /// entity. A route inside other pages or other values than those around the region now says nothing about the page.
+    /// </param>
     /// <returns>
     /// <see langword="false"/> if the segment cannot follow the route of the region, which then stays as it is.
     /// </returns>
-    internal bool TryRestoreShown(NameSegment segment)
+    internal bool TryRestoreShown(NameSegment segment, Routing.Route? shownBefore = null)
     {
         if (!Route.CanAdd(segment)) return false;
 
         Target?.SetNestedSegmentName(segment.Name);
-        Route = Route.Add(segment);
+        var page = Route.Add(segment);
+        Route = shownBefore is not null && page.IsPrefixOf(shownBefore)
+            ? Route.Join(shownBefore.LastPage()).WithGivenBelow(Route, shownBefore.Given)
+            : page;
         return true;
     }
 

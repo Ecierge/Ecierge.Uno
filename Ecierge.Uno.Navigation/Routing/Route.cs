@@ -334,6 +334,21 @@ public record Route
      => route.Segments.IsEmpty ? this : TrimHead(route.Segments[route.Segments.Length - 1]);
 
     /// <summary>
+    /// Gets the last page of the route as a route of its own, which can be shown again inside the pages that it is in: the
+    /// page and its value, the entity of the value and what the caller of the page gave. The pages before it are left out
+    /// with their data, as they give theirs anew.
+    /// </summary>
+    /// <returns>The route, which is empty if this one is.</returns>
+    internal Route LastPage()
+    {
+        if (Segments.IsEmpty) return this;
+
+        if (Segments[^1] is not DataSegmentInstance { DataSegment.Name: var name }) return Remade(Segments[^1..], Given);
+
+        return Remade(Segments[^2..], Data.TryGetValue(name, out var value) ? Given.SetItem(name, value) : Given);
+    }
+
+    /// <summary>
     /// Removes all steps after the given step, together with the data of the removed data segments.
     /// </summary>
     /// <param name="segment">The last step to keep.</param>

@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 
+using Ecierge.Uno.App.Models;
 using Ecierge.Uno.App.Presentation;
 using Ecierge.Uno.Navigation;
 
@@ -418,6 +419,62 @@ public sealed class NavigationRegionTests
         Assert.AreEqual("Tab2", tree.RootRegion.Navigator.ActualRoute.ToPath(), "Expected the region of the view to report the item that the view shows.");
     }
 
+    [TestMethod]
+    public async Task A_selector_bar_that_is_loaded_again_must_report_the_value_of_the_item_that_it_still_shows()
+    {
+        using var services = CreateCatalogServices();
+        var tree = await CreateTreeAsync(services, services.GetRequiredService<IRouteRegistry>().RootSegment);
+        var details = new SelectorBarItem { Text = "Details" };
+        var bar = new SelectorBar { Items = { details } };
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(bar, "Catalog");
+        await ShowInHostAsync(tree, bar);
+        var opened = await NavigatorOf(bar).NavigateRouteAsync(this, "Details/42");
+        var shown = tree.RootRegion.Navigator.ActualRoute;
+        await RemoveFromHostAsync(tree, bar);
+
+        await ShowInHostAsync(tree, bar);
+        await UIHelper.WaitForIdle();
+
+        var restored = tree.RootRegion.Navigator.ActualRoute;
+        Assert.IsTrue(opened.Success, "Expected the item to open for its value.");
+        Assert.AreSame(details, bar.SelectedItem, "Expected the bar to keep its selection.");
+        Assert.AreEqual("Details/42", restored.ToPath(), "Expected the item with the value that it was opened for.");
+        Assert.AreSame(shown.Data["Item"], restored.Data["Item"], "Expected the handle of the entity that the page shows.");
+    }
+
+    // A view loses its selection on some platforms when it is unloaded, so the test detaches its region itself
+    [TestMethod]
+    public async Task A_page_after_the_value_of_an_item_must_be_reported_when_the_regions_are_attached_again()
+    {
+        using var services = CreateCatalogServices();
+        var tree = await CreateTreeAsync(services, services.GetRequiredService<IRouteRegistry>().RootSegment);
+        var details = new NavigationViewItem { Content = "Details" };
+        global::Ecierge.Uno.Navigation.Route.SetSegmentName(details, "Details");
+        var history = new SelectorBarItem { Text = "History" };
+        global::Ecierge.Uno.Navigation.Route.SetSegmentName(history, "History");
+        var bar = new SelectorBar { Items = { history } };
+        var view = new NavigationView { PaneDisplayMode = NavigationViewPaneDisplayMode.Top, MenuItems = { details }, Content = bar };
+        await ShowInHostAsync(tree, view);
+        await UIHelper.WaitForLoaded(bar);
+        view.AttachRegion("Catalog");
+        var opened = await NavigatorOf(view).NavigateRouteAsync(this, "Details/42");
+        bar.AttachRegion("Details");
+        // Ends when the page is shown, which waits until the entity of the value has loaded
+        await NavigatorOf(bar).NavigateRouteAsync(this, "History");
+        var shown = tree.RootRegion.Navigator.ActualRoute;
+
+        bar.DetachRegion();
+        view.DetachRegion();
+        view.AttachRegion("Catalog");
+        bar.AttachRegion("Details");
+
+        var restored = tree.RootRegion.Navigator.ActualRoute;
+        Assert.IsTrue(opened.Success, "Expected the item to open for its value.");
+        Assert.AreEqual("Details/42/History", shown.ToPath(), "Expected the page after the value before the regions are attached again.");
+        Assert.AreEqual("Details/42/History", restored.ToPath(), "Expected the value of the item and the page after it.");
+        Assert.AreSame(shown.Data["Item"], restored.Data["Item"], "Expected the handle of the entity that the pages show.");
+    }
+
     /// <summary>
     /// Clicks the back button of the view while the history of the window has two entries to go back to, and gives the
     /// number of the navigations that the click has started.
@@ -482,7 +539,21 @@ public sealed class NavigationRegionTests
 
     private sealed record TestTree(ContentControl Root, Region RootRegion, StackPanel Panel, ContentControl Host);
 
-    private static async Task<TestTree> CreateTreeAsync()
+    /// <summary>
+    /// Creates the tree with the routes of the sample app.
+    /// </summary>
+    private static Task<TestTree> CreateTreeAsync()
+    {
+        var services = ((App)Application.Current).Host?.Services ?? throw new InvalidOperationException("The host of the app is not built.");
+        var rootSegment = new NameSegment(
+            Qualifiers.Root,
+            services.GetRequiredService<IViewRegistry>()[typeof(Shell)],
+            isDefault: true,
+            nested: services.GetRequiredService<IRouteRegistry>().RootSegment.Nested);
+        return CreateTreeAsync(services, rootSegment);
+    }
+
+    private static async Task<TestTree> CreateTreeAsync(IServiceProvider services, NameSegment rootSegment)
     {
         var host = new ContentControl();
         var panel = new StackPanel();
@@ -490,17 +561,32 @@ public sealed class NavigationRegionTests
         var root = new ContentControl { Content = panel };
         await UIHelper.Load(root);
 
-        // The root region the way WindowExtensions.NavigateAsync attaches it, with the routes of the sample app.
-        var app = (App)Application.Current;
-        var services = app.Host?.Services ?? throw new InvalidOperationException("The host of the app is not built.");
-        var rootSegment = new NameSegment(
-            Qualifiers.Root,
-            services.GetRequiredService<IViewRegistry>()[typeof(Shell)],
-            isDefault: true,
-            nested: services.GetRequiredService<IRouteRegistry>().RootSegment.Nested);
-        var scope = new NavigationScope(services.CreateScope(), app.MainWindow ?? throw new InvalidOperationException("The app has no window."), rootSegment, root);
-        root.AttachRootNavigationRegion(scope);
+        // The root region the way WindowExtensions.NavigateAsync attaches it
+        var window = ((App)Application.Current).MainWindow ?? throw new InvalidOperationException("The app has no window.");
+        root.AttachRootNavigationRegion(new NavigationScope(services.CreateScope(), window, rootSegment, root));
         return new TestTree(root, RegionOf(root) ?? throw new InvalidOperationException("The root region is not attached."), panel, host);
+    }
+
+    /// <summary>
+    /// Creates the services of an application with the page Catalog, which has the page Details of an item with the pages
+    /// Info and History.
+    /// </summary>
+    private static ServiceProvider CreateCatalogServices()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        // Without a rule that allows them, all routes are refused
+        services.AddSingleton<IAuthorizationService, DemoAuthorizationService>();
+        services.AddNavigation(routeBuilder: (_, data, routes) =>
+        {
+            data.Register<EntityNavigationDataMap>();
+            routes.Register((_, d) => [
+                new NameSegment("Catalog", nested: [
+                    new NameSegment("Details", null, new DataSegment("Item", d[typeof(Entity)], true, new NameSegment("Info"), new NameSegment("History")))
+                ])
+            ]);
+        });
+        return services.BuildServiceProvider();
     }
 
     private sealed record RegionHost(ContentControl Control, StackPanel Panel);
@@ -561,6 +647,9 @@ public sealed class NavigationRegionTests
     }
 
     private static Region? RegionOf(FrameworkElement element) => element.GetValue(NavigationProperties.InfoProperty) as Region;
+
+    private static Navigator NavigatorOf(FrameworkElement element)
+     => (RegionOf(element) ?? throw new InvalidOperationException("The element has no region.")).Navigator;
 
     private static T? FindDescendant<T>(DependencyObject parent, string name)
         where T : FrameworkElement
