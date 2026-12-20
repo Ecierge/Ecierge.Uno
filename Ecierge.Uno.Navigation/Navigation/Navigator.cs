@@ -593,10 +593,25 @@ public abstract class Navigator
 
         Target?.SetNestedSegmentName(segment.Name);
         var page = Route.Add(segment);
+        // Only the page of the segment and its value come from the route: a dialog over the page, or a page inside it,
+        // is not what the control shows, and its own navigator shows it
         Route = shownBefore is not null && page.IsPrefixOf(shownBefore)
-            ? Route.Join(shownBefore.LastPage()).WithGivenBelow(Route, shownBefore.Given)
+            ? Route.Join(PageAt(shownBefore, page.Segments.Length)).WithGivenBelow(Route, shownBefore.Given)
             : page;
         return true;
+    }
+
+    /// <summary>
+    /// Gets the page that ends at the given depth of a route, with its value and without the steps after it.
+    /// </summary>
+    /// <param name="route">The route of the pages.</param>
+    /// <param name="depth">The number of the steps up to the page, without its value.</param>
+    /// <returns>The page as a route of its own, as <see cref="Routing.Route.LastPage"/> gives it.</returns>
+    private static Routing.Route PageAt(Routing.Route route, int depth)
+    {
+        // The value of the page is the step after it
+        if (depth < route.Segments.Length && route.Segments[depth] is DataSegmentInstance) depth++;
+        return route.Take(depth).LastPage();
     }
 
     /// <summary>
