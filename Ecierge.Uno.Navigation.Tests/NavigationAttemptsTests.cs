@@ -8,16 +8,15 @@ public class NavigationAttemptsTests
     private static NavigationAttempts.Attempt Begin(NavigationAttempts attempts) => attempts.Begin(() => { }, () => { });
 
     [TestMethod]
-    public void A_navigation_must_record_its_own_page_also_when_a_newer_one_has_shown_its_page_since()
+    public void The_page_of_a_navigation_must_count_as_replaced_once_a_newer_one_has_shown_its_page()
     {
         var attempts = new NavigationAttempts();
         var older = Begin(attempts);
         var newer = Begin(attempts);
-
-        // Each succeeds on a thread of its own, and the newer one does before the older one records its page
         attempts.Succeed(older, isLeft: false);
-        attempts.Succeed(newer, isLeft: false);
         var recorded = attempts.Record(older);
+
+        attempts.Succeed(newer, isLeft: false);
 
         Assert.IsTrue(attempts.IsReplaced(recorded), "Expected the page of the older navigation to count as replaced.");
         Assert.IsTrue(attempts.IsPageLost(older), "Expected the older navigation not to have its page any more.");
@@ -50,5 +49,36 @@ public class NavigationAttemptsTests
         attempts.Overtake();
 
         Assert.IsTrue(attempts.IsReplaced(recorded), "Expected the emptied page to count as replaced, as it was not taken back.");
+    }
+
+    [TestMethod]
+    public void A_navigation_that_waits_for_the_thread_must_be_overtaken_by_a_newer_page_or_by_emptying_the_region()
+    {
+        var attempts = new NavigationAttempts();
+        var older = attempts.Begin(() => { }, () => { });
+        var started = attempts.Started;
+
+        attempts.Succeed(older, isLeft: false);
+        Assert.IsFalse(attempts.IsOvertakenSince(started), "Expected an older navigation not to overtake it.");
+
+        attempts.Succeed(attempts.Begin(() => { }, () => { }), isLeft: false);
+        Assert.IsTrue(attempts.IsOvertakenSince(started), "Expected the page of a newer navigation to overtake it.");
+
+        started = attempts.Started;
+        attempts.Overtake();
+        Assert.IsTrue(attempts.IsOvertakenSince(started), "Expected the emptying of the region to overtake it.");
+    }
+
+    [TestMethod]
+    public void A_navigation_that_waits_for_the_thread_must_go_on_after_a_page_that_was_not_loaded_is_taken_back()
+    {
+        var attempts = new NavigationAttempts();
+        attempts.Succeed(attempts.Begin(() => { }, () => { }), isLeft: false);
+        var started = attempts.Started;
+
+        attempts.Withdraw(attempts.Shown, () => true);
+        attempts.TakeWithdrawal()!();
+
+        Assert.IsFalse(attempts.IsOvertakenSince(started), "Expected the region to be free for the navigation.");
     }
 }

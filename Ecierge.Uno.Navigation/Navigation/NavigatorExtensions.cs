@@ -777,7 +777,7 @@ public static class NavigatorExtensions
             shown ??= currentNavigator.Route;
             // The region gave the page its number when it recorded it, which a newer navigation that shows the page again
             // at the same route changes. A page that was shown already, as the item of a selector, keeps its number
-            reached.MoveTo(currentNavigator, shown, result.ShownPage);
+            reached.MoveTo(currentNavigator, shown, shownPage);
             await currentNavigator.WaitForVisualTreeAsync();
             if (i + 1 >= navigatableSegments.Length || navigatableSegments[i + 1] is DialogSegmentInstance)
             {
