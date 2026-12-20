@@ -198,13 +198,13 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
     internal override void OnRegionDetached() => Target.SelectionChanged -= OnSelectionChanged;
 
     /// <inheritdoc/>
-    internal override void RestoreShown()
+    internal override void RestoreShown(Routing.Route? shownBefore)
     {
         // A view that was loaded again can keep its selection, so the new navigator shows that item without navigating to it
         if (Target.SelectedItem is not { } selectedItem
             || GetSegmentName(selectedItem) is not { } segmentName
             || FindSegment(segmentName) is not { } segment
-            || !TryRestoreShown(segment))
+            || !TryRestoreShown(segment, shownBefore))
             return;
 
         navigatedName = segment.Name;

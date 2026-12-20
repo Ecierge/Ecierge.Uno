@@ -160,6 +160,37 @@ public class RouteTests
     }
 
     [TestMethod]
+    public void LastPage_must_have_the_page_with_its_value_and_entity_and_what_was_given()
+    {
+        var entity = Task.FromResult("entity");
+        var tour = new DataSegment("TourInfo", null);
+        var tours = new NameSegment("Tours", null, tour);
+        var building = new DataSegment("BuildingInfo", null, true, tours);
+        _ = new NameSegment("Building", null, building);
+        var route = Routing.Route.Empty
+            .Add(building, "3f2a", Task.FromResult("building"))
+            .Add(tour, "t1", entity)
+            .WithGiven(NavigationData.Empty.Add("Filter", "free"));
+
+        var page = route.LastPage();
+
+        Assert.AreEqual("Tours/t1", page.ToPath(), "Expected the last named segment with its value.");
+        Assert.AreSequenceEqual(new[] { "Filter", "TourInfo" }, page.Data.Keys.Order(), "Expected the data of the page without that of the page before it.");
+        Assert.AreSame(entity, page.Data["TourInfo"], "Expected the entity of the page.");
+        Assert.AreEqual("free", page.Given["Filter"], "Expected the route to remember what was given.");
+    }
+
+    [TestMethod]
+    public void LastPage_of_a_page_without_a_value_must_not_have_the_data_of_the_page_before_it()
+    {
+        var page = BuildingRoute("3f2a", Task.FromResult("entity")).Add(Menu).LastPage();
+
+        Assert.AreEqual("Menu", page.ToPath(), "Expected only the last page.");
+        Assert.IsEmpty(page.Data, "Expected no data of the building.");
+        Assert.AreEqual(string.Empty, Routing.Route.Empty.LastPage().ToPath(), "Expected nothing of an empty route.");
+    }
+
+    [TestMethod]
     public void LastNamedSegment_must_skip_a_trailing_data_segment_and_name_a_dialog()
     {
         var named = BuildingRoute().LastNamedSegment;

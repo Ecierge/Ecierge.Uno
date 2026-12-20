@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 
+using Ecierge.Uno.App.Models;
 using Ecierge.Uno.App.Presentation;
 using Ecierge.Uno.Navigation;
 
@@ -673,7 +674,21 @@ public sealed class NavigationRegionTests
 
     private sealed record TestTree(ContentControl Root, Region RootRegion, StackPanel Panel, ContentControl Host);
 
-    private static async Task<TestTree> CreateTreeAsync()
+    /// <summary>
+    /// Creates the tree with the routes of the sample app.
+    /// </summary>
+    private static Task<TestTree> CreateTreeAsync()
+    {
+        var services = ((App)Application.Current).Host?.Services ?? throw new InvalidOperationException("The host of the app is not built.");
+        var rootSegment = new NameSegment(
+            Qualifiers.Root,
+            services.GetRequiredService<IViewRegistry>()[typeof(Shell)],
+            isDefault: true,
+            nested: services.GetRequiredService<IRouteRegistry>().RootSegment.Nested);
+        return CreateTreeAsync(services, rootSegment);
+    }
+
+    private static async Task<TestTree> CreateTreeAsync(IServiceProvider services, NameSegment rootSegment)
     {
         var host = new ContentControl();
         var panel = new StackPanel();
@@ -681,17 +696,32 @@ public sealed class NavigationRegionTests
         var root = new ContentControl { Content = panel };
         await UIHelper.Load(root);
 
-        // The root region the way WindowExtensions.NavigateAsync attaches it, with the routes of the sample app.
-        var app = (App)Application.Current;
-        var services = app.Host?.Services ?? throw new InvalidOperationException("The host of the app is not built.");
-        var rootSegment = new NameSegment(
-            Qualifiers.Root,
-            services.GetRequiredService<IViewRegistry>()[typeof(Shell)],
-            isDefault: true,
-            nested: services.GetRequiredService<IRouteRegistry>().RootSegment.Nested);
-        var scope = new NavigationScope(services.CreateScope(), app.MainWindow ?? throw new InvalidOperationException("The app has no window."), rootSegment, root);
-        root.AttachRootNavigationRegion(scope);
+        // The root region the way WindowExtensions.NavigateAsync attaches it
+        var window = ((App)Application.Current).MainWindow ?? throw new InvalidOperationException("The app has no window.");
+        root.AttachRootNavigationRegion(new NavigationScope(services.CreateScope(), window, rootSegment, root));
         return new TestTree(root, RegionOf(root) ?? throw new InvalidOperationException("The root region is not attached."), panel, host);
+    }
+
+    /// <summary>
+    /// Creates the services of an application with the page Catalog, which has the page Details of an item with the pages
+    /// Info and History.
+    /// </summary>
+    private static ServiceProvider CreateCatalogServices()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        // Without a rule that allows them, all routes are refused
+        services.AddSingleton<IAuthorizationService, DemoAuthorizationService>();
+        services.AddNavigation(routeBuilder: (_, data, routes) =>
+        {
+            data.Register<EntityNavigationDataMap>();
+            routes.Register((_, d) => [
+                new NameSegment("Catalog", nested: [
+                    new NameSegment("Details", null, new DataSegment("Item", d[typeof(Entity)], true, new NameSegment("Info"), new NameSegment("History")))
+                ])
+            ]);
+        });
+        return services.BuildServiceProvider();
     }
 
     private sealed record RegionHost(ContentControl Control, StackPanel Panel);
@@ -752,6 +782,9 @@ public sealed class NavigationRegionTests
     }
 
     private static Region? RegionOf(FrameworkElement element) => element.GetValue(NavigationProperties.InfoProperty) as Region;
+
+    private static Navigator NavigatorOf(FrameworkElement element)
+     => (RegionOf(element) ?? throw new InvalidOperationException("The element has no region.")).Navigator;
 
     private static T? FindDescendant<T>(DependencyObject parent, string name)
         where T : FrameworkElement

@@ -29,12 +29,12 @@ internal class SelectorBarNavigator : SelectorNavigator<SelectorBar>
     internal override void OnRegionDetached() => Target.SelectionChanged -= OnSelectionChanged;
 
     /// <inheritdoc/>
-    internal override void RestoreShown()
+    internal override void RestoreShown(Routing.Route? shownBefore)
     {
         // A bar that was loaded again keeps its selection, so the new navigator shows that item without navigating to it
         if (Target.SelectedItem is not { } selectedItem
             || FindSegment(selectedItem) is not { } segment
-            || !TryRestoreShown(segment))
+            || !TryRestoreShown(segment, shownBefore))
             return;
 
         navigatedName = segment.Name;
