@@ -1,6 +1,7 @@
 namespace Ecierge.Uno.App.RuntimeTests;
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -85,6 +86,78 @@ public sealed class ContentControlNavigatorTests
             string.Join(", ", navigator.Journal.Entries.Select(entry => entry.Path)),
             "Expected the page that is shown to be recorded.");
     }
+
+    [TestMethod]
+    public async Task A_navigation_view_must_not_select_the_item_of_a_page_whose_view_was_not_loaded()
+    {
+        using var services = CreatePageServices([]);
+        var item = new NavigationViewItem { Content = "Page" };
+        global::Ecierge.Uno.Navigation.Route.SetSegmentName(item, "Page");
+        // At the top the items are shown at once, so the navigator finds the item of its page
+        var view = new NavigationView { PaneDisplayMode = NavigationViewPaneDisplayMode.Top, MenuItems = { item } };
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetNavigatorType(view, typeof(NeverLoadedNavigationViewContentNavigator));
+        await UIHelper.Load(view);
+        // The navigator of a navigation view reads its control when it is created
+        var navigator = TestRootRegion.Attach(view, services, services.GetRequiredService<IRouteRegistry>().RootSegment).Navigator;
+        var ends = 0;
+        services.GetRequiredService<INavigationStatus>().NavigationFinished += (_, _) => ends++;
+
+        var response = await navigator.NavigateRouteAsync(this, "Page");
+        await UIHelper.WaitForIdle();
+
+        Assert.IsNotNull(view.ContainerFromMenuItem(item), "Expected the item to be shown, so that the navigator can find it.");
+        Assert.AreEqual(1, ends, "Expected the end of the navigation to be told, which is when the navigator selects the item of its page.");
+        Assert.IsFalse(response.Success, "Expected the navigation to fail, as the view was not loaded.");
+        Assert.IsNull(view.Content, "Expected the view that was not loaded to be taken out.");
+        Assert.IsNull(view.SelectedItem, "Expected no item to be selected for the page that is not shown.");
+    }
+
+    /// <summary>
+    /// A view model that tells whether it was disposed.
+    /// </summary>
+    private sealed class DisposableModel : IDisposable
+    {
+        public DisposableModel(List<DisposableModel> models) => models.Add(this);
+
+        public bool IsDisposed { get; private set; }
+
+        public void Dispose() => IsDisposed = true;
+    }
+
+
+    /// <summary>
+    /// Waits for a control that is never in the window, as for a view that the platform did not load, for a short time.
+    /// </summary>
+    private sealed class NeverLoadedNavigationViewContentNavigator(IServiceProvider serviceProvider)
+        : NavigationViewContentNavigator(serviceProvider)
+    {
+        private readonly Border outside = new();
+
+        protected override FrameworkElement? WaitForVisualTreeTarget => outside;
+
+        protected override TimeSpan VisualTreeTimeout => TimeSpan.FromMilliseconds(300);
+    }
+
+    /// <summary>
+    /// Creates the services of an application with the page Page, whose view model tells whether it was disposed.
+    /// </summary>
+    private static ServiceProvider CreatePageServices(List<DisposableModel> models)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        // Without a rule that allows them, all routes are refused
+        services.AddSingleton<IAuthorizationService, DemoAuthorizationService>();
+        services.AddSingleton(models);
+
+        services.AddScoped<NeverLoadedNavigationViewContentNavigator>();
+        services.AddNavigation(routeBuilder: (views, _, routes) =>
+        {
+            views.Register(new ViewMap<Grid, DisposableModel>());
+            routes.Register((v, _) => [new NameSegment("Page", v[typeof(Grid)])]);
+        });
+        return services.BuildServiceProvider();
+    }
+
 
     private sealed record TestRoot(ContentControl Control, Navigator Navigator, HeldNavigationDispatcher Dispatcher);
 
