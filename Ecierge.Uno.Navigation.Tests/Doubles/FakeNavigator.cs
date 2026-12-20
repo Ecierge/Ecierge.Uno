@@ -337,7 +337,13 @@ internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
     /// </summary>
     public bool RefusesToClose { get; set; }
 
-    public Task<bool> CloseNavigator()
+    /// <summary>
+    /// Gets or sets a task that the closing of the dialog waits for, as that of a content dialog waits for the deferral of
+    /// a handler.
+    /// </summary>
+    public Task? Closing { get; set; }
+
+    public async Task<bool> CloseNavigator()
     {
         // As a content dialog, which is hidden through its control
         if (!Dispatcher.HasThreadAccess) throw new InvalidOperationException("The dialog is closed off the thread of the user interface.");
@@ -349,7 +355,7 @@ internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
         IsOpen = false;
         Parent?.DetachDialog(this);
 
-        return Task.FromResult(true);
+        return true;
     }
 
     /// <summary>Does what a dialog does when the user closes it with one of its own buttons.</summary>
