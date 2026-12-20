@@ -500,7 +500,9 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
             // nothing for the navigations that start later
             overlap.Success = null;
             overlap.Owner = null;
+            // The order is for this publication only: a navigation that was left out and ends later must not use it again
             if (historyMode == HistoryMode.Skip && overlap.MustRecordShownRoute) historyMode = HistoryMode.Push;
+            overlap.MustRecordShownRoute = false;
             state.Pending.Enqueue(new Publication(overlap, response, historyMode, shown));
             return true;
         }
