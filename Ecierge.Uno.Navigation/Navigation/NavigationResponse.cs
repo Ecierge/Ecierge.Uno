@@ -97,9 +97,10 @@ public record NavigationDeniedResponse(Routing.Route Route, Navigator Navigator,
 }
 
 /// <summary>
-/// The navigation was given up because the user went back or forward in the history before it ended. It is not a
-/// failure: <see cref="INavigationStatus.NavigationFailed"/> is not raised, nothing is recorded in the history and
-/// there is nothing to retry.
+/// The navigation was given up because the user went back or forward in the history before it ended, or because a newer
+/// navigation replaced a page that it goes on from. It is not a failure:
+/// <see cref="INavigationStatus.NavigationFailed"/> is not raised, nothing is recorded in the history and there is
+/// nothing to retry.
 /// </summary>
 /// <param name="Route">The route that was requested.</param>
 /// <param name="Navigator">The navigator that the navigation was started on.</param>

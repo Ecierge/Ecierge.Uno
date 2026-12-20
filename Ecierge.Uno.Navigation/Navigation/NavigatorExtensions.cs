@@ -636,6 +636,11 @@ public static class NavigatorExtensions
     /// shown already.
     /// </para>
     /// <para>
+    /// Going back or forward before the navigation ends gives it up, and the response is a
+    /// <see cref="NavigationSupersededResponse"/>. So does a newer navigation that replaces a page that the route keeps
+    /// while the rules are asked or the dialogs close: the rest of the route is for the page that is gone.
+    /// </para>
+    /// <para>
     /// Closing the dialogs and showing the rest of the route are one navigation, so the change of the route is announced
     /// once, also when the route only closes a dialog. <see cref="INavigationStatus"/> announces the start and the end
     /// of the whole route, also when it is refused before anything changes. Nothing is announced when the route is
@@ -718,6 +723,21 @@ public static class NavigatorExtensions
         var hasNoRegion = changed >= chain.Count || chain[changed] is IDialogNavigator;
         var start = hasNoRegion ? chain[Math.Max(changed - 1, 0)] : chain[changed];
 
+        // The regions were read before anything is waited for. A newer navigation can show another page in place of one that
+        // stays while the rules are asked or the dialogs close, and then the rest of the route has nowhere to go
+        var kept = chain.Take(changed).Select(region => (Region: region, Page: region.Route)).ToList();
+        bool IsReplaced()
+        {
+            Navigator? shown = root;
+            foreach (var (region, page) in kept)
+            {
+                if (!ReferenceEquals(shown, region) || !region.Route.IsSameLocationAs(page)) return true;
+                shown = region.ChildNavigator;
+            }
+
+            return !hasNoRegion && !ReferenceEquals(shown, start);
+        }
+
         ValueTask<NavigationResponse> Retry() => root.NavigateToAsync(initiator, target, historyMode, NavigationMode.Refresh);
         NavigationFailedResponse Failed(string error)
          => new(root.ActualRoute, root) { Mode = mode, Errors = [error], RequestedRoute = target, Retry = Retry };
@@ -734,8 +754,10 @@ public static class NavigatorExtensions
                 ? await root.IsAllowedToNavigateAsync(target)
                 : null;
 
-            // The user went back or forward while the rules were asked, so what they answered does not matter any more
-            if (navigation.IsSuperseded) return new NavigationSupersededResponse(target, root) { Mode = mode };
+            // The user went back or forward or on to another page while the rules were asked, so what they answered does
+            // not matter any more
+            bool IsGivenUp() => navigation.IsSuperseded || IsReplaced();
+            if (IsGivenUp()) return new NavigationSupersededResponse(target, root) { Mode = mode };
 
             if (rules is { IsAllowed: false })
                 return new NavigationDeniedResponse(root.ActualRoute, root, rules.Reasons)
@@ -761,8 +783,8 @@ public static class NavigatorExtensions
 
             async ValueTask<NavigationResponse> ShowRestAsync()
             {
-                // The user went back or forward while the dialogs closed
-                if (navigation.IsSuperseded) return new NavigationSupersededResponse(target, root) { Mode = mode };
+                // The user went back or forward or on to another page while the dialogs closed
+                if (IsGivenUp()) return new NavigationSupersededResponse(target, root) { Mode = mode };
 
                 if (tail.IsEmpty)
                 {
@@ -771,7 +793,7 @@ public static class NavigatorExtensions
                     // A page that the target does not have must not stay, or the history would show another page than
                     // the screen. Whether the user went on is asked again on the thread of the user interface: a later
                     // move may have shown its page in the region while this one waited for the thread
-                    var isEmptied = await extra.Dispatcher.EnqueueAsync(() => navigation.IsSuperseded ? (bool?)null : extra.TryClear());
+                    var isEmptied = await extra.Dispatcher.EnqueueAsync(() => IsGivenUp() ? (bool?)null : extra.TryClear());
                     return isEmptied switch
                     {
                         true => new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode },
