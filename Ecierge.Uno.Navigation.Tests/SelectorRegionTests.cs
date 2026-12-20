@@ -3024,6 +3024,130 @@ public class SelectorRegionTests
         Assert.AreEqual("Form/Building/b2/Report", host.Root.ActualRoute.ToPath(), "Expected no report of the building before.");
     }
 
+    /// <summary>
+    /// Does what the control of a selector does when it is taken off the screen and loaded again: its region is detached,
+    /// and the control, which still has the pages of its items, gets another one.
+    /// </summary>
+    /// <param name="selector">The navigator of the region that the control had.</param>
+    /// <param name="attach">Attaches the new region.</param>
+    /// <param name="selected">The name of the item that the control shows then, or <see langword="null"/> if it has lost its selection.</param>
+    /// <returns>The navigator of the new region.</returns>
+    private static FakeSelectorNavigator LoadAgain(FakeSelectorNavigator selector, Func<Navigator> attach, string? selected)
+    {
+        selector.Region.IsDetached = true;
+        var loaded = (FakeSelectorNavigator)attach();
+        loaded.RestoreShown(selector.ItemPages);
+        if (selected is not null) loaded.RestoreSelection(selected);
+        return loaded;
+    }
+
+    private static FakeSelectorNavigator LoadFormAgain(NavigationTestHost host, string? selected)
+     => LoadAgain(SelectorOf(host), ((FakeNavigator)host.Root).AttachRegion, selected);
+
+    [TestMethod]
+    [DataRow("Mechanical", true, DisplayName = "an optional value")]
+    [DataRow("Mechanical", false, DisplayName = "a mandatory value")]
+    [DataRow(null, true, DisplayName = "a control that has lost its selection")]
+    public async Task A_hidden_page_must_keep_its_value_when_the_control_of_its_selector_is_loaded_again(string? selected, bool isValueOptional)
+    {
+        using var host = CreateHost(isReportValueOptional: isValueOptional);
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1");
+        await SelectorOf(host).SelectByUserAsync("Mechanical");
+
+        var selector = LoadFormAgain(host, selected);
+        var response = await selector.SelectByUserAsync("Report");
+
+        Assert.IsTrue(response.Success, "Expected the page to be shown.");
+        Assert.AreEqual("Form/Report/1", host.Root.ActualRoute.ToPath(), "Expected the value that the page still shows.");
+        Assert.AreEqual("Form/Report/1", host.Root.Journal.Current!.Path, "Expected the history to have it too.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_a_control_shows_when_it_is_loaded_again_must_keep_its_value_when_the_user_selects_it_again()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1");
+
+        var selector = LoadFormAgain(host, "Report");
+        var loaded = host.Root.ActualRoute.ToPath();
+        await selector.SelectByUserAsync("Mechanical");
+        await selector.SelectByUserAsync("Report");
+
+        Assert.AreEqual("Form/Report/1", loaded, "Expected the value that the page still shows.");
+        Assert.AreEqual("Form/Report/1", host.Root.ActualRoute.ToPath(), "Expected it also after another item was selected.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_is_selected_while_the_control_has_no_region_must_have_its_value_when_the_control_is_loaded_again()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1");
+        await SelectorOf(host).SelectByUserAsync("Mechanical");
+
+        LoadFormAgain(host, "Report");
+
+        Assert.AreEqual("Form/Report/1", host.Root.ActualRoute.ToPath(), "Expected the value that the page was shown for last.");
+    }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "an optional value")]
+    [DataRow(false, DisplayName = "a mandatory value")]
+    public async Task A_region_inside_a_hidden_page_must_get_the_value_of_the_page_when_the_controls_are_loaded_again(bool isValueOptional)
+    {
+        using var host = CreateReportHost(isValueOptional);
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1/Details");
+        await SelectorOf(host).SelectByUserAsync("Mechanical");
+
+        var selector = LoadFormAgain(host, "Mechanical");
+        RestoreShown(selector.AttachRegion("Report"), "Details");
+        var response = await selector.SelectByUserAsync("Report");
+
+        Assert.IsTrue(response.Success, "Expected the page to be shown.");
+        Assert.AreEqual("Form/Report/1/Details", host.Root.ActualRoute.ToPath(), "Expected what the region of the page shows for the value.");
+        Assert.AreEqual("Form/Report/1/Details", host.Root.Journal.Current!.Path, "Expected the history to have it too.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_in_a_page_that_a_control_shows_when_it_is_loaded_again_must_go_on_when_the_page_is_hidden_and_shown()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        using var host = NavigationTestHost.Create(
+            (views, _, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                routes.Register((v, _) => [
+                    new NameSegment("Form", v[typeof(PageView)], nested: [
+                        new NameSegment("Building", v[typeof(PageView)], new DataSegment("BuildingId", null, true,
+                            new NameSegment("Summary"),
+                            new NameSegment("Leased", nested: [new NameSegment("Contract")])))
+                    ])
+                ]);
+            },
+            services => services
+                .RemoveAll<IAuthorizationService>()
+                .AddSingleton<IAuthorizationService>(new GatedAuthorizationService(asked => asked.ToPath().EndsWith("Contract") ? rules.Task : null))
+        );
+        host.Plan.ChildNavigatorType = segment => segment.NestedAfterData.Length > 0 ? typeof(FakeSelectorNavigator) : null;
+        await host.Root.NavigateRouteAsync(this, "Form/Building/b1/Leased");
+        var before = (FakeSelectorNavigator)SelectorOf(host).ChildNavigator!;
+        // The control is off the screen while the page around it gets another value, so its page is for that value then
+        before.Region.IsDetached = true;
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Building/b2"));
+        var building = LoadAgain(before, () => SelectorOf(host).AttachRegion("Building"), "Leased");
+        var leased = building.AttachRegion("Leased");
+        var loaded = host.Root.ActualRoute.ToPath();
+        await building.SelectByUserAsync("Summary");
+
+        var navigating = leased.NavigateRouteAsync(this, "Contract").AsTask();
+        await building.SelectByUserAsync("Leased");
+        rules.SetResult(true);
+        var response = await navigating;
+
+        Assert.AreEqual("Form/Building/b2/Leased", loaded, "Expected the page that the control shows.");
+        Assert.IsTrue(response.Success, "Expected the page that is shown again to be the one that the navigation was started in.");
+        Assert.AreEqual("Form/Building/b2/Leased/Contract", host.Root.ActualRoute.ToPath(), "Expected the page of the navigation.");
+    }
+
     [TestMethod]
     [DataRow("Form/Report", "Form/Report/2", DisplayName = "the value is added")]
     [DataRow("Form/Report/2", "Form/Report", DisplayName = "the value is left out")]

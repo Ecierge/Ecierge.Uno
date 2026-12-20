@@ -821,7 +821,8 @@ public abstract class Navigator
     }
 
     /// <summary>
-    /// Called once <see cref="Route"/> is that of the page that a navigation has shown, or has found shown.
+    /// Called once <see cref="Route"/> is that of the page that a navigation has shown or has found shown, or that the
+    /// control shows already when the region is attached to it.
     /// </summary>
     private protected virtual void OnPageRecorded() { }
 
@@ -987,27 +988,36 @@ public abstract class Navigator
     }
 
     /// <summary>
-    /// Takes over what the control of the region shows already, when the region is attached to the control. A control
-    /// that is loaded again keeps its selection while the region that it had is gone, and the new region starts at the
-    /// route of the region around it. A navigator that can tell what its control shows overrides this and calls
-    /// <see cref="TryRestoreShown"/>; the default does nothing, so a region shows nothing until it navigates.
+    /// Takes over what the control of the region has already, when the region is attached to the control. A control that
+    /// is loaded again keeps its selection and the pages of its items while the region that it had is gone, and the new
+    /// region starts at the route of the region around it. A navigator that can tell what its control shows overrides this
+    /// and calls <see cref="TryRestoreShown"/>; the default does nothing, so a region shows nothing until it navigates.
     /// </summary>
-    /// <param name="shownBefore">
-    /// The route that the last region of the control had when it was detached, or <see langword="null"/> if the control had
-    /// none.
+    /// <param name="pages">
+    /// The pages of the last region of the control (see <see cref="ItemPages"/>), which the control still has. There are
+    /// none if the control had no region.
     /// </param>
-    internal virtual void RestoreShown(Routing.Route? shownBefore) { }
+    internal virtual void RestoreShown(ImmutableDictionary<string, ItemPage> pages) { }
+
+    /// <summary>
+    /// Gets the pages of the items of the control that were shown, by the names of their segments. The control keeps the
+    /// pages that it hides, also when the region is detached from it, and the region that it gets next takes them over (see
+    /// <see cref="RestoreShown"/>). The default has none, because only a selector keeps pages that it does not show.
+    /// </summary>
+    internal virtual ImmutableDictionary<string, ItemPage> ItemPages => ImmutableDictionary<string, ItemPage>.Empty;
 
     /// <summary>
     /// Takes the page of the segment as the one that the region shows, without navigating to it. The route and the
-    /// name of the segment on the control change as a navigation changes them, but nothing is created, selected,
-    /// announced or recorded: the control shows the page, and the history has it from the navigation that showed it.
+    /// name of the segment on the control change as a navigation changes them, but nothing is created, selected or
+    /// announced, and no entry is recorded: the control shows the page, and the history has it from the navigation that
+    /// showed it.
     /// </summary>
     /// <param name="segment">The segment of the page that the control shows.</param>
     /// <param name="shownBefore">
-    /// The route that the last region of the control had, as <see cref="RestoreShown"/> gets it. The control tells only the
-    /// segment of the page, and the value that the page is shown for is taken from this route, with the handle of its
-    /// entity. A route inside other pages or other values than those around the region now says nothing about the page.
+    /// The route to the page as the last region of the control showed it, which <see cref="RestoreShown"/> gets, or
+    /// <see langword="null"/> if it did not. The control tells only the segment of the page, and the value that the page is
+    /// shown for is taken from this route, with the handle of its entity. A route inside other pages or other values than
+    /// those around the region now says nothing about the page.
     /// </param>
     /// <returns>
     /// <see langword="false"/> if the segment cannot follow the route of the region, which then stays as it is.
@@ -1023,6 +1033,7 @@ public abstract class Navigator
         Route = shownBefore is not null && page.IsPrefixOf(shownBefore)
             ? Route.Join(PageAt(shownBefore, page.Segments.Length)).WithGivenBelow(Route, shownBefore.Given)
             : page;
+        OnPageRecorded();
         IsRestored = true;
         return true;
     }

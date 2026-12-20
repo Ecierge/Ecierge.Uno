@@ -188,17 +188,16 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
     private readonly Dictionary<string, WeakReference<Navigator>> childNavigators = new();
 
     /// <summary>
-    /// The page of an item as it was shown last.
-    /// </summary>
-    /// <param name="Route">The route from the root to the page. A page that is hidden still shows the value that it was shown for.</param>
-    /// <param name="Number">The number of the page, which changes when the item is shown for another route.</param>
-    private readonly record struct ItemPage(Routing.Route Route, long Number);
-
-    /// <summary>
     /// The pages of the items that were shown, by the names of their segments. A navigation that is started on another
     /// thread reads them there, so a change replaces the dictionary.
     /// </summary>
     private ImmutableDictionary<string, ItemPage> itemPages = ImmutableDictionary<string, ItemPage>.Empty;
+
+    /// <inheritdoc/>
+    internal override ImmutableDictionary<string, ItemPage> ItemPages => itemPages;
+
+    /// <inheritdoc/>
+    internal override void RestoreShown(ImmutableDictionary<string, ItemPage> pages) => itemPages = pages;
 
     /// <summary>
     /// Gets the name of the segment that is selected.
@@ -298,15 +297,7 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
     /// </summary>
     /// <param name="item">The segment of the item.</param>
     /// <returns>The route, which starts in the region of the selector.</returns>
-    internal override Routing.Route RouteOfItem(NameSegment item)
-    {
-        if (ShownRouteOf(item) is not { } page) return base.RouteOfItem(item);
-
-        var data = page.Given;
-        if (page.Segments[^1] is Routing.DataSegmentInstance { DataSegment.Name: var name } && page.Data.TryGetValue(name, out var value))
-            data = data.SetItem(name, value);
-        return page.TrimHead(page.LastNamedSegment!) with { Data = data };
-    }
+    internal override Routing.Route RouteOfItem(NameSegment item) => ShownRouteOf(item)?.LastPage() ?? base.RouteOfItem(item);
 
     /// <inheritdoc/>
     // A dialog is no item: it is opened over the page of the selected one

@@ -439,6 +439,58 @@ public sealed class NavigationRegionTests
         Assert.AreSame(shown.Data["Item"], restored.Data["Item"], "Expected the handle of the entity that the page shows.");
     }
 
+    [TestMethod]
+    public async Task An_item_that_is_hidden_while_its_selector_bar_is_loaded_again_must_keep_its_value()
+    {
+        using var services = CreateCatalogServices();
+        var tree = await CreateTreeAsync(services, services.GetRequiredService<IRouteRegistry>().RootSegment);
+        var details = new SelectorBarItem { Text = "Details" };
+        var about = new SelectorBarItem { Text = "About" };
+        var bar = new SelectorBar { Items = { details, about } };
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(bar, "Catalog");
+        await ShowInHostAsync(tree, bar);
+        var opened = await NavigatorOf(bar).NavigateRouteAsync(this, "Details/42");
+        var shown = tree.RootRegion.Navigator.ActualRoute;
+        await CountNavigationsAsync(tree, () => bar.SelectedItem = about);
+        await RemoveFromHostAsync(tree, bar);
+        await ShowInHostAsync(tree, bar);
+        await UIHelper.WaitForIdle();
+        var loaded = tree.RootRegion.Navigator.ActualRoute;
+
+        await CountNavigationsAsync(tree, () => bar.SelectedItem = details);
+
+        var restored = tree.RootRegion.Navigator.ActualRoute;
+        Assert.IsTrue(opened.Success, "Expected the item to open for its value.");
+        Assert.AreEqual("About", loaded.ToPath(), "Expected the item that the bar still shows.");
+        Assert.AreEqual("Details/42", restored.ToPath(), "Expected the hidden item to keep the value that it was opened for.");
+        Assert.AreSame(shown.Data["Item"], restored.Data["Item"], "Expected the handle of the entity that the page shows.");
+    }
+
+    // On some platforms a view loses its selection when it is unloaded, and then the user selects the item again
+    [TestMethod]
+    public async Task An_item_of_a_navigation_view_that_is_loaded_again_must_keep_its_value()
+    {
+        using var services = CreateCatalogServices();
+        var tree = await CreateTreeAsync(services, services.GetRequiredService<IRouteRegistry>().RootSegment);
+        var details = new NavigationViewItem { Content = "Details" };
+        global::Ecierge.Uno.Navigation.Route.SetSegmentName(details, "Details");
+        var view = new NavigationView { PaneDisplayMode = NavigationViewPaneDisplayMode.Top, MenuItems = { details } };
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(view, "Catalog");
+        await ShowInHostAsync(tree, view);
+        var opened = await NavigatorOf(view).NavigateRouteAsync(this, "Details/42");
+        var shown = tree.RootRegion.Navigator.ActualRoute;
+        await RemoveFromHostAsync(tree, view);
+        await ShowInHostAsync(tree, view);
+        await UIHelper.WaitForIdle();
+
+        await CountNavigationsAsync(tree, () => view.SelectedItem = details);
+
+        var restored = tree.RootRegion.Navigator.ActualRoute;
+        Assert.IsTrue(opened.Success, "Expected the item to open for its value.");
+        Assert.AreEqual("Details/42", restored.ToPath(), "Expected the item to keep the value that it was opened for.");
+        Assert.AreSame(shown.Data["Item"], restored.Data["Item"], "Expected the handle of the entity that the page shows.");
+    }
+
     // A view loses its selection on some platforms when it is unloaded, so the test detaches its region itself
     [TestMethod]
     public async Task A_page_after_the_value_of_an_item_must_be_reported_when_the_regions_are_attached_again()
@@ -727,7 +779,7 @@ public sealed class NavigationRegionTests
 
     /// <summary>
     /// Creates the services of an application with the page Catalog, which has the page Details of an item with the pages
-    /// Info and History.
+    /// Info and History, and the page About.
     /// </summary>
     private static ServiceProvider CreateCatalogServices()
     {
@@ -740,7 +792,8 @@ public sealed class NavigationRegionTests
             data.Register<EntityNavigationDataMap>();
             routes.Register((_, d) => [
                 new NameSegment("Catalog", nested: [
-                    new NameSegment("Details", null, new DataSegment("Item", d[typeof(Entity)], true, new NameSegment("Info"), new NameSegment("History")))
+                    new NameSegment("Details", null, new DataSegment("Item", d[typeof(Entity)], true, new NameSegment("Info"), new NameSegment("History"))),
+                    new NameSegment("About")
                 ])
             ]);
         });

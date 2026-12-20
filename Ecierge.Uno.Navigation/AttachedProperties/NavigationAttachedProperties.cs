@@ -17,10 +17,11 @@ public static class Navigation
         DependencyProperty.RegisterAttached("Info", typeof(NavigationRegion), typeof(Uno.Navigation.Navigation), new(null));
 
     /// <summary>
-    /// Keeps the route that a region had when it was detached on its control, until the control gets another region.
+    /// Keeps the pages that a region had when it was detached (see <see cref="Navigator.ItemPages"/>) on its control, until
+    /// the control gets another region.
     /// </summary>
-    private static readonly DependencyProperty DetachedRouteProperty =
-        DependencyProperty.RegisterAttached("DetachedRoute", typeof(Routing.Route), typeof(Uno.Navigation.Navigation), new(null));
+    private static readonly DependencyProperty DetachedPagesProperty =
+        DependencyProperty.RegisterAttached("DetachedPages", typeof(ImmutableDictionary<string, ItemPage>), typeof(Uno.Navigation.Navigation), new(null));
 
     internal static void SetNavigationRegion([NotNull] this FrameworkElement element, Regions.NavigationRegion navigationRegion) => element.SetValue(InfoProperty, navigationRegion);
 
@@ -45,8 +46,8 @@ public static class Navigation
 
         // Elements that stored the region keep it, but GetNavigationRegion ignores it from now on, so their next lookup searches again.
         navigationRegion.IsDetached = true;
-        // The control can go on showing its page, and tells the region that it gets next only the name of it
-        navigationRegion.Target?.SetValue(DetachedRouteProperty, navigationRegion.Navigator.Route);
+        // The control goes on showing and hiding its pages, and tells the region that it gets next only the name of the one that it shows
+        navigationRegion.Target?.SetValue(DetachedPagesProperty, navigationRegion.Navigator.ItemPages);
         navigationRegion.Navigator.OnRegionDetached();
     }
 
@@ -155,9 +156,9 @@ public static class Navigation
         }
 
         // A control that was loaded again shows what it showed before, and the new region reports that, not the route of the region around it
-        var shownBefore = element.GetValue(DetachedRouteProperty) as Routing.Route;
-        element.ClearValue(DetachedRouteProperty);
-        navigationRegion.Navigator.RestoreShown(shownBefore);
+        var pages = element.GetValue(DetachedPagesProperty) as ImmutableDictionary<string, ItemPage>;
+        element.ClearValue(DetachedPagesProperty);
+        navigationRegion.Navigator.RestoreShown(pages ?? ImmutableDictionary<string, ItemPage>.Empty);
     }
 
     /// <summary>

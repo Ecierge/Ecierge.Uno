@@ -225,7 +225,7 @@ internal sealed class FakeSelectorNavigator : SelectorNavigator<Microsoft.UI.Xam
     /// <param name="name">The name of the segment of the item.</param>
     public void RestoreSelection(string name)
     {
-        if (TryRestoreShown(Region.Segment.NestedAfterData.Single(s => s.Name == name))) Selected = name;
+        if (TryRestoreShown(Region.Segment.NestedAfterData.Single(s => s.Name == name), ItemPages.GetValueOrDefault(name).Route)) Selected = name;
     }
 
     /// <summary>
