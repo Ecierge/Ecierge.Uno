@@ -2,6 +2,8 @@ namespace Ecierge.Uno.Navigation;
 
 using System.Collections.Immutable;
 
+using Ecierge.Uno.Navigation.Navigators;
+
 /// <summary>
 /// The pages that a navigation goes on from: what its next step creates or empties is for the last one, and the others
 /// are around it. The navigation asks after every wait whether they are still shown, before its first step as after
@@ -20,12 +22,18 @@ internal sealed class ReachedPages
     /// and then the number is that of <see cref="Navigator.NumberOfPage"/>; or <see langword="null"/> for a page that counts
     /// while it is shown.
     /// </param>
-    private readonly record struct Page(Navigator Region, Routing.Route Route, long Number, NameSegment? Hidden = null)
+    /// <param name="Dialog">
+    /// The navigator of the dialog over the page that the navigation is in, or <see langword="null"/> if it is in the page
+    /// itself. The page stays when the dialog is closed, and everything in the dialog is gone.
+    /// </param>
+    private readonly record struct Page(Navigator Region, Routing.Route Route, long Number, NameSegment? Hidden = null, Navigator? Dialog = null)
     {
         /// <summary>
-        /// Gets a value that tells whether the region still has the page.
+        /// Gets a value that tells whether the region still has the page, with the dialog that the navigation is in.
         /// </summary>
-        public bool IsThere => Hidden is null ? Region.IsShowing(Route, Number) : Region.HasPage(Hidden, Route, Number);
+        public bool IsThere
+         => (Dialog is null || ReferenceEquals(Region.ChildNavigator, Dialog))
+            && (Hidden is null ? Region.IsShowing(Route, Number) : Region.HasPage(Hidden, Route, Number));
     }
 
     private readonly NavigationAttempts.Attempt? creatingAttempt;
@@ -75,7 +83,7 @@ internal sealed class ReachedPages
         for (var current = region; current is { Parent: { } parent, RouteAround: { } route }; current = parent)
         {
             var page = current.Region.Segment;
-            around.Insert(0, new(parent, route, parent.NumberOfPage(page), Hidden: page));
+            around.Insert(0, new(parent, route, parent.NumberOfPage(page), Hidden: page, Dialog: current is IDialogNavigator ? current : null));
         }
 
         return around.ToImmutable();
@@ -84,7 +92,8 @@ internal sealed class ReachedPages
     /// <summary>
     /// Takes the page that a region is in, which the first step of a navigation that starts in the region goes on from,
     /// and the pages around it. A page that is hidden or covered by a dialog when the navigation starts can be shown and
-    /// hidden again: the navigation is given up only when another page or value replaces it or a page around it.
+    /// hidden again: the navigation is given up only when another page or value replaces it or a page around it, or when a
+    /// dialog that it is in is closed.
     /// </summary>
     /// <param name="region">The navigator of the region that the navigation starts in.</param>
     /// <param name="creating">

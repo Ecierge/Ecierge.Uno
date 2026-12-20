@@ -2509,6 +2509,117 @@ public class SelectorRegionTests
         Assert.AreEqual(shown, host.Root.ActualRoute.ToPath(), "Expected the newer page.");
     }
 
+    /// <summary>
+    /// Opens the dialog Settings over the page Form. The region of the dialog is a selector with the items General, which
+    /// shows the page Language in its region, and Advanced.
+    /// </summary>
+    /// <param name="isGeneralHidden">Whether Advanced is selected, so that the page of General is hidden.</param>
+    /// <param name="rules">The rules, or <see langword="null"/> for an answer at once.</param>
+    /// <returns>The host, the dialog and the region inside the page of General.</returns>
+    private static async Task<(NavigationTestHost Host, FakeDialogNavigator Dialog, FakeSelectorNavigator General)> OpenSettingsAsync(
+        bool isGeneralHidden,
+        IAuthorizationService? rules = null
+    )
+    {
+        var host = NavigationTestHost.Create(
+            (views, _, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                routes.Register((v, _) => [
+                    new NameSegment("Form", v[typeof(PageView)], nested: [
+                        new DialogSegment("Settings", v[typeof(PageView)], nested: [
+                            new NameSegment("General", nested: [
+                                new NameSegment("Language"),
+                                new NameSegment("Currency", nested: [new NameSegment("Symbol")])
+                            ]),
+                            new NameSegment("Advanced")
+                        ])
+                    ])
+                ]);
+            },
+            services =>
+            {
+                services.AddSingleton<TimeProvider>(new FakeTimeProvider());
+                if (rules is not null) services.RemoveAll<IAuthorizationService>().AddSingleton(rules);
+            }
+        );
+        host.Plan.ChildNavigatorType = segment => segment.Name is "Settings" or "General" or "Currency" ? typeof(FakeSelectorNavigator) : null;
+        await host.Root.NavigateRouteAsync(typeof(SelectorRegionTests), "Form/!Settings/General/Language");
+        var dialog = (FakeDialogNavigator)host.Root.ChildNavigator!;
+        var items = (FakeSelectorNavigator)dialog.ChildNavigator!;
+        var general = (FakeSelectorNavigator)items.ChildNavigator!;
+        if (isGeneralHidden) await items.SelectByUserAsync("Advanced");
+        return (host, dialog, general);
+    }
+
+    [TestMethod]
+    [DataRow(false, false, DisplayName = "by the user")]
+    [DataRow(false, true, DisplayName = "by the user, and opens again")]
+    [DataRow(true, false, DisplayName = "by a move to its page")]
+    public async Task A_navigation_that_is_started_in_a_hidden_page_of_a_dialog_must_be_given_up_when_the_dialog_is_closed_meanwhile(bool isClosedByMove, bool isOpenedAgain)
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var (host, dialog, general) = await OpenSettingsAsync(
+            isGeneralHidden: true,
+            new GatedAuthorizationService(asked => asked.ToPath().EndsWith("Currency") ? rules.Task : null)
+        );
+        using var _ = host;
+        var navigating = general.NavigateRouteAsync(this, "Currency").AsTask();
+        var isWaiting = !navigating.IsCompleted;
+        if (isClosedByMove) await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form"));
+        else dialog.CloseByUser();
+        if (isOpenedAgain) await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/!Settings/Advanced"));
+        var shown = host.Root.ActualRoute.ToPath();
+
+        rules.SetResult(true);
+        var response = await navigating;
+
+        Assert.IsTrue(isWaiting, "Expected the navigation to wait for its rules.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog to be closed.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation in a dialog that is gone to be given up.");
+        Assert.AreEqual("Language", general.Selected, "Expected nothing new in the dialog that is gone.");
+        Assert.AreEqual(isOpenedAgain ? "Form/!Settings/Advanced" : "Form", shown, "Expected what is shown without that dialog.");
+        Assert.AreEqual(shown, host.Root.ActualRoute.ToPath(), "Expected it to stay.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_that_is_started_in_a_hidden_page_of_a_dialog_must_go_on_there_while_the_dialog_is_open()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var (host, dialog, general) = await OpenSettingsAsync(
+            isGeneralHidden: true,
+            new GatedAuthorizationService(asked => asked.ToPath().EndsWith("Currency") ? rules.Task : null)
+        );
+        using var _ = host;
+        var navigating = general.NavigateRouteAsync(this, "Currency").AsTask();
+
+        rules.SetResult(true);
+        var response = await navigating;
+
+        Assert.IsTrue(response.Success, "Expected the page to be shown in the hidden page.");
+        Assert.AreEqual("Currency", general.Selected, "Expected the item in the hidden page.");
+        Assert.AreEqual("Form/!Settings/Advanced", host.Root.ActualRoute.ToPath(), "Expected the page on the screen to stay.");
+    }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "in a page that is hidden")]
+    [DataRow(false, DisplayName = "in the page that is shown")]
+    public async Task A_navigation_that_waits_for_a_region_in_a_dialog_must_be_given_up_when_the_dialog_is_closed(bool isHidden)
+    {
+        var (host, dialog, general) = await OpenSettingsAsync(isHidden);
+        using var _ = host;
+        host.Plan.AttachesLate = segment => segment.Name == "Currency";
+        var navigating = general.NavigateRouteAsync(this, "Currency/Symbol").AsTask();
+        var isWaiting = !navigating.IsCompleted;
+
+        dialog.CloseByUser();
+        var response = await navigating.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(isWaiting, "Expected the navigation to wait for the region.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation in a dialog that is gone to be given up, without a wait for the time of the region.");
+        Assert.AreEqual("Form", host.Root.ActualRoute.ToPath(), "Expected the page under the dialog.");
+    }
+
     [TestMethod]
     public async Task A_route_with_a_dialog_in_a_page_that_a_dialog_covers_must_be_given_up_when_the_page_around_is_replaced_meanwhile()
     {

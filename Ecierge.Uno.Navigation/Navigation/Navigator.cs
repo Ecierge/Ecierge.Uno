@@ -137,7 +137,8 @@ public abstract class Navigator
     public event EventHandler<NavigatorChangedEventArgs>? ChildNavigatorChanged;
 
     /// <summary>
-    /// Raised when the navigator has shown a page or has been emptied, after its <see cref="Route"/> was set.
+    /// Raised when the navigator has shown a page or has been emptied, after its <see cref="Route"/> was set. The
+    /// navigator of a dialog raises it also when the dialog was closed, after the region under it let go of it.
     /// </summary>
     internal event EventHandler? ShownPageChanged;
 
@@ -185,6 +186,8 @@ public abstract class Navigator
 
         ChildNavigator = null;
         FindChildNavigator();
+        // Whoever waits for a region inside the dialog stops waiting
+        dialog.ShownPageChanged?.Invoke(dialog, EventArgs.Empty);
     }
 
     /// <summary>
