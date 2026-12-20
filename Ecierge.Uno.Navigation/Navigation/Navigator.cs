@@ -404,13 +404,16 @@ public abstract class Navigator
             {
                 // The view was not loaded, so the regions inside it do not exist and this region would show the rest of
                 // the route in its place. The step is forgotten, so that the next navigation shows it again, also a
-                // repeat of this one; a newer navigation that has taken the region over keeps what it shows
+                // repeat of this one; a newer navigation that has taken the region over keeps what it shows. A region
+                // that cannot take the view out shows it still, so it keeps the step
                 attempts.Withdraw(
                     shown,
                     () =>
                     {
-                        TryClearContent();
+                        if (!TryClearContent()) return false;
+
                         ForgetShownStep();
+                        return true;
                     }
                 );
                 await TakeBackUnloadedPageAsync();

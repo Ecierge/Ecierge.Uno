@@ -45,12 +45,13 @@ internal sealed class NavigationAttempts
     /// <summary>
     /// Takes back a page whose view was not loaded.
     /// </summary>
-    /// <param name="RemovePage">Removes the page from the region.</param>
+    /// <param name="RemovePage">Removes the page from the region and tells whether it did.</param>
     /// <param name="PutBack">
     /// Puts back the state from before the page, and from before the pages that it replaced and whose views were not
-    /// loaded either, or <see langword="null"/> if there is none.
+    /// loaded either, or <see langword="null"/> if there is none. It runs only if the page was removed: a page that
+    /// stays is shown still, with its state.
     /// </param>
-    private sealed record Withdrawal(Action RemovePage, Action? PutBack);
+    private sealed record Withdrawal(Func<bool> RemovePage, Action? PutBack);
 
     private readonly object gate = new();
 
@@ -158,8 +159,8 @@ internal sealed class NavigationAttempts
     /// repeat of the navigation that waits for the same view asks for the same page.
     /// </summary>
     /// <param name="shown">The value of <see cref="Shown"/> when the page was recorded.</param>
-    /// <param name="removePage">Removes the page from the region.</param>
-    public void Withdraw(long shown, Action removePage)
+    /// <param name="removePage">Removes the page from the region and tells whether it did.</param>
+    public void Withdraw(long shown, Func<bool> removePage)
     {
         lock (gate)
         {
@@ -217,8 +218,8 @@ internal sealed class NavigationAttempts
             Overtake();
             return () =>
             {
-                due.RemovePage();
-                due.PutBack?.Invoke();
+                // A region that cannot take the page out goes on showing it: what it recorded and the entities stay
+                if (due.RemovePage()) due.PutBack?.Invoke();
             };
         }
     }

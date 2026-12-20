@@ -52,6 +52,14 @@ public abstract class FactoryNavigator<TTarget> : Navigator<TTarget>
     public FactoryNavigator(IServiceProvider serviceProvider) : base(serviceProvider) { }
 
     /// <summary>
+    /// Takes the view out of the region, so that the region is empty. A navigation takes out a view that was not loaded
+    /// in time, and what it recorded for the view stays as long as the view is there: the navigator tells whether the
+    /// view is gone.
+    /// </summary>
+    /// <returns><see langword="true"/> if the view was removed, and the region shows nothing any more.</returns>
+    protected abstract override bool TryClearContent();
+
+    /// <summary>
     /// Creates the view of the request, with its view model when the segment has one.
     /// </summary>
     /// <param name="request">The request to create the view for.</param>

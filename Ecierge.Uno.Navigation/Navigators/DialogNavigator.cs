@@ -63,6 +63,12 @@ public abstract class DialogNavigator<TTarget, TResult> : FactoryNavigator<TTarg
     }
 
     /// <summary>
+    /// Does nothing: a dialog is not emptied, it is closed, as <see cref="CloseNavigator"/> does.
+    /// </summary>
+    /// <returns><see langword="false"/>: the dialog stays until it is closed.</returns>
+    protected override bool TryClearContent() => false;
+
+    /// <summary>
     /// Closes the dialog.
     /// </summary>
     protected void CloseDialog()

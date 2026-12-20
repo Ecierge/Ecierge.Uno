@@ -178,6 +178,8 @@ public class NavigatorOrchestrationTests
     public async Task A_view_that_is_not_loaded_in_time_must_be_forgotten_when_the_newer_navigation_does_not_happen()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer());
+        // The region takes the view that was not loaded out
+        host.Plan.CanClear = _ => true;
         var load = new TaskCompletionSource();
         var creation = new TaskCompletionSource();
         host.Plan.Loading = segment => segment.Name == "Login" ? load.Task : null;
@@ -202,10 +204,30 @@ public class NavigatorOrchestrationTests
         var shown = new Building("b1", "Hall");
         provider.SetScopedInstance(shown);
         host.Plan.NeverLoads = segment => segment.Name == TestRoutes.Building;
+        // The region takes the view that was not loaded out
+        host.Plan.CanClear = _ => true;
 
         await host.Root.NavigateRouteAsync(this, "Building/b2/Menu");
 
         Assert.AreSame(shown, provider.GetInstance<Building>(), "Expected the page that stays to keep its building.");
+    }
+
+    [TestMethod]
+    public async Task A_view_that_is_not_loaded_and_that_its_region_cannot_take_out_must_keep_its_route_and_its_entity()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());
+        var provider = host.RootScope.ServiceProvider;
+        provider.SetScopedInstance(new Building("b1", "Hall"));
+        host.Plan.NeverLoads = segment => segment.Name == TestRoutes.Building;
+        // The view stays in the region, which shows it if it is loaded later
+        host.Plan.CanClear = _ => false;
+
+        var response = await host.Root.NavigateRouteAsync(this, "Building/b2/Menu", NavigationData.Empty.SetItem(TestRoutes.BuildingData, new Building("b2", "Annex")));
+
+        Assert.IsFalse(response.Success, "Expected the navigation to fail, as the view was not loaded.");
+        Assert.AreEqual(TestRoutes.Building, ((FakeNavigator)host.Root).NavigatedName, "Expected the view to stay in the region.");
+        Assert.AreEqual("b2", provider.GetInstance<Building>()?.Id, "Expected the building of the view that stays in the region.");
+        Assert.AreEqual("Building/b2", host.Root.Route.ToPath(), "Expected the route of the view that stays in the region.");
     }
 
     [TestMethod]
@@ -214,6 +236,8 @@ public class NavigatorOrchestrationTests
     public async Task A_page_that_was_not_loaded_must_be_shown_when_the_navigation_is_repeated(string neverLoaded)
     {
         using var host = TestRoutes.CreateHost(new BuildingServer());
+        // The region takes the view that was not loaded out
+        host.Plan.CanClear = _ => true;
         host.Plan.NeverLoads = segment => segment.Name == neverLoaded;
         var failed = await host.Root.NavigateRouteAsync(this, "Building/b1/Details/Floors") as NavigationFailedResponse;
         Assert.IsNotNull(failed?.Retry, "Expected the navigation to fail and to offer a repeat.");
@@ -248,6 +272,8 @@ public class NavigatorOrchestrationTests
     public async Task A_view_that_is_not_loaded_in_time_again_must_put_back_the_entity_from_before_the_first_navigation()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());
+        // The region takes the view that was not loaded out
+        host.Plan.CanClear = _ => true;
         var provider = host.RootScope.ServiceProvider;
         var shown = new Building("b1", "Hall");
         provider.SetScopedInstance(shown);
@@ -274,6 +300,8 @@ public class NavigatorOrchestrationTests
     public async Task Two_pages_whose_views_are_not_loaded_in_time_must_put_back_the_entity_from_before_the_first_navigation()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());
+        // The region takes the view that was not loaded out
+        host.Plan.CanClear = _ => true;
         var provider = host.RootScope.ServiceProvider;
         var shown = new Building("b1", "Hall");
         provider.SetScopedInstance(shown);
@@ -299,6 +327,8 @@ public class NavigatorOrchestrationTests
     public async Task A_page_that_replaces_a_page_whose_view_is_not_loaded_yet_must_put_back_the_entity_from_before_both_when_neither_view_is_loaded_in_time()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());
+        // The region takes the view that was not loaded out
+        host.Plan.CanClear = _ => true;
         var provider = host.RootScope.ServiceProvider;
         var shown = new Building("b1", "Hall");
         provider.SetScopedInstance(shown);
@@ -321,6 +351,8 @@ public class NavigatorOrchestrationTests
     public async Task A_page_whose_view_is_not_loaded_in_time_must_put_back_the_entity_from_before_an_older_navigation_that_failed_while_its_view_was_created()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());
+        // The region takes the view that was not loaded out
+        host.Plan.CanClear = _ => true;
         var provider = host.RootScope.ServiceProvider;
         var shown = new Building("b1", "Hall");
         provider.SetScopedInstance(shown);
@@ -344,6 +376,8 @@ public class NavigatorOrchestrationTests
     public async Task A_page_whose_view_is_not_loaded_in_time_must_put_back_the_entity_from_before_an_older_navigation_that_failed_after_the_page_was_shown()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());
+        // The region takes the view that was not loaded out
+        host.Plan.CanClear = _ => true;
         var provider = host.RootScope.ServiceProvider;
         var shown = new Building("b1", "Hall");
         provider.SetScopedInstance(shown);
@@ -367,6 +401,8 @@ public class NavigatorOrchestrationTests
     public async Task A_page_whose_view_is_not_loaded_in_time_must_not_put_back_the_entity_from_before_a_page_whose_view_loaded_before_it()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());
+        // The region takes the view that was not loaded out
+        host.Plan.CanClear = _ => true;
         var provider = host.RootScope.ServiceProvider;
         provider.SetScopedInstance(new Building("b1", "Hall"));
         var olderLoad = new TaskCompletionSource();
@@ -390,6 +426,8 @@ public class NavigatorOrchestrationTests
     public async Task Three_pages_whose_views_are_not_loaded_in_time_one_after_the_other_must_put_back_the_entity_from_before_the_first_navigation()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());
+        // The region takes the view that was not loaded out
+        host.Plan.CanClear = _ => true;
         var provider = host.RootScope.ServiceProvider;
         var shown = new Building("b1", "Hall");
         provider.SetScopedInstance(shown);
