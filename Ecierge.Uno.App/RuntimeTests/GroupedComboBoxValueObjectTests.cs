@@ -342,6 +342,22 @@ public sealed class GroupedComboBoxValueObjectTests
         Assert.AreEqual(changedGroup == 0 ? 3 : 2, FocusedIndexOf(page));
     }
 
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Removing_the_first_of_two_equal_items_must_keep_the_focus_on_the_second_one(bool isStruct)
+    {
+        IList[] groups = GroupsOf(isStruct);
+        var page = await LoadAsync(isStruct, groups: groups);
+        await page.SetDropDownOpenAsync(true);
+        await FocusRowAsync(page, 2);
+
+        groups[0].RemoveAt(1);
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual(1, FocusedIndexOf(page));
+    }
+
     private static Task<GroupedComboBoxPage> LoadAsync(bool isStruct, bool isEditable = false, Action<GroupedComboBox>? configure = null, IEnumerable<object>? groups = null) =>
         GroupedComboBoxPage.LoadAsync(isEditable, box =>
         {

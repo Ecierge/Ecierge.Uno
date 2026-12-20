@@ -340,15 +340,21 @@ public sealed class GroupedComboBoxFocusTests
         Assert.AreEqual(focused, page.FocusedItem);
     }
 
+    /// <summary>
+    /// An item is removed from a later group, from an earlier one and from an earlier one that has no other item.
+    /// </summary>
     [TestMethod]
-    public async Task Removing_an_item_of_a_later_group_must_keep_the_focus_on_the_focused_item()
+    [DataRow(1, 2, 1)]
+    [DataRow(5, 0, 0)]
+    [DataRow(7, 1, 0)]
+    public async Task Removing_an_item_of_another_group_must_keep_the_focus_on_the_focused_item(int focusedIndex, int changedGroup, int removedIndex)
     {
         var page = await GroupedComboBoxPage.LoadAsync();
         await page.SetDropDownOpenAsync(true);
-        var focused = page.Floors[1];
+        var focused = page.Floors[focusedIndex];
         await page.FocusItemAsync(focused);
 
-        page.Groups[2].RemoveAt(1);
+        page.Groups[changedGroup].RemoveAt(removedIndex);
         await UIHelper.WaitForIdle();
 
         Assert.AreEqual(focused, page.FocusedItem);
