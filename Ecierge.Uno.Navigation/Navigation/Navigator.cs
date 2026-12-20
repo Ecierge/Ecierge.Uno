@@ -574,7 +574,7 @@ public abstract class Navigator
                 // An older navigation can show its page while this one is under way, and then the region inside that
                 // page is the child, not the one from before both. The page that is shown can also attach its region only
                 // after this one has started, and then that region stays
-                if (attempts.Shown == shownBefore && oldChildNavigator is not null) RestoreChildNavigator(oldChildNavigator);
+                if (attempts.Shown == shownBefore && oldChildNavigator is not null) PutBackChildNavigator(oldChildNavigator);
                 RequestedRoute = oldRequestedRoute;
                 restoreScopedInstances();
             },
@@ -644,18 +644,42 @@ public abstract class Navigator
 
     /// <summary>
     /// Gives the region back the state that it had before a navigation whose page was not created, so that the next one
-    /// does not start from a half done one, and closes the dialogs that the page opened meanwhile. A newer navigation that
-    /// is under way keeps the region, and its page the dialogs.
+    /// does not start from a half done one, and closes the dialogs that the page opened meanwhile. They are closed first,
+    /// while they are a part of what is shown: a dialog that refuses to close stays over the page that the region keeps. A
+    /// newer navigation that is under way, or that starts while a dialog closes, keeps the region, and its page the dialogs.
     /// </summary>
     /// <param name="attempt">The navigation.</param>
     private async ValueTask PutBackAsync(NavigationAttempts.Attempt attempt)
     {
         // Those that were open before were closed before the page was created
-        var opened = DialogsBelow();
+        await CloseDialogsBelowAsync(_ => !ReferenceEquals(attempts.Pending, attempt));
         var undo = attempts.Abandon(attempt);
         undo?.Invoke();
         attempts.TakeWithdrawal()?.Invoke();
-        if (undo is not null) await CloseDialogsAsync(opened);
+        if (undo is not null && ChildNavigator is IDialogNavigator) MoveDialogOverShownPage();
+    }
+
+    /// <summary>
+    /// Gives back the region inside the page after a navigation that has not replaced the page. A dialog that is open by
+    /// then stays, and the region is under it until it is closed.
+    /// </summary>
+    /// <param name="navigator">The navigator of the region, if the page has one.</param>
+    private void PutBackChildNavigator(Navigator? navigator)
+    {
+        if (ChildNavigator is IDialogNavigator) covered.SetTarget(navigator);
+        else RestoreChildNavigator(navigator);
+    }
+
+    /// <summary>
+    /// Gives the dialog over the region, and the regions inside the dialog, the route of the page that the region shows:
+    /// the page that has opened the dialog was not created, and the dialog has refused to close.
+    /// </summary>
+    private void MoveDialogOverShownPage()
+    {
+        for (var region = ChildNavigator; region is not null; region = region.ChildNavigator)
+        {
+            region.Route = region.Route.MovedOver(Route);
+        }
     }
 
     /// <summary>

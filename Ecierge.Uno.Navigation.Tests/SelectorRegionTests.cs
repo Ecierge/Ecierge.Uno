@@ -1005,6 +1005,35 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
+    public async Task A_dialog_of_a_page_that_fails_must_give_the_region_under_it_back_when_the_user_closes_it()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical/Leased");
+        var region = host.Root.ChildNavigator;
+        Task<NavigationResponse>? opening = null;
+        FakeDialogNavigator? dialog = null;
+        host.Plan.Intercept = (navigator, request) =>
+        {
+            if (request.NameSegment.Name != "Login") return null;
+            // The view model of the page opens the dialog before the creation of the page fails
+            opening = navigator.NavigateRouteAsync(this, Routing.Route.Empty.Add(request.NameSegment.Nested.Single())).AsTask();
+            dialog = (FakeDialogNavigator)navigator.ChildNavigator!;
+            dialog.RefusesToClose = true;
+            return new NavigationResult("The page cannot be created");
+        };
+
+        await host.Root.NavigateRouteAsync(this, "Login");
+        await opening!;
+        var routeUnderDialog = host.Root.ActualRoute.ToPath();
+        dialog!.CloseByUser();
+
+        Assert.AreEqual("Form/!Help", routeUnderDialog, "Expected the dialog that refused to close over the page that stays.");
+        Assert.AreSame(region, host.Root.ChildNavigator, "Expected the region of the page that stays.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected what the page shows in its region.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.Journal.Current!.Path, "Expected the history to have it too.");
+    }
+
+    [TestMethod]
     public async Task Going_back_from_a_dialog_must_close_it_and_empty_what_a_page_without_a_selector_showed_under_it()
     {
         var (host, dialog, region) = await OpenFormUnderDialogAsync();
