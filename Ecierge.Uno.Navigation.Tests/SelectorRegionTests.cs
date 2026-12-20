@@ -902,13 +902,19 @@ public class SelectorRegionTests
             again = selector.SelectByUserAsync("Physical").AsTask();
             return Task.CompletedTask;
         };
+        // Both go on once the region is attached, one after the other as on the thread of the user interface: at the
+        // same time the newer one would give up the other one at the default page of the item
+        var thread = new QueuedSynchronizationContext();
         dispatcher.HasThreadAccess = false;
-        var first = selector.SelectByUserAsync("Physical").AsTask();
+        Task<NavigationResponse>? first = null;
+        thread.Run(() => first = selector.SelectByUserAsync("Physical").AsTask());
 
         // The page attaches its region on the thread of the user interface
         dispatcher.HasThreadAccess = true;
         selector.AttachRegion("Physical");
-        var responses = await Task.WhenAll(first, again!).WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        var ended = Task.WhenAll(first!, again!);
+        while (!ended.IsCompleted && thread.TryRunNext(TimeSpan.FromSeconds(10), TestContext.CancellationToken)) { }
+        var responses = await ended.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
 
         Assert.IsTrue(responses[0].Success, "Expected the item to be selected.");
         Assert.IsTrue(responses[1].Success, "Expected the page that stays selected not to count as replaced.");
