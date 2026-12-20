@@ -48,7 +48,8 @@ internal sealed class ReachedPages
     /// </param>
     /// <param name="isStartedOnScreen">
     /// Whether the navigation is started on the screen, so that it is given up when its page leaves the screen. A
-    /// navigation that is started in a page that is hidden or covered by a dialog goes on there.
+    /// navigation that is started in a page that is hidden or covered by a dialog goes on there, for as long as the pages
+    /// around it have it.
     /// </param>
     public ReachedPages(Navigator? navigator, bool isStartedOnScreen) : this(PagesTo(navigator, isStartedOnScreen), isStartedOnScreen) { }
 
@@ -61,20 +62,29 @@ internal sealed class ReachedPages
     }
 
     private static ImmutableArray<Page> PagesTo(Navigator? navigator, bool isStartedOnScreen)
+     => navigator is null
+        ? []
+        : PagesAround(navigator, isStartedOnScreen).Add(new(navigator, navigator.Route, navigator.ShownPage));
+
+    private static ImmutableArray<Page> PagesAround(Navigator region, bool isStartedOnScreen)
     {
-        var reached = ImmutableArray.CreateBuilder<Page>();
-        for (var region = navigator; region is not null; region = isStartedOnScreen ? region.Parent : null)
+        if (isStartedOnScreen) return PagesTo(region.Parent, isStartedOnScreen);
+
+        // Any of the pages around can be the hidden one, and any of them can be hidden and shown again
+        var around = ImmutableArray.CreateBuilder<Page>();
+        for (var current = region; current is { Parent: { } parent, RouteAround: { } route }; current = parent)
         {
-            reached.Insert(0, new(region, region.Route, region.ShownPage));
+            var page = current.Region.Segment;
+            around.Insert(0, new(parent, route, parent.NumberOfPage(page), Hidden: page));
         }
 
-        return reached.ToImmutable();
+        return around.ToImmutable();
     }
 
     /// <summary>
-    /// Takes the page that a region is in, which the first step of a navigation that starts in the region goes on from. A
-    /// page that is hidden or covered by a dialog when the navigation starts can be shown and hidden again: the navigation
-    /// is given up only when another page or value replaces it.
+    /// Takes the page that a region is in, which the first step of a navigation that starts in the region goes on from,
+    /// and the pages around it. A page that is hidden or covered by a dialog when the navigation starts can be shown and
+    /// hidden again: the navigation is given up only when another page or value replaces it or a page around it.
     /// </summary>
     /// <param name="region">The navigator of the region that the navigation starts in.</param>
     /// <param name="creating">
@@ -87,10 +97,7 @@ internal sealed class ReachedPages
     public static ReachedPages Around(Navigator region, Navigator? creating = null)
     {
         var isOnScreen = region.IsOnScreen;
-        var pages = !isOnScreen && region is { Parent: { } parent, RouteAround: { } route }
-            ? [new Page(parent, route, parent.NumberOfPage(region.Region.Segment), Hidden: region.Region.Segment)]
-            : PagesTo(region.Parent, isOnScreen);
-        return new(pages, isOnScreen, creating);
+        return new(PagesAround(region, isOnScreen), isOnScreen, creating);
     }
 
     /// <summary>
