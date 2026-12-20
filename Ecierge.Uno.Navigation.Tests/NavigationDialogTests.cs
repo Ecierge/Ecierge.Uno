@@ -1181,6 +1181,28 @@ public class NavigationDialogTests
     }
 
     [TestMethod]
+    public async Task A_page_in_a_dialog_that_a_page_opened_while_it_was_created_must_be_given_up_when_a_newer_page_closes_the_dialog()
+    {
+        var (host, opening) = await CreateHostWhereReportOpensEdit("Other", "!Edit/Name");
+        using var _ = host;
+        var creation = new TaskCompletionSource();
+        var opensDialog = host.Plan.Hold!;
+        host.Plan.Hold = (navigator, request) => request.NameSegment.Name == "Name" ? creation.Task : opensDialog(navigator, request);
+        var shown = await host.Root.NavigateRouteAsync(this, "Report/2");
+        var routeWithDialog = host.Root.ActualRoute.ToPath();
+
+        var newer = await host.Root.NavigateRouteAsync(this, "Login");
+        creation.SetResult();
+        var response = await opening();
+
+        Assert.IsTrue(shown.Success && newer.Success, "Expected the page and then the newer page to be shown.");
+        Assert.AreEqual("Report/2/!Edit", routeWithDialog, "Expected the dialog over the page while the page inside it is created.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the page in the dialog that the newer page closed to be given up.");
+        Assert.IsEmpty(OpenDialogs(host), "Expected the dialog to be closed.");
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the newer page to stay.");
+    }
+
+    [TestMethod]
     public async Task A_dialog_that_a_page_opens_while_it_is_created_must_be_closed_when_the_page_fails()
     {
         var (host, opening) = await CreateHostWhereReportOpensEdit("Other");
