@@ -1,6 +1,7 @@
 namespace Ecierge.Uno.Navigation.Navigators;
 
 using System;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -135,6 +136,11 @@ public class ContentDialogNavigator : DialogNavigator<ContentDialog, ContentDial
     /// Hides the dialog and waits until it is closed, or until a handler of its <see cref="ContentDialog.Closing"/>
     /// event has refused that, also after a deferral.
     /// </summary>
+    /// <remarks>
+    /// A handler can cancel the closing while it saves the changes of the user and take that back before it completes its
+    /// deferral. On Windows the decision counts, which is made when the last deferral is completed. Uno does not tell when
+    /// that is, so on the other platforms a closing that is canceled counts as refused at once.
+    /// </remarks>
     /// <returns>A task that tells whether the dialog is closed.</returns>
     protected override async Task<bool> TryCloseDialogAsync()
     {
@@ -145,15 +151,39 @@ public class ContentDialogNavigator : DialogNavigator<ContentDialog, ContentDial
             {
                 // A dialog that is not on the screen announces no closing, and cancelling its operation is all that is left
                 if (closing is null) break;
-                if (closing.Cancel) return false;
+                if (closing.Cancel && IsDecided(closing)) return false;
 
-                // Nothing tells that a closing that was deferred is refused, so it is looked at again
+                // No event tells that a closing that was deferred is refused, so it is looked at again
                 await Task.WhenAny(closed, Task.Delay(TimeSpan.FromMilliseconds(50))).ConfigureAwait(true);
             }
         }
 
         CloseDialog();
         return true;
+    }
+
+    /// <summary>
+    /// Tells whether the handlers of a closing that is canceled have decided, so that they do not take it back.
+    /// </summary>
+    /// <param name="closing">The closing.</param>
+    /// <returns><see langword="false"/> if a handler still has a deferral.</returns>
+    private static bool IsDecided(ContentDialogClosingEventArgs closing)
+    {
+#if WINDOWS
+        try
+        {
+            // A deferral is given only until the last one is completed. Before that, one more changes nothing
+            closing.GetDeferral().Complete();
+            return false;
+        }
+        catch (COMException)
+        {
+            return true;
+        }
+#else
+        // Uno gives a deferral at any time, and nothing else tells
+        return true;
+#endif
     }
 
     /// <inheritdoc/>

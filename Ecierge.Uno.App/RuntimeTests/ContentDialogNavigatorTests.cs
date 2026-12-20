@@ -33,6 +33,35 @@ public sealed class ContentDialogNavigatorTests
      => CheckRefusalAsync(isDeferred: true);
 
     [TestMethod]
+    public async Task Going_back_over_a_dialog_that_cancels_only_while_it_decides_must_wait_for_its_decision()
+    {
+#if WINDOWS
+        var (navigator, services) = await CreateRootAsync();
+        using var _ = services;
+        var dialog = await OpenDialogAsync(navigator);
+        dialog.Refuses = false;
+        dialog.IsDeferred = true;
+        dialog.CancelsWhileItDecides = true;
+
+        try
+        {
+            var response = await navigator.GoBackAsync(this).AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.IsTrue(response.Success, "Expected the decision of the dialog, which is to close.");
+            Assert.AreEqual("Page", navigator.ActualRoute.ToPath(), "Expected the page below the dialog.");
+            Assert.AreEqual("Page", navigator.Journal.Current?.Path, "Expected the entry of the page.");
+        }
+        finally
+        {
+            await CloseAsync(dialog);
+        }
+#else
+        await Task.CompletedTask;
+        throw new AssertInconclusiveException("Only the Windows App SDK tells that a closing that was deferred is decided.");
+#endif
+    }
+
+    [TestMethod]
     public async Task Going_back_from_another_thread_must_close_the_dialog_on_the_thread_of_the_user_interface()
     {
         var (navigator, services) = await CreateRootAsync();
@@ -53,7 +82,7 @@ public sealed class ContentDialogNavigatorTests
         }
         finally
         {
-            dialog.Hide();
+            await CloseAsync(dialog);
         }
     }
 
@@ -64,6 +93,18 @@ public sealed class ContentDialogNavigatorTests
         Assert.IsTrue(opened.Success, "Expected the dialog to open.");
         Assert.IsNotNull(dialog, "Expected the navigator of the dialog.");
         return dialog;
+    }
+
+    /// <summary>
+    /// Closes the dialog and waits for that, also when it is still deciding: it must not close after the services of the
+    /// test are disposed.
+    /// </summary>
+    private static async Task CloseAsync(GuardedDialog dialog)
+    {
+        dialog.Refuses = false;
+        dialog.Hide();
+        await dialog.WhenClosed.WaitAsync(TimeSpan.FromSeconds(5));
+        await UIHelper.WaitForIdle();
     }
 
     private async Task CheckRefusalAsync(bool isDeferred)
@@ -92,8 +133,7 @@ public sealed class ContentDialogNavigatorTests
         }
         finally
         {
-            dialog.Refuses = false;
-            dialog.Hide();
+            await CloseAsync(dialog);
         }
     }
 
@@ -135,12 +175,20 @@ public sealed class ContentDialogNavigatorTests
     /// </summary>
     private sealed class GuardedDialog : ContentDialog
     {
+        private readonly TaskCompletionSource closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public GuardedDialog()
         {
             CloseButtonText = "Close";
             Content = new TextBlock { Text = "Changes that are not saved" };
             Closing += OnClosing;
+            Closed += (_, _) => closed.TrySetResult();
         }
+
+        /// <summary>
+        /// Gets a task that completes when the dialog is closed.
+        /// </summary>
+        public Task WhenClosed => closed.Task;
 
         /// <summary>
         /// Gets or sets a value that makes the dialog refuse to close.
@@ -151,6 +199,12 @@ public sealed class ContentDialogNavigatorTests
         /// Gets or sets a value that makes the dialog decide later, as after a question to the user.
         /// </summary>
         public bool IsDeferred { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value that makes the dialog cancel the closing while it decides, as one does that stays open
+        /// until its changes are saved.
+        /// </summary>
+        public bool CancelsWhileItDecides { get; set; }
 
         /// <summary>
         /// Gets a value that tells whether the last closing was started on the thread of the dialog.
@@ -167,6 +221,7 @@ public sealed class ContentDialogNavigatorTests
             }
 
             var deferral = args.GetDeferral();
+            args.Cancel = CancelsWhileItDecides;
             await Task.Delay(300);
             args.Cancel = Refuses;
             deferral.Complete();
