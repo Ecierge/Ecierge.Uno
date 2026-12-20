@@ -83,6 +83,18 @@ public class RouteTests
     }
 
     [TestMethod]
+    public void CanAdd_must_refuse_a_dialog_in_a_route_that_has_one()
+    {
+        var page = new NameSegment("Page");
+        var dialog = new DialogSegment("Edit", nested: [page]);
+        var route = BuildingRoute().Add(dialog);
+
+        Assert.IsFalse(route.CanAdd(AddAsset), "Expected no dialog over a dialog, which Add refuses too.");
+        Assert.IsFalse(route.Add(page).CanAdd(AddAsset), "Expected no dialog over a page inside a dialog.");
+        Assert.IsTrue(route.CanAdd(page), "Expected a page inside the dialog.");
+    }
+
+    [TestMethod]
     public void CommonPrefixLength_must_compare_data_segments_by_value_without_regard_to_case()
     {
         var a = BuildingRoute("ABC").Add(Menu);
