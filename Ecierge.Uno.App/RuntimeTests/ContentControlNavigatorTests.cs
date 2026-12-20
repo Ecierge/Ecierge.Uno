@@ -15,6 +15,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
+using global::Uno.Toolkit.UI;
 using global::Uno.UI.RuntimeTests;
 
 /// <summary>
@@ -126,6 +127,32 @@ public sealed class ContentControlNavigatorTests
         Assert.IsFalse(response.Success, "Expected the navigation to fail, as the view was not loaded.");
         Assert.IsNull(view.Content, "Expected the view that was not loaded to be taken out.");
         Assert.IsNull(view.SelectedItem, "Expected no item to be selected for the page that is not shown.");
+    }
+
+    [TestMethod]
+    public Task A_page_must_load_in_a_loading_view_that_has_no_source_yet()
+     => AssertPageLoadsWithoutSourceAsync(new LoadingView());
+
+    [TestMethod]
+    public Task A_page_must_load_in_an_extended_splash_screen_that_has_no_source_yet()
+     => AssertPageLoadsWithoutSourceAsync(new ExtendedSplashScreen());
+
+    /// <summary>
+    /// The window opens the first page before it gives the loading view of the shell its source, and the navigator waits
+    /// until the page is loaded. The content of a loading view that does not load while the view is loading would leave
+    /// the application empty, and so it would when the source is only released at the end of a slow start of the host.
+    /// </summary>
+    private async Task AssertPageLoadsWithoutSourceAsync(LoadingView loading)
+    {
+        using var services = CreatePageServices([]);
+        await UIHelper.Load(loading);
+        var navigator = CreateRoot(services, loading, typeof(ContentControlNavigator));
+
+        var response = await navigator.NavigateRouteAsync(this, "Page");
+
+        Assert.IsNull(loading.Source, "Expected the loading view not to have its source yet.");
+        Assert.IsTrue(response.Success, "Expected the page to load while the loading view has no source.");
+        Assert.IsTrue((loading.Content as FrameworkElement)?.IsLoaded ?? false, "Expected the view of the page to be loaded.");
     }
 
     /// <summary>
