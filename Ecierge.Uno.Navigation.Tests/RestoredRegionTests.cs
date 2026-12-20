@@ -84,6 +84,22 @@ public class RestoredRegionTests
     }
 
     [TestMethod]
+    public async Task A_region_whose_control_shows_its_page_under_a_dialog_must_restore_the_page_without_the_dialog()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        await host.Root.NavigateRouteAsync(this, "!Edit");
+        var shownBefore = host.Root.ActualRoute;
+        var region = AttachAgain(host.Root);
+
+        var isRestored = region.TryRestoreShown(PageIn(region, "Menu"), shownBefore);
+
+        Assert.AreEqual("Building/b1/Menu/!Edit", shownBefore.ToPath(), "Expected the dialog over the page before the control is loaded again.");
+        Assert.IsTrue(isRestored, "Expected the page that the control shows.");
+        Assert.AreEqual("Building/b1/Menu", region.Route.ToPath(), "Expected the page that the control shows, without the dialog over it, which its own navigator shows.");
+    }
+
+    [TestMethod]
     [DataRow("Building/b2/Menu", "Room", "Building/b2/Room", DisplayName = "the page around it is for another value now")]
     [DataRow("Building/b1/Menu", "Menu", "Building/b1/Menu", DisplayName = "the control shows another page")]
     public async Task A_region_whose_control_shows_something_else_must_not_get_the_value_from_before(string around, string page, string expected)
