@@ -475,6 +475,62 @@ public sealed class NavigationRegionTests
         Assert.AreSame(shown.Data["Item"], restored.Data["Item"], "Expected the handle of the entity that the pages show.");
     }
 
+    // A view loses its selection on some platforms when it is unloaded, so the test detaches its region itself
+    [TestMethod]
+    public async Task A_navigation_view_after_the_value_of_an_item_must_report_its_page_when_the_regions_are_attached_again()
+    {
+        using var services = CreateCatalogServices();
+        var tree = await CreateTreeAsync(services, services.GetRequiredService<IRouteRegistry>().RootSegment);
+        var (outer, inner) = await ShowViewInsideViewAsync(tree);
+        await NavigatorOf(inner).NavigateRouteAsync(this, "History");
+        var shown = tree.RootRegion.Navigator.ActualRoute;
+
+        inner.DetachRegion();
+        outer.DetachRegion();
+        outer.AttachRegion("Catalog");
+        inner.AttachRegion("Details");
+
+        var restored = tree.RootRegion.Navigator.ActualRoute;
+        Assert.AreEqual("Details/42/History", shown.ToPath(), "Expected the page after the value before the regions are attached again.");
+        Assert.AreEqual("Details/42/History", restored.ToPath(), "Expected the value of the item and the page after it.");
+        Assert.AreSame(shown.Data["Item"], restored.Data["Item"], "Expected the handle of the entity that the pages show.");
+    }
+
+    [TestMethod]
+    public async Task A_selection_in_a_navigation_view_after_the_value_of_an_item_must_navigate_to_its_page()
+    {
+        using var services = CreateCatalogServices();
+        var tree = await CreateTreeAsync(services, services.GetRequiredService<IRouteRegistry>().RootSegment);
+        var (_, inner) = await ShowViewInsideViewAsync(tree);
+
+        var started = await CountNavigationsAsync(tree, () => inner.SelectedItem = inner.MenuItems[0]);
+
+        Assert.AreEqual(1, started, "Expected one navigation for one selection.");
+        Assert.AreEqual("Details/42/History", tree.RootRegion.Navigator.ActualRoute.ToPath(), "Expected the page of the item after the value.");
+    }
+
+    /// <summary>
+    /// Shows a navigation view of the page Catalog that has opened the item 42, with a navigation view of the page Details
+    /// inside, whose item History is not selected yet.
+    /// </summary>
+    private async Task<(NavigationView Outer, NavigationView Inner)> ShowViewInsideViewAsync(TestTree tree)
+    {
+        var details = new NavigationViewItem { Content = "Details" };
+        global::Ecierge.Uno.Navigation.Route.SetSegmentName(details, "Details");
+        var history = new NavigationViewItem { Content = "History" };
+        global::Ecierge.Uno.Navigation.Route.SetSegmentName(history, "History");
+        var inner = new NavigationView { PaneDisplayMode = NavigationViewPaneDisplayMode.Top, MenuItems = { history } };
+        var outer = new NavigationView { PaneDisplayMode = NavigationViewPaneDisplayMode.Top, MenuItems = { details }, Content = inner };
+        await ShowInHostAsync(tree, outer);
+        await UIHelper.WaitForLoaded(inner);
+        outer.AttachRegion("Catalog");
+        var opened = await NavigatorOf(outer).NavigateRouteAsync(this, "Details/42");
+        Assert.IsTrue(opened.Success, "Expected the item to open for its value.");
+        inner.AttachRegion("Details");
+        await UIHelper.WaitForIdle();
+        return (outer, inner);
+    }
+
     /// <summary>
     /// Clicks the back button of the view while the history of the window has two entries to go back to, and gives the
     /// number of the navigations that the click has started.

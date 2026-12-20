@@ -245,7 +245,7 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
     private string? GetSegmentName(object item)
      => Target.ContainerFromMenuItem(item) is NavigationViewItem container ? RouteProperties.GetSegmentName(container) : null;
 
-    private NameSegment? FindSegment(string segmentName) => Region.Segment.Nested.FirstOrDefault(s => s.Name == segmentName);
+    private NameSegment? FindSegment(string segmentName) => Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == segmentName);
 
     /// <inheritdoc/>
     internal override bool KeepsContent(NavigationRequest request)
