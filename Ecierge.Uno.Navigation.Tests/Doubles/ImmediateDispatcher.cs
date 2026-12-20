@@ -37,8 +37,8 @@ internal sealed class ImmediateDispatcher : INavigationDispatcher
 
     /// <summary>
     /// Gets or sets a task that the next action waits for, like work that waits in the queue of the thread of the user
-    /// interface. An asynchronous function with a result waits only when it comes from another thread, as one from the
-    /// thread of the dispatcher runs at once.
+    /// interface. An asynchronous function waits only when it comes from another thread, as one from the thread of the
+    /// dispatcher runs at once.
     /// </summary>
     public Task? HoldNextAction { get; set; }
 
@@ -84,8 +84,17 @@ internal sealed class ImmediateDispatcher : INavigationDispatcher
     public ValueTask EnqueueAsync(Func<ValueTask> function, DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
      => HasThreadAccess ? function() : RunOnThread(function);
 
+    private async Task WaitForHoldAsync()
+    {
+        if (HoldNextAction is not { } hold) return;
+
+        HoldNextAction = null;
+        await hold;
+    }
+
     private async ValueTask RunOnThread(Func<ValueTask> function)
     {
+        await WaitForHoldAsync();
         HasThreadAccess = true;
         try
         {
@@ -105,12 +114,7 @@ internal sealed class ImmediateDispatcher : INavigationDispatcher
         // Taken before the function runs, so that one that the function sets is for the next one
         var after = AfterNextFunction;
         AfterNextFunction = null;
-        if (HoldNextAction is { } hold)
-        {
-            HoldNextAction = null;
-            await hold;
-        }
-
+        await WaitForHoldAsync();
         HasThreadAccess = true;
         try
         {
