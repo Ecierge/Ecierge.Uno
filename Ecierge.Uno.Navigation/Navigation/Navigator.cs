@@ -190,11 +190,12 @@ public abstract class Navigator
     /// <summary>
     /// Finds the region of the page of <see cref="Route"/>, which was just shown or is not under a dialog any more. The
     /// default takes the region that the page attached under the dialog: a page that is created for a navigation
-    /// attaches its region only when it is loaded.
+    /// attaches its region only when it is loaded. Nothing is found while a dialog is open over the page, as whoever hears
+    /// of the closing of a dialog can have opened the next one: the region stays under that one.
     /// </summary>
     private protected virtual void FindChildNavigator()
     {
-        if (!covered.TryGetTarget(out var navigator)) return;
+        if (ChildNavigator is IDialogNavigator || !covered.TryGetTarget(out var navigator)) return;
 
         covered.SetTarget(null);
         if (!navigator.Region.IsDetached) TakeBackChildNavigator(navigator);
