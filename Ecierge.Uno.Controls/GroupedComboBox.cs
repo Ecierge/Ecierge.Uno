@@ -140,6 +140,11 @@ public partial class GroupedComboBox : ListViewBase
     /// Stops observing the groups of the source, or <see langword="null"/> when the box observes none.
     /// </summary>
     private Action? stopObservingGroups;
+
+    /// <summary>
+    /// The item of the drop-down that has the focus, with the number of the rows of the same item before it, or <see langword="null"/> when the focus is not on an item.
+    /// </summary>
+    private (object? Item, int RowsBefore, FocusState FocusState)? focusedRow;
 #endif
 
     #region IsDropDownOpen
@@ -405,6 +410,9 @@ public partial class GroupedComboBox : ListViewBase
         {
             dropDown.PreviewKeyDown += OnPreviewKeyDown;
             dropDown.LostFocus += OnDropDownLostFocus;
+#if HAS_UNO
+            dropDown.GotFocus += OnDropDownGotFocus;
+#endif
         }
         if (textBox is not null) textBox.TextChanged += OnTextChanged;
         if (dropDownButton is not null) dropDownButton.Click += OnDropDownButtonClick;
@@ -423,6 +431,9 @@ public partial class GroupedComboBox : ListViewBase
         {
             dropDown.PreviewKeyDown -= OnPreviewKeyDown;
             dropDown.LostFocus -= OnDropDownLostFocus;
+#if HAS_UNO
+            dropDown.GotFocus -= OnDropDownGotFocus;
+#endif
         }
         if (textBox is not null) textBox.TextChanged -= OnTextChanged;
         if (dropDownButton is not null) dropDownButton.Click -= OnDropDownButtonClick;
@@ -716,7 +727,14 @@ public partial class GroupedComboBox : ListViewBase
         UpdateFocusState();
     }
 
-    private void OnDropDownLostFocus(object sender, RoutedEventArgs e) => CloseDropDownWithoutFocus();
+    private void OnDropDownLostFocus(object sender, RoutedEventArgs e)
+    {
+#if HAS_UNO
+        // The next item that gets the focus is remembered again. An item whose container is removed with the focus loses it without this event
+        focusedRow = null;
+#endif
+        CloseDropDownWithoutFocus();
+    }
 
     private void CloseDropDownWithoutFocus()
     {
@@ -872,19 +890,21 @@ public partial class GroupedComboBox : ListViewBase
     /// <summary>
     /// Whether two references mean one item. Equal objects of a source are different rows, a value has no identity of its own.
     /// </summary>
-    private static bool IsSameItem(object? one, object other) => one is ValueType ? one.Equals(other) : ReferenceEquals(one, other);
+    private static bool IsSameItem(object? one, object? other) => one is ValueType ? one.Equals(other) : ReferenceEquals(one, other);
 
     private static int IndexOfSameItem(List<object> items, object item) => items.FindIndex(candidate => IsSameItem(candidate, item));
 
     /// <summary>
     /// The index of the item itself, or of an equal one when the source has other objects by now, and -1 when there is none.
     /// </summary>
-    private int IndexOfItem(object item)
+    /// <param name="item">The item to find.</param>
+    /// <param name="rowsBefore">How many rows of the same item to pass by, because equal values of several groups are the same item. The last row counts when there are fewer.</param>
+    private int IndexOfItem(object? item, int rowsBefore = 0)
     {
         // Items of Uno does not find a row of a grouped source that is its own container
         var items = Items.ToList();
-        var index = IndexOfSameItem(items, item);
-        return index >= 0 ? index : items.IndexOf(item);
+        var rows = Enumerable.Range(0, items.Count).Where(index => IsSameItem(items[index], item)).Take(rowsBefore + 1).ToList();
+        return rows.Count > 0 ? rows[^1] : items.IndexOf(item);
     }
 
     /// <summary>
@@ -937,6 +957,19 @@ public partial class GroupedComboBox : ListViewBase
     }
 
     /// <summary>
+    /// Remembers the focused item for a change of a group: Uno can give its container the index of another item then, or remove the container.
+    /// </summary>
+    private void OnDropDownGotFocus(object sender, RoutedEventArgs e)
+    {
+        var index = GetFocusedIndex();
+        if (index < 0) return;
+
+        var item = Items[index];
+        var focusState = (GetFocusedElement() as Control)?.FocusState ?? FocusState.Programmatic;
+        focusedRow = (item, Items.Take(index).Count(other => IsSameItem(other, item)), focusState);
+    }
+
+    /// <summary>
     /// Builds the containers of the items anew after a change of a grouped source.
     /// </summary>
     /// <remarks>
@@ -952,10 +985,7 @@ public partial class GroupedComboBox : ListViewBase
         {
             isRebuildPending = false;
 
-            var focused = IsDropDownOpen ? GetFocusedElement() as SelectorItem : null;
-            var focusedItem = focused is null ? null : ItemFromContainer(focused);
-            // Uno clears the focus state of a container that the rebuild unloads
-            var focusState = focused?.FocusState ?? FocusState.Programmatic;
+            var row = focusedRow;
 
             var selector = ReadLocalValue(ItemTemplateSelectorProperty);
             ItemTemplateSelector = new DataTemplateSelector();
@@ -964,11 +994,11 @@ public partial class GroupedComboBox : ListViewBase
 
             // An open drop-down has the focus on an item. The containers that were rebuilt leave it on the popup, which is in the box,
             // so only a focus that was not on an item before can stay where it is in the box
-            if (!IsDropDownOpen || focused is null && IsFocusWithin(this)) return;
+            if (!IsDropDownOpen || row is null && IsFocusWithin(this)) return;
 
             dropDown?.UpdateLayout();
-            var index = focusedItem is null ? -1 : IndexOfItem(focusedItem);
-            FocusItem(index >= 0 ? index : FindStartItem(), focusState);
+            var index = row is { } focused ? IndexOfItem(focused.Item, focused.RowsBefore) : -1;
+            FocusItem(index >= 0 ? index : FindStartItem(), row?.FocusState ?? FocusState.Programmatic);
         });
     }
 

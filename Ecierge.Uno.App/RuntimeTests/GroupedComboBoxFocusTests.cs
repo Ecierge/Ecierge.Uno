@@ -327,6 +327,34 @@ public sealed class GroupedComboBoxFocusTests
     }
 
     [TestMethod]
+    public async Task Change_of_a_later_group_must_keep_the_focus_on_the_focused_item()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync();
+        await page.SetDropDownOpenAsync(true);
+        var focused = page.Floors[5];
+        await page.FocusItemAsync(focused);
+
+        page.Groups[2].Add(new Floor("South", "S5"));
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual(focused, page.FocusedItem);
+    }
+
+    [TestMethod]
+    public async Task Removing_an_item_of_a_later_group_must_keep_the_focus_on_the_focused_item()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync();
+        await page.SetDropDownOpenAsync(true);
+        var focused = page.Floors[1];
+        await page.FocusItemAsync(focused);
+
+        page.Groups[2].RemoveAt(1);
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual(focused, page.FocusedItem);
+    }
+
+    [TestMethod]
     public async Task Change_of_a_group_must_keep_the_focus_on_the_second_of_two_equal_items()
     {
         var page = await GroupedComboBoxPage.LoadAsync(groups: [new FloorGroup("North", "N1", "N1", "N2")]);
