@@ -306,14 +306,27 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
     internal override long NumberOfPage(NameSegment page)
      => page is DialogSegment ? ShownPage : itemPages.GetValueOrDefault(page.Name).Number;
 
+    /// <summary>
+    /// Finds the region inside the page of an item, which the selector keeps while it hides the page.
+    /// </summary>
+    /// <param name="item">The segment of the item.</param>
+    /// <returns>The navigator of the region, or <see langword="null"/> if the page has none.</returns>
+    private Navigator? RegionOfItem(NameSegment item)
+     => childNavigators.TryGetValue(item.Name, out var reference)
+        && reference.TryGetTarget(out var navigator)
+        && !navigator.Region.IsDetached
+            ? navigator
+            : null;
+
+    /// <inheritdoc/>
+    private protected override Navigator? RegionOfKeptPage(NavigationRequest request) => RegionOfItem(request.NameSegment);
+
     /// <inheritdoc/>
     private protected override void FindChildNavigator()
     {
         if (ChildNavigator is IDialogNavigator || Route.LastNamedSegment?.NameSegment is not { } item) return;
 
-        if (childNavigators.TryGetValue(item.Name, out var reference)
-            && reference.TryGetTarget(out var navigator)
-            && !navigator.Region.IsDetached)
+        if (RegionOfItem(item) is { } navigator)
             TakeBackChildNavigator(navigator);
         // The page that was hidden can have attached its region while the item was selected
         else if (ChildNavigator is not null)

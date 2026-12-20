@@ -575,10 +575,10 @@ public static class NavigatorExtensions
         // The same for the request of a step, which asks it again after the rules and on the thread of the user interface
         bool HasLeft() => Left() is not null;
 
-        // Empties the region of a page, which shows pages that the route does not have or has the value that the page had
-        // before. The response when nobody waits for the rest of the route any more or the region cannot be emptied, or
+        // Empties the region of a page, which shows pages that the route does not have, before the dialog of the route is
+        // opened over the page. The response when nobody waits for the dialog any more or the region cannot be emptied, or
         // null
-        async ValueTask<NavigationResponse?> EmptyRegionAsync(Navigator region, string action)
+        async ValueTask<NavigationResponse?> EmptyRegionAsync(Navigator region, RouteSegmentInstance next)
         {
             // The step that showed the page closed the dialogs that were open over it, but not one that was opened over
             // the region while the page was hidden. Emptying the region would drop it from the route while it stays on
@@ -591,7 +591,7 @@ public static class NavigatorExtensions
                 case null:
                     return Left() ?? Superseded();
                 case false:
-                    return Failed(currentNavigator.ActualRoute, [$"The region that shows '{region.Route.ToPath()}' cannot be emptied to {action}"]);
+                    return Failed(currentNavigator.ActualRoute, [$"The region that shows '{region.Route.ToPath()}' cannot be emptied to open '{next.Segment.Name}'"]);
                 default:
                     return null;
             }
@@ -728,20 +728,13 @@ public static class NavigatorExtensions
             {
                 var child = currentNavigator.ChildNavigator;
                 // A page that a selector shows again still shows what it showed when it was hidden, and the dialog of the
-                // route is opened over the page, not over that. Pages of another value of the page are not the pages of
-                // the route, whatever follows
-                var isDialogNext = i + 1 < navigatableSegments.Length;
+                // route is opened over the page, not over that
                 if (child is not null
-                    && (ShowsOtherValue(child, currentNavigator)
-                        || (isDialogNext
-                            && child.Route.Segments.Length > currentNavigator.Route.Segments.Length
-                            && IsInRestoredRegion(child))))
-                {
-                    var action = isDialogNext
-                        ? $"open '{navigatableSegments[i + 1].Segment.Name}'"
-                        : $"show '{currentNavigator.Route.ToPath()}'";
-                    if (await EmptyRegionAsync(child, action) is { } notEmptied) return notEmptied;
-                }
+                    && i + 1 < navigatableSegments.Length
+                    && child.Route.Segments.Length > currentNavigator.Route.Segments.Length
+                    && IsInRestoredRegion(child)
+                    && await EmptyRegionAsync(child, navigatableSegments[i + 1]) is { } notEmptied)
+                    return notEmptied;
 
                 currentNavigator = child ?? currentNavigator;
             }
@@ -749,10 +742,6 @@ public static class NavigatorExtensions
             {
                 // The page below replaces what the region shows, unless the region has it already, as the item of a selector
                 // does, and then everything below the item stays
-                if (ShowsOtherValue(childNavigator, currentNavigator)
-                    && await EmptyRegionAsync(childNavigator, $"show '{currentNavigator.Route.ToPath()}'") is { } notEmptied)
-                    return notEmptied;
-
                 currentNavigator = childNavigator;
             }
             else
@@ -813,17 +802,6 @@ public static class NavigatorExtensions
 
         return false;
     }
-
-    /// <summary>
-    /// Gets a value that tells whether the region of a page still has another value of the page than the page has, for
-    /// example the value 1 when the page is shown for the value 2 or without a value, after a selector hid the page or
-    /// while its item stays selected. The pages that the region shows for that value are not those of the route that shows
-    /// the page, and nothing says that they will be replaced.
-    /// </summary>
-    /// <param name="region">The navigator of the region inside the page.</param>
-    /// <param name="page">The navigator of the region that shows the page.</param>
-    /// <returns><see langword="true"/> if the region has another value of the page.</returns>
-    private static bool ShowsOtherValue(Navigator region, Navigator page) => region.Route.IsForOtherValueOf(page.Route);
 
     /// <summary>
     /// Gets a value that tells whether a wait for the region inside a page that ended without a region was given up:

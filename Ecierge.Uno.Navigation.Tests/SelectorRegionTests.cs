@@ -2541,17 +2541,15 @@ public class SelectorRegionTests
     {
         var (host, region) = await OpenReport(canClear: true);
         using var _ = host;
-        host.Plan.Intercept = SkipShownPage;
         var queue = new TaskCompletionSource();
-        // The dialogs over the region are closed already, and the emptying is the next work of the thread
         host.Services.GetRequiredService<ImmediateDispatcher>().HoldNextAction = queue.Task;
-        var moving = host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2")).AsTask();
+        var moving = host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/1")).AsTask();
         Assert.IsFalse(moving.IsCompleted, "Expected the move to wait for the thread.");
         Assert.AreEqual(0, region.ClearCount, "Expected the region not to be emptied yet.");
 
-        // A newer navigation opens a dialog over the pages of the region, which does not replace the page that the move reached
+        // A newer navigation opens a dialog over the pages of the region, which does not replace the page that the move keeps
         await SelectorOf(host).NavigateRouteAsync(this, "!Note");
-        var dialog = Assert.IsInstanceOfType<FakeDialogNavigator>(region.ChildNavigator, "Expected the dialog over the pages of the value before.");
+        var dialog = Assert.IsInstanceOfType<FakeDialogNavigator>(region.ChildNavigator, "Expected the dialog over the pages of the region.");
         queue.SetResult();
         var response = await moving.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
 
@@ -2635,26 +2633,85 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
-    public async Task A_move_to_another_value_of_a_page_whose_region_shows_no_page_must_be_given_up_when_a_dialog_is_opened_over_the_region_meanwhile()
+    [DataRow("Form/Report/1/Details", DisplayName = "the region shows a page")]
+    [DataRow("Form/Report/1", DisplayName = "the region shows no page")]
+    public async Task A_page_must_get_another_value_in_the_same_work_of_the_thread_that_empties_its_region(string shown)
     {
         using var host = CreateReportHost(isReportValueOptional: false);
-        await host.Root.NavigateRouteAsync(this, "Form/Report/1");
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, shown);
         var region = (FakeNavigator)SelectorOf(host).ChildNavigator!;
-        var queue = new TaskCompletionSource();
-        // The region gets the value of its page by the next work of the thread
-        host.Services.GetRequiredService<ImmediateDispatcher>().HoldNextAction = queue.Task;
-        var moving = host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2")).AsTask();
-        Assert.IsFalse(moving.IsCompleted, "Expected the move to wait for the thread.");
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        // Whatever the thread does next finds the page with the value and its region without the pages of the value before
+        (string? Route, string? Region, string? Page) next = default;
+        dispatcher.AfterNextFunction = () =>
+        {
+            next = (host.Root.ActualRoute.ToPath(), region.Route.ToPath(), region.NavigatedName);
+            return Task.CompletedTask;
+        };
+        dispatcher.HasThreadAccess = false;
 
-        await SelectorOf(host).NavigateRouteAsync(this, "!Note");
-        var dialog = Assert.IsInstanceOfType<FakeDialogNavigator>(region.ChildNavigator, "Expected the dialog over the region.");
-        queue.SetResult();
-        var response = await moving.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2")).AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
 
-        Assert.IsTrue(dialog.IsOpen, "Expected the dialog to stay open.");
-        Assert.AreSame(dialog, region.ChildNavigator, "Expected the dialog to stay over the region.");
-        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the move to be given up.");
-        Assert.IsTrue(region.Route.IsPrefixOf(dialog.Route), "Expected the region to keep the route that the dialog over it has.");
+        Assert.IsTrue(response.Success, "Expected the page of the value to be shown.");
+        Assert.AreEqual(("Form/Report/2", "Form/Report/2", null), next, "Expected nothing to come between the value and the emptying.");
+    }
+
+    [TestMethod]
+    public async Task A_page_must_keep_its_value_when_what_it_shows_for_the_value_cannot_be_emptied_for_another_one()
+    {
+        var (host, region) = await OpenReport(canClear: false);
+        using var _ = host;
+
+        var refused = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2"));
+        var page = SelectorOf(host).Route.ToPath();
+        await region.NavigateRouteAsync(this, "Details");
+
+        Assert.IsFalse(refused.Success, "Expected the region that cannot be emptied to refuse the value.");
+        Assert.AreEqual("Form/Report/1", page, "Expected the page to keep the value whose pages stay.");
+        Assert.AreEqual("Form/Report/1/Details", host.Root.ActualRoute.ToPath(), "Expected the page below for the value that stays.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_refused_another_value_must_be_shown_as_it_was_when_the_user_selects_it_again()
+    {
+        var (host, _) = await OpenReport(canClear: false);
+        using var _ = host;
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2"));
+        await SelectorOf(host).SelectByUserAsync("Mechanical");
+
+        var response = await SelectorOf(host).SelectByUserAsync("Report");
+
+        Assert.IsTrue(response.Success, "Expected the page to be shown.");
+        Assert.AreEqual("Form/Report/1/Details", host.Root.ActualRoute.ToPath(), "Expected the page with the value that it kept.");
+    }
+
+    [TestMethod]
+    public async Task An_item_whose_hidden_page_refuses_another_value_must_not_be_selected()
+    {
+        var (host, _) = await OpenHiddenReport(canClear: false);
+        using var _ = host;
+
+        var refused = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2"));
+
+        Assert.IsFalse(refused.Success, "Expected the region that cannot be emptied to refuse the value.");
+        Assert.AreEqual("Mechanical", SelectorOf(host).Selected, "Expected the selected item to stay.");
+        Assert.AreEqual("Form/Mechanical", host.Root.ActualRoute.ToPath(), "Expected the page of the selected item to stay.");
+    }
+
+    [TestMethod]
+    public async Task A_region_that_shows_no_page_must_lose_the_optional_value_that_a_route_to_its_hidden_page_leaves_out()
+    {
+        using var host = CreateReportHost(isReportValueOptional: true);
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1");
+        var region = SelectorOf(host).ChildNavigator!;
+        await SelectorOf(host).SelectByUserAsync("Mechanical");
+
+        var response = await SelectAsync(SelectorOf(host), "Report");
+
+        Assert.IsTrue(response.Success, "Expected the page to be shown.");
+        Assert.AreEqual("Form/Report", region.Route.ToPath(), "Expected the region to follow the page without the value.");
+        Assert.AreEqual("Form/Report", host.Root.ActualRoute.ToPath(), "Expected the page without the value.");
     }
 
     [TestMethod]

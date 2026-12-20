@@ -200,15 +200,14 @@ public abstract class Navigator
 
     /// <summary>
     /// Makes a region of the page that is shown the child again. It still shows what it showed when the page was hidden or
-    /// under a dialog, so that stays in the route. It can be pages of another value of the page (Report/1/Details when
-    /// Report/2 is shown), which the navigation that showed the page empties.
+    /// under a dialog, so that stays in the route. A region that shows no page gets the route of the page, whose value can
+    /// have changed; pages of another value were removed from the region before.
     /// </summary>
     /// <param name="navigator">The navigator of the region.</param>
     private protected void TakeBackChildNavigator(Navigator navigator)
     {
-        navigator.IsRestored = navigator.Route.CommonPrefixLength(Route) == Route.Segments.Length
-            || navigator.Route.Segments.Length > Route.Segments.Length;
-        if (navigator.IsRestored) RestoreChildNavigator(navigator);
+        navigator.IsRestored = Route.IsPrefixOf(navigator.Route);
+        if (navigator is { IsRestored: true, ShowsPage: true }) RestoreChildNavigator(navigator);
         else ChildNavigator = navigator;
     }
 
@@ -537,6 +536,9 @@ public abstract class Navigator
             if (request.IsGivenUp || attempts.IsOvertakenSince(startedBefore)) return SupersededResult();
         }
 
+        // Before anything changes: a page whose region cannot be emptied keeps the value that the region has
+        if (await EmptyOtherValueAsync(request) is { } failure) return failure;
+
         // The page is created for the pages that are around it now, which can change until it is shown
         var around = RouteAround;
         var oldChildNavigator = ChildNavigator;
@@ -610,6 +612,8 @@ public abstract class Navigator
         Route = RouteOf(result.Request, around);
         OnPageRecorded();
         if (!result.IsSkipped) FindChildNavigator();
+        // The page that stays can have got another value, which its region follows when it shows no page of its own
+        else if (ChildNavigator is { ShowsPage: false } region and not IDialogNavigator) region.StartAt(Route);
         ShownPageChanged?.Invoke(this, EventArgs.Empty);
         return result with { ShownPage = attempts.Record(attempt), PageRemoved = attempts.Page.Removed.Token };
     }
@@ -643,6 +647,42 @@ public abstract class Navigator
 
         var page = RouteOf(request);
         return !dialogs.Any(dialog => dialog.Route.IsForOtherValueOf(page));
+    }
+
+    /// <summary>
+    /// Gets the navigator of the region inside the page of the request when a navigation to the request does not create the
+    /// page: it keeps the page that the region shows, or shows again one that it has hidden. The region has what it showed
+    /// then.
+    /// </summary>
+    /// <param name="request">The request of the navigation.</param>
+    /// <returns>The navigator, or <see langword="null"/> if the page is created or has no region.</returns>
+    private protected virtual Navigator? RegionOfKeptPage(NavigationRequest request) => KeepsContent(request) ? ChildNavigator : null;
+
+    /// <summary>
+    /// Empties the region inside a page that is shown for another value than before, for example for the value 2 or without
+    /// a value after the value 1. The pages in the region are for the value before, so they are not those of the route that
+    /// shows the page, and nothing says that they will be replaced.
+    /// </summary>
+    /// <param name="request">The request of the navigation that shows the page.</param>
+    /// <returns>
+    /// The result of the navigation when nobody waits for the page any more or the region cannot be emptied, and then the
+    /// page must keep its value; otherwise <see langword="null"/>.
+    /// </returns>
+    private async ValueTask<NavigationResult?> EmptyOtherValueAsync(NavigationRequest request)
+    {
+        if (RegionOfKeptPage(request) is not { } region || !region.Route.IsForOtherValueOf(RouteOf(request))) return null;
+
+        // The page can have opened a dialog over the region while it was hidden. Emptying the region would drop it from the
+        // route while it stays on the screen
+        if (region.DialogsBelow() is { Count: > 0 } dialogs)
+        {
+            if (await CloseDialogsAsync(dialogs) is { } reason) return new NavigationResult(reason);
+            if (request.IsGivenUp) return SupersededResult();
+        }
+
+        return region.TryClear()
+            ? null
+            : new NavigationResult($"The region that shows '{region.Route.ToPath()}' cannot be emptied to show '{RouteOf(request).ToPath()}'");
     }
 
     /// <summary>
@@ -746,8 +786,7 @@ public abstract class Navigator
     internal bool TryClear()
     {
         // A region that shows no page has nothing to remove, also when its navigator cannot remove the content
-        var showsPage = Route.LastNamedSegment?.NameSegment != Region.Segment;
-        if (showsPage && !TryClearContent()) return false;
+        if (ShowsPage && !TryClearContent()) return false;
 
         // A navigation that is under way has nothing to put back into a region that was emptied, and shows no page there
         var replaced = attempts.Overtake();
@@ -755,6 +794,12 @@ public abstract class Navigator
         replaced.Removed.Cancel();
         return true;
     }
+
+    /// <summary>
+    /// Gets a value that tells whether the region shows a page. The route of one that shows none is that of the page that
+    /// the region is in.
+    /// </summary>
+    private bool ShowsPage => Route.LastNamedSegment?.NameSegment != Region.Segment;
 
     /// <summary>
     /// The region no longer counts as showing anything below the regions that contain it.
