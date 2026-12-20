@@ -569,6 +569,99 @@ public class SelectorRegionTests
         Assert.AreEqual("Form/Digital/Website", host.Root.Journal.Current!.Path, "Expected the history to stay.");
     }
 
+    [TestMethod]
+    [DataRow(false, DisplayName = "in a selector")]
+    [DataRow(true, DisplayName = "in a region that creates its pages")]
+    public async Task Going_back_to_a_dialog_must_empty_what_the_page_under_it_shows_since(bool isCreatedAnew)
+    {
+        using var host = CreateReportHost(isReportValueOptional: false);
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => isCreatedAnew ? typeof(FakeNavigator) : typeof(FakeSelectorNavigator),
+            "Report" => typeof(FakeNavigator),
+            _ => null
+        };
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1/!Note");
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/1/Details"));
+
+        var response = await host.Root.GoBackAsync(this);
+
+        Assert.IsTrue(response.Success, "Expected the dialog of the entry to be opened.");
+        Assert.AreEqual("Form/Report/1/!Note", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page of the entry, without what the page shows since.");
+        Assert.AreEqual("Form/Report/1/!Note", host.Root.Journal.Current!.Path, "Expected the history to stand at the entry.");
+    }
+
+    [TestMethod]
+    public async Task A_new_route_to_a_dialog_of_a_page_must_open_the_dialog_over_what_the_page_shows()
+    {
+        var (host, region) = await OpenReport(canClear: true);
+        using var _ = host;
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/1/!Note"));
+
+        Assert.IsTrue(response.Success, "Expected the dialog to be opened.");
+        Assert.AreEqual(0, region.ClearCount, "Expected the page to keep what the user sees below it.");
+        Assert.AreEqual("Form/Report/1/Details/!Note", host.Root.ActualRoute.ToPath(), "Expected the dialog over the pages that are shown.");
+        Assert.AreEqual("Form/Report/1/Details/!Note", host.Root.Journal.Current!.Path, "Expected the history to have what is shown.");
+    }
+
+    [TestMethod]
+    public async Task A_route_with_nothing_but_a_dialog_must_open_the_dialog_over_what_the_selector_shows_again()
+    {
+        var (host, region) = await OpenHiddenReport(canClear: true);
+        using var _ = host;
+        await SelectorOf(host).SelectByUserAsync("Report");
+        var note = Routing.Route.Empty.Add(SelectorOf(host).Region.Segment.Nested.Single(segment => segment.Name == "Note"));
+
+        var response = await host.Root.NavigateToAsync(this, note);
+
+        Assert.IsTrue(response.Success, "Expected the dialog to be opened.");
+        Assert.AreEqual(0, region.ClearCount, "Expected the page to keep what it shows, because the route names no page.");
+        Assert.AreEqual("Form/Report/1/Details/!Note", host.Root.ActualRoute.ToPath(), "Expected the dialog over the pages that are shown.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_to_a_value_must_empty_what_the_page_shows_below_it_after_a_route_without_the_value()
+    {
+        using var host = CreateReportHost(isReportValueOptional: false);
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1");
+        await SelectorOf(host).NavigateRouteAsync(this, "Report/1/Details");
+        // The route gives no value, and the page keeps the one that it has
+        await SelectAsync(SelectorOf(host), "Report");
+
+        var response = await host.Root.GoBackAsync(this);
+
+        Assert.IsTrue(response.Success, "Expected the page of the entry to be shown.");
+        Assert.AreEqual("Form/Report/1", host.Root.ActualRoute.ToPath(), "Expected only what the entry has.");
+        Assert.AreEqual("Form/Report/1", host.Root.Journal.Current!.Path, "Expected the history to stand at the entry.");
+    }
+
+    [TestMethod]
+    public async Task A_move_must_keep_what_a_page_shows_in_its_region_because_of_the_move()
+    {
+        using var host = CreateReportHost(isReportValueOptional: false);
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1/Details");
+        var region = SelectorOf(host).ChildNavigator!;
+        Task<NavigationResponse>? showing = null;
+        // The page shows its own page Details again as soon as it has the value
+        SelectorOf(host).ShownPageChanged += ShowDetails;
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2"));
+        var shown = await showing!.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(response.Success && shown.Success, "Expected the page of the value and the page below it to be shown.");
+        Assert.AreEqual("Form/Report/2/Details", host.Root.ActualRoute.ToPath(), "Expected the page that was shown for the value to stay.");
+
+        void ShowDetails(object? sender, EventArgs e)
+        {
+            SelectorOf(host).ShownPageChanged -= ShowDetails;
+            showing = region.NavigateRouteAsync(this, "Details").AsTask();
+        }
+    }
+
     /// <summary>
     /// Opens Form/Mechanical, Form/Physical and Form/Physical/Leased, and then the item Mechanical again. The page of
     /// Physical, which is hidden then, opens the dialog Edit over the page Leased.

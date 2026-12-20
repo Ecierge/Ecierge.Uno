@@ -935,6 +935,14 @@ public static class NavigatorExtensions
                 ? chain[changed]
                 : null;
 
+        // What the regions below the pages that stay show now, so that it is known later whether a region still shows it. A
+        // new route that goes on with a dialog opens it over all of that, while an entry of the history has every page that
+        // its dialog was open over
+        var isDialogNext = tail is [{ IsDialog: true }, ..];
+        var shownBefore = isDialogNext && mode is not (NavigationMode.Back or NavigationMode.Forward)
+            ? []
+            : chain.Skip(changed).Where(region => region is not IDialogNavigator).ToDictionary(region => region, region => region.ShownPage);
+
         // The route is shown already, so nothing changes and nothing is announced; a reset still clears the history
         if (tail.IsEmpty && dialogs.Count == 0 && extra is null && historyMode != HistoryMode.Reset)
             return new NavigationSuccessfulResponse(root.ActualRoute, root) { Mode = mode };
@@ -1019,15 +1027,16 @@ public static class NavigatorExtensions
 
             // A selector shows a page again with everything that the page showed when it was hidden, which can go
             // further than the target. A dialog over the page gives that back when it closes, also the region that the
-            // page attached and filled while the dialog was open. The first region that shows such a thing below the given
-            // number of steps of the target
+            // page attached and filled while the dialog was open. A page that stays, with or without another item or value
+            // around it, still shows what it showed before the move. The first region that shows such a thing below the
+            // given number of steps of the target; what a page has shown in its region since is not such a thing
             Navigator? KeptRegion(int length)
             {
-                var isKept = false;
+                var isRestored = false;
                 for (var region = root.ChildNavigator; region is not null; region = region.ChildNavigator)
                 {
-                    isKept |= region.IsRestored;
-                    if (isKept
+                    isRestored |= region.IsRestored;
+                    if ((isRestored || (shownBefore.TryGetValue(region, out var page) && region.ShownPage == page))
                         && region.Route.Segments.Length > length
                         && region.Route.CommonPrefixLength(target) >= length)
                         return region;
@@ -1062,11 +1071,12 @@ public static class NavigatorExtensions
                         : await EmptyAsync(extra);
                 }
 
-                // A dialog of the target is opened over the page, not over what the page shows again below it
-                if (tail[0].IsDialog && await EmptyKeptAsync(lengthBefore) is { Success: false } notEmptied) return notEmptied;
+                // A dialog of the target is opened over the page, not over what the page shows again below it. A target with
+                // nothing but a dialog names no page
+                if (isDialogNext && lengthBefore > 0 && await EmptyKeptAsync(lengthBefore) is { Success: false } notEmptied) return notEmptied;
 
                 var current = start;
-                if (hasNoRegion && !tail[0].IsDialog)
+                if (hasNoRegion && !isDialogNext)
                 {
                     // The page that the move keeps is the last one that it has reached
                     if (await start.WaitForChildNavigatorAsync(reached, navigation.Superseded) is not { } childNavigator)
@@ -1082,7 +1092,7 @@ public static class NavigatorExtensions
                 var data = changed == 0 ? target.Data : target.Data.SharedWith(chain[changed - 1].Route, tail);
                 // What the caller gave a dialog stays over what the pages that stay hold, as when the dialog was opened,
                 // so the handles that were made with it are kept. Pages that are shown again keep their own values
-                if (tail is [{ IsDialog: true }, ..]) data = data.Union(target.Given);
+                if (isDialogNext) data = data.Union(target.Given);
                 var rest = await NavigateSegmentsAsync(navigation, current, initiator, new Routing.Route(tail, data) { Given = target.Given }, historyMode, mode, reached);
                 if (!rest.Success) return rest;
 
