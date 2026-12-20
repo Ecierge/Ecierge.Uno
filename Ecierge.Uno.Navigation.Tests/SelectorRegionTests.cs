@@ -670,6 +670,24 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
+    public async Task A_route_without_the_value_of_the_page_that_the_selector_shows_must_keep_the_value_for_the_region_inside_the_page()
+    {
+        var (host, region) = await OpenReport(canClear: true);
+        using var _ = host;
+
+        // The route gives no value, and the page keeps the one that it has
+        var response = await SelectAsync(SelectorOf(host), "Report");
+        var details = await region.NavigateRouteAsync(this, "Details");
+
+        Assert.IsTrue(response.Success, "Expected the page that is shown to stay.");
+        Assert.AreEqual("Form/Report/1", SelectorOf(host).Route.ToPath(), "Expected the selector to keep the value of the page.");
+        Assert.AreEqual("1", SelectorOf(host).Route.Data["ReportId"], "Expected the data of the page to keep its value.");
+        Assert.AreEqual("Form/Report/1", region.RouteAround?.ToPath(), "Expected the region inside the page to have the value of the page.");
+        Assert.IsTrue(details.Success, "Expected the region inside the page to go on with the value of the page.");
+        Assert.AreEqual("Form/Report/1/Details", host.Root.ActualRoute.ToPath(), "Expected the page with its value and the page below it.");
+    }
+
+    [TestMethod]
     public async Task A_move_must_keep_what_a_page_shows_in_its_region_because_of_the_move()
     {
         using var host = CreateReportHost(isReportValueOptional: false);

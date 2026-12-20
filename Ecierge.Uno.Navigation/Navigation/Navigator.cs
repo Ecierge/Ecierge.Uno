@@ -272,6 +272,15 @@ public abstract class Navigator
     internal Routing.Route? RouteAround => Parent?.RouteOfPage(Region.Segment);
 
     /// <summary>
+    /// Gets the route of a page that the region keeps with the mandatory value that it was shown for, or
+    /// <see langword="null"/> if the region keeps no such page. A request that names the page without a value is for that
+    /// value: the page stays as it is, and the region inside it, which shows what it showed for the value, goes on with it.
+    /// </summary>
+    /// <param name="page">The segment of the page.</param>
+    /// <returns>The route from the root to the page, which ends with its value.</returns>
+    private protected virtual Routing.Route? RouteOfKeptValue(NameSegment page) => null;
+
+    /// <summary>
     /// Gets the route from the root to a page of the region, for the region inside that page. The default is the route of
     /// the page that is shown, because a page replaces the one before it; a selector keeps the pages that it hides. A
     /// dialog is no page of the region: it is over the newest one (see <see cref="NewestRoute"/>).
@@ -422,7 +431,7 @@ public abstract class Navigator
     /// <exception cref="NotSupportedException">The request is of a kind that the navigator does not know.</exception>
     internal Routing.Route RouteOf(NavigationRequest request) => RouteOf(request, RouteAround);
 
-    private static Routing.Route RouteOf(NavigationRequest request, Routing.Route? around)
+    private Routing.Route RouteOf(NavigationRequest request, Routing.Route? around)
     {
         var parentRoute = around ?? new Routing.Route(request.Route.Data);
 
@@ -431,6 +440,8 @@ public abstract class Navigator
         {
             case NameSegmentNavigationRequest nameRequest:
                 route = parentRoute.Add(nameRequest.Segment, request.Route.Data);
+                // The page keeps the mandatory value that it has, which a request that only names the page leaves out
+                if (RouteOfKeptValue(nameRequest.Segment) is { } kept) route = route.WithValueOf(kept);
                 break;
             case PrimitiveDataSegmentNavigationRequest dataRequest:
                 DataSegment segment = dataRequest.Segment;

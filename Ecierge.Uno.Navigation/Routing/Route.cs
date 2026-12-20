@@ -365,6 +365,22 @@ public record Route
     }
 
     /// <summary>
+    /// Adds the value that a page was shown for: the step of its data segment and the handle of its entity. A request
+    /// that names a page without its value is for the value that the page has, as a route cannot leave a mandatory value
+    /// out.
+    /// </summary>
+    /// <param name="page">The route of the page with its value, as the region that shows it recorded it.</param>
+    /// <returns>This route with the value, or this route if the page does not end with one.</returns>
+    internal Route WithValueOf(Route page)
+    {
+        if (page.Segments is not [.., DataSegmentInstance value]) return this;
+
+        var name = value.DataSegment.Name;
+        var data = !Data.ContainsKey(name) && page.Data.TryGetValue(name, out var entity) ? Data.Add(name, entity) : Data;
+        return this with { Segments = Segments.Add(value), Data = data };
+    }
+
+    /// <summary>
     /// Removes all steps after the given step, together with the data of the removed data segments.
     /// </summary>
     /// <param name="segment">The last step to keep.</param>

@@ -317,6 +317,10 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
             : null;
 
     /// <inheritdoc/>
+    private protected override Routing.Route? RouteOfKeptValue(NameSegment page)
+     => ShownRouteOf(page) is { Segments: [.., Routing.DataSegmentInstance { DataSegment.IsMandatory: true }] } shown ? shown : null;
+
+    /// <inheritdoc/>
     private protected override Navigator? RegionOfKeptPage(NavigationRequest request) => RegionOfItem(request.NameSegment);
 
     /// <inheritdoc/>
