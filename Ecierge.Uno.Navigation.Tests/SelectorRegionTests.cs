@@ -979,6 +979,32 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
+    public async Task A_dialog_that_opens_when_another_one_closes_must_stay_over_the_region_that_the_page_attached_under_them()
+    {
+        var (host, dialog, region) = await OpenFormUnderDialogAsync();
+        using var _ = host;
+        await region.NavigateRouteAsync(this, "Physical/Leased");
+        Task<NavigationResponse>? opening = null;
+        host.Root.ChildNavigatorChanged += (_, e) =>
+        {
+            if (e.NewNavigator is null) opening ??= host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/!Note")).AsTask();
+        };
+
+        dialog.CloseByUser();
+        var opened = await opening!;
+        var routeUnderDialog = host.Root.ActualRoute.ToPath();
+        var next = host.Root.ChildNavigator as FakeDialogNavigator;
+        next?.CloseByUser();
+
+        Assert.IsTrue(opened.Success, "Expected the next dialog to open.");
+        Assert.AreEqual("Form/!Note", routeUnderDialog, "Expected the dialog that is on the screen in the route.");
+        Assert.IsNotNull(next, "Expected the dialog to be what is over the page, and not the region under it.");
+        Assert.AreSame(region, host.Root.ChildNavigator, "Expected the region of the page once no dialog is open over it.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected what the page shows in its region.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.Journal.Current!.Path, "Expected the history to have it too.");
+    }
+
+    [TestMethod]
     public async Task Going_back_from_a_dialog_must_close_it_and_empty_what_a_page_without_a_selector_showed_under_it()
     {
         var (host, dialog, region) = await OpenFormUnderDialogAsync();
