@@ -129,6 +129,27 @@
           </ctrl:GroupedComboBox.GroupStyle>
         </ctrl:GroupedComboBox>
 
+        <!-- The items are value objects: the value of the view model selects the item that is equal to it -->
+        <ctrl:GroupedComboBox AutomationProperties.AutomationId="ValueObjectGroupedComboBox"
+                              Width="200" ItemsSource="{Binding GroupedPrices.View}"
+                              SelectedItem="{Binding SelectedPrice, Mode=TwoWay}"
+                              IsEditable="{Binding IsChecked, ElementName=EditCheckBox}"
+                              Header="Value objects"
+                              PlaceholderText="Price">
+          <ctrl:GroupedComboBox.ItemTemplate>
+            <DataTemplate>
+              <TextBlock>
+                <Run Text="{Binding Amount}" />
+                <Run Text="{Binding Currency}" />
+              </TextBlock>
+            </DataTemplate>
+          </ctrl:GroupedComboBox.ItemTemplate>
+        </ctrl:GroupedComboBox>
+        <TextBlock AutomationProperties.AutomationId="SelectedPriceTextBlock" HorizontalAlignment="Center">
+          <Run Text="Selected price:" />
+          <Run Text="{Binding SelectedPrice}" />
+        </TextBlock>
+
         <StackPanel Spacing="8">
           <TextBlock Style="{ThemeResource SubtitleTextBlockStyle}" Text="AlwaysShowPasswordRevealButtonBehavior" />
           <PasswordBox x:Name="RevealPasswordBox"

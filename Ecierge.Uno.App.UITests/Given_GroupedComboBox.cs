@@ -15,6 +15,9 @@ using static Microsoft.Playwright.Assertions;
 /// The drop-down of the page shows ten persons in three columns, first those of 30 and over: Alice, Charlie and Frank are the first row, Heidi, Bob and David the second one.
 /// </para>
 /// <para>
+/// The items of the box below it are value objects: 10, 20 and 50 EUR are the first row, 10, 20 and 50 USD the second one. The text under that box is the value that the view model has.
+/// </para>
+/// <para>
 /// A browser cannot read the dependency properties of the box, so the tests look at what a user sees: the items of the open drop-down, the item that has the focus and the text that the box shows for its selection.
 /// </para>
 /// </remarks>
@@ -22,6 +25,8 @@ using static Microsoft.Playwright.Assertions;
 public class Given_GroupedComboBox : TestBase
 {
     private ILocator Box => ByAutomationId("GroupedComboBox");
+
+    private ILocator ValueBox => ByAutomationId("ValueObjectGroupedComboBox");
 
     private ILocator CheckBox => ByAutomationId("IsGroupedComboBoxEditableCheckBox");
 
@@ -108,6 +113,46 @@ public class Given_GroupedComboBox : TestBase
         await ExpectFocusAsync("Grace");
     }
 
+    [TestMethod]
+    public async Task Value_of_the_view_model_must_select_the_equal_item()
+    {
+        await SetEditableAsync(false);
+
+        await ExpectSelectionAsync("20 EUR", ValueBox);
+        await ExpectValueOfViewModelAsync("20 EUR");
+
+        await OpenValueBoxWithKeyboardAsync();
+        await ExpectFocusAsync("20 EUR");
+    }
+
+    [TestMethod]
+    public async Task Accepted_value_must_get_to_the_view_model()
+    {
+        await SetEditableAsync(false);
+        await OpenValueBoxWithKeyboardAsync();
+        await ExpectFocusAsync("20 EUR");
+
+        await PressAsync("ArrowDown", "20 USD");
+        await Page.Keyboard.PressAsync("Enter");
+
+        await ExpectDropDownAsync(isOpen: false);
+        await ExpectSelectionAsync("20 USD", ValueBox);
+        await ExpectValueOfViewModelAsync("20 USD");
+    }
+
+    [TestMethod]
+    public async Task Typed_text_of_a_value_must_get_the_value_to_the_view_model()
+    {
+        await SetEditableAsync(true);
+        await Page.Keyboard.PressAsync("Tab");
+        await Page.Keyboard.PressAsync("Tab");
+
+        await Page.Keyboard.PressAsync("ControlOrMeta+a");
+        await Page.Keyboard.TypeAsync("50 usd");
+
+        await ExpectValueOfViewModelAsync("50 USD");
+    }
+
     /// <summary>
     /// Sets the check box in front of the box and leaves the focus on it. The page starts with the box not editable, and the check box shows no state in the DOM, so the clicks that lead to the wanted state are counted.
     /// </summary>
@@ -134,6 +179,16 @@ public class Given_GroupedComboBox : TestBase
         await ExpectFocusAsync("Alice");
     }
 
+    /// <summary>
+    /// Opens the box of value objects, which is the second tab stop after the check box.
+    /// </summary>
+    private async Task OpenValueBoxWithKeyboardAsync()
+    {
+        await Page.Keyboard.PressAsync("Tab");
+        await Page.Keyboard.PressAsync("Tab");
+        await Page.Keyboard.PressAsync("F4");
+    }
+
     private async Task PressAsync(string key, string focusedItem)
     {
         await Page.Keyboard.PressAsync(key);
@@ -141,7 +196,12 @@ public class Given_GroupedComboBox : TestBase
     }
 
     private async Task ExpectFocusAsync(string text) =>
-        await Expect(Focused, $"The focus did not get to '{text}'.").ToHaveTextAsync(new Regex($@"^\s*{Regex.Escape(text)}"));
+        await Expect(Focused, $"The focus did not get to '{text}'.").ToHaveTextAsync(StartingWith(text));
+
+    /// <remarks>
+    /// Uno puts a zero-width space next to the space between two runs of an item.
+    /// </remarks>
+    private static Regex StartingWith(string text) => new($@"^\s*{Regex.Escape(text).Replace(@"\ ", @"[\s\u200B]+")}");
 
     private async Task ExpectBoxHasFocusAsync(string message = "The box does not have the focus.") =>
         await Expect(Page.Locator("[xamlautomationid='GroupedComboBox']:focus-within"), message).ToHaveCountAsync(1);
@@ -170,10 +230,16 @@ public class Given_GroupedComboBox : TestBase
     /// <remarks>
     /// The collapsed text box keeps the text of the selection too, so it cannot tell what a user sees.
     /// </remarks>
-    private async Task ExpectSelectionAsync(string text)
+    private async Task ExpectSelectionAsync(string text, ILocator? box = null)
     {
-        var field = Box.Locator("[xamlautomationid='MainGrid'] > [xamlautomationid='ContentPresenter']");
+        var field = (box ?? Box).Locator("[xamlautomationid='MainGrid'] > [xamlautomationid='ContentPresenter']");
         await Expect(field, "The field of the selection is not shown.").ToBeVisibleAsync();
-        await Expect(field, $"'{text}' is not selected.").ToHaveTextAsync(new Regex($@"^\s*{Regex.Escape(text)}"));
+        await Expect(field, $"'{text}' is not selected.").ToHaveTextAsync(StartingWith(text));
     }
+
+    /// <summary>
+    /// The page shows the value that the view model has under the box of value objects.
+    /// </summary>
+    private async Task ExpectValueOfViewModelAsync(string text) =>
+        await Expect(ByAutomationId("SelectedPriceTextBlock"), "The view model has another value.").ToHaveTextAsync($"Selected price: {text}");
 }
