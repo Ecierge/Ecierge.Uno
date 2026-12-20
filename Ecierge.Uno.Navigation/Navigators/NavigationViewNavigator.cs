@@ -95,27 +95,32 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
         Type itemSelectorType = NavigationRegion.GetItemSelectorType(Target) ?? typeof(ByNameNavigationViewItemSelector);
         itemSelector = (ItemSelector<NavigationView>)ServiceProvider.GetRequiredService(itemSelectorType);
         AttachBackButton();
-        Target.SelectionChanged += async (s, e) =>
+        Target.SelectionChanged += async (s, e) => await HandleEventAsync(nameof(Target.SelectionChanged), () => OpenSelectedItemAsync(s));
+    }
+
+    /// <summary>
+    /// Navigates to the segment of the item that the user selected.
+    /// </summary>
+    private async Task OpenSelectedItemAsync(NavigationView sender)
+    {
+        // A selection that a navigation makes is shown by that navigation, so it must not start another one
+        if (isSelecting) return;
+
+        var selectedItem = Target.SelectedItem;
+        if (selectedItem is null || selectedItem == navigatedItem) return;
+        if (Target.ContainerFromMenuItem(selectedItem) is not NavigationViewItem selectedContainer) return;
+        var segmentName = RouteProperties.GetSegmentName(selectedContainer);
+        if (segmentName is null) return;
+
+        var segment = Region.Segment.Nested.FirstOrDefault(s => s.Name == segmentName);
+        if (segment is null)
         {
-            // A selection that a navigation makes is shown by that navigation, so it must not start another one
-            if (isSelecting) return;
+            Logger.LogWarning("No segment found with name '{SegmentName}'", segmentName);
+            return;
+        }
 
-            var selectedItem = Target.SelectedItem;
-            if (selectedItem is null || selectedItem == navigatedItem) return;
-            if (Target.ContainerFromMenuItem(selectedItem) is not NavigationViewItem selectedContainer) return;
-            var segmentName = RouteProperties.GetSegmentName(selectedContainer);
-            if (segmentName is null) return;
-
-            var segment = Region.Segment.Nested.FirstOrDefault(s => s.Name == segmentName);
-            if (segment is null)
-            {
-                Logger.LogWarning("No segment found with name '{SegmentName}'", segmentName);
-                return;
-            }
-
-            // The selection is announced and recorded like any other navigation
-            await this.NavigateSelectedAsync(s, segment);
-        };
+        // The selection is announced and recorded like any other navigation
+        await this.NavigateSelectedAsync(sender, segment);
     }
 
     /// <inheritdoc/>
@@ -189,9 +194,10 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
     }
 
     private async void OnBackRequested(NavigationView sender, NavigationViewBackRequestedEventArgs args)
-    {
-        if (Journal.CanGoBack) await this.GoBackAsync(sender);
-    }
+     => await HandleEventAsync(nameof(NavigationView.BackRequested), async () =>
+        {
+            if (Journal.CanGoBack) await this.GoBackAsync(sender);
+        });
 }
 
 /// <summary>

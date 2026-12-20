@@ -22,27 +22,32 @@ internal class SelectorBarNavigator : SelectorNavigator<SelectorBar>
 
     public SelectorBarNavigator(IServiceProvider serviceProvider) : base(serviceProvider)
     {
-        Target.SelectionChanged += async (s, e) =>
-        {
-            var selectedItem = Target.SelectedItem;
-            if (selectedItem is null || selectedItem == navigatedItem) return;
+        Target.SelectionChanged += async (s, e) => await HandleEventAsync(nameof(Target.SelectionChanged), () => OpenSelectedItemAsync(s));
+    }
 
-            var segmentName = RouteProperties.GetSegmentName(selectedItem);
-            var segment = Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == segmentName);
+    /// <summary>
+    /// Navigates to the segment of the item that the user selected.
+    /// </summary>
+    private async Task OpenSelectedItemAsync(SelectorBar sender)
+    {
+        var selectedItem = Target.SelectedItem;
+        if (selectedItem is null || selectedItem == navigatedItem) return;
+
+        var segmentName = RouteProperties.GetSegmentName(selectedItem);
+        var segment = Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == segmentName);
+        if (segment is null)
+        {
+            segmentName = selectedItem.Text;
+            segment = Region.Segment.Nested.FirstOrDefault(s => s.Name == segmentName);
             if (segment is null)
             {
-                segmentName = selectedItem.Text;
-                segment = Region.Segment.Nested.FirstOrDefault(s => s.Name == segmentName);
-                if (segment is null)
-                {
-                    Logger.LogWarning("No segment found with name '{SegmentName}'", segmentName);
-                    return;
-                }
+                Logger.LogWarning("No segment found with name '{SegmentName}'", segmentName);
+                return;
             }
+        }
 
-            // The selection is announced and recorded like any other navigation
-            await this.NavigateSelectedAsync(s, segment);
-        };
+        // The selection is announced and recorded like any other navigation
+        await this.NavigateSelectedAsync(sender, segment);
     }
 
     protected override NavigationResult SelectItem(NavigationRequest request)

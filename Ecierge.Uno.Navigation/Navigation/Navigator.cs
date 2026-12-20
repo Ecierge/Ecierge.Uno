@@ -478,6 +478,32 @@ public abstract class Navigator
     }
 
     /// <summary>
+    /// Handles an event of the control of the region, such as the selection of an item, which starts a navigation.
+    /// Nobody can catch what leaves the handler of an event, and the application would end, so a failure is logged here,
+    /// also one of a listener of the navigation.
+    /// </summary>
+    /// <param name="name">The name of the event.</param>
+    /// <param name="handle">Handles the event.</param>
+    /// <returns>A task that completes when the event is handled, and does not fail.</returns>
+    internal async Task HandleEventAsync(string name, Func<Task> handle)
+    {
+        ILogger? log = null;
+        try
+        {
+            // Taken first: the navigation can leave the region, whose services are disposed then
+            log = Logger;
+            await handle();
+        }
+#pragma warning disable CA1031 // Do not catch general exception types
+        catch (Exception ex)
+#pragma warning restore CA1031 // Do not catch general exception types
+        {
+            if (log is null) Trace.TraceError("The region '{0}' failed to handle the event {1} of its control: {2}", Region.Segment.Name, name, ex);
+            else log.LogError(ex, "The region '{Segment}' failed to handle the event {Event} of its control", Region.Segment.Name, name);
+        }
+    }
+
+    /// <summary>
     /// Shows the content of the request in the region of the navigator.
     /// </summary>
     /// <param name="request">The request to navigate.</param>
