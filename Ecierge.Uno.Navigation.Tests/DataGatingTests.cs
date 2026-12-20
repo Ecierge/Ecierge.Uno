@@ -169,6 +169,20 @@ public class DataGatingTests
     }
 
     [TestMethod]
+    public async Task A_listener_of_the_end_that_throws_must_not_keep_the_failure_from_the_listeners_of_failures()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer { IsDown = true });
+        var failures = new List<string?>();
+        host.Status.NavigationFinished += (_, _) => throw new InvalidOperationException("The listener failed");
+        host.Status.NavigationFailed += (_, response) => failures.Add(response.Error?.Message);
+
+        var error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () => await host.Root.NavigateRouteAsync(this, "Building/b1/Menu"));
+
+        Assert.AreEqual("The listener failed", error.Message, "Expected whoever navigates to learn that the listener failed.");
+        Assert.AreSequenceEqual(new[] { "The server is down" }, failures, "Expected the failure to be shown all the same.");
+    }
+
+    [TestMethod]
     public async Task Retry_after_the_server_is_back_must_load_the_building_again_and_open_the_page()
     {
         var server = new BuildingServer { IsDown = true };

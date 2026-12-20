@@ -24,7 +24,8 @@ public interface INavigationStatus
     event EventHandler<NavigationResponse> NavigationFinished;
 
     /// <summary>
-    /// Raised, after <see cref="NavigationFinished"/>, when the navigation failed or was refused.
+    /// Raised, after <see cref="NavigationFinished"/>, when the navigation failed or was refused, also when a listener of
+    /// <see cref="NavigationFinished"/> throws.
     /// </summary>
     event EventHandler<NavigationFailedResponse> NavigationFailed;
 
@@ -101,10 +102,13 @@ internal class NavigationStatus : INavigationStatus
     /// <param name="response">The response of the navigation.</param>
     public void OnNavigationCompleted(NavigationResponse response)
     {
-        NavigationFinished?.Invoke(this, response);
-        if (response is NavigationFailedResponse failed)
+        try
         {
-            NavigationFailed?.Invoke(this, failed);
+            NavigationFinished?.Invoke(this, response);
+        }
+        finally
+        {
+            if (response is NavigationFailedResponse failed) NavigationFailed?.Invoke(this, failed);
         }
     }
 }
