@@ -537,7 +537,7 @@ public abstract class Navigator
         }
 
         // Before anything changes: a page whose region cannot be emptied keeps the value that the region has
-        if (await EmptyOtherValueAsync(request) is { } failure) return failure;
+        if (await PrepareKeptPageAsync(request) is { } failure) return failure;
 
         // The page is created for the pages that are around it now, which can change until it is shown
         var around = RouteAround;
@@ -659,30 +659,33 @@ public abstract class Navigator
     private protected virtual Navigator? RegionOfKeptPage(NavigationRequest request) => KeepsContent(request) ? ChildNavigator : null;
 
     /// <summary>
-    /// Empties the region inside a page that is shown for another value than before, for example for the value 2 or without
-    /// a value after the value 1. The pages in the region are for the value before, so they are not those of the route that
-    /// shows the page, and nothing says that they will be replaced.
+    /// Takes what the route of the request does not have out of the region inside a page that is not created. When the page
+    /// is shown for another value than before, for example for the value 2 or without a value after the value 1, the pages
+    /// in the region are for the value before: nothing says that they will be replaced, so the region is emptied. A dialog
+    /// that the page opened while it was hidden is closed when it is for the value before, or when the route goes on with
+    /// another dialog.
     /// </summary>
     /// <param name="request">The request of the navigation that shows the page.</param>
     /// <returns>
-    /// The result of the navigation when nobody waits for the page any more or the region cannot be emptied, and then the
-    /// page must keep its value; otherwise <see langword="null"/>.
+    /// The result of the navigation when nobody waits for the page any more, a dialog does not close or the region cannot be
+    /// emptied, and then the page must stay as it is; otherwise <see langword="null"/>.
     /// </returns>
-    private async ValueTask<NavigationResult?> EmptyOtherValueAsync(NavigationRequest request)
+    private async ValueTask<NavigationResult?> PrepareKeptPageAsync(NavigationRequest request)
     {
-        if (RegionOfKeptPage(request) is not { } region || !region.Route.IsForOtherValueOf(RouteOf(request))) return null;
+        if (RegionOfKeptPage(request) is not { } region) return null;
 
-        // The page can have opened a dialog over the region while it was hidden. Emptying the region would drop it from the
-        // route while it stays on the screen
-        if (region.DialogsBelow() is { Count: > 0 } dialogs)
+        var page = RouteOf(request);
+        var isForOtherValue = region.Route.IsForOtherValueOf(page);
+        // Emptying the region would drop a dialog from the route while it stays on the screen
+        if ((isForOtherValue || request.NextStep is { IsDialog: true }) && region.DialogsBelow() is { Count: > 0 } dialogs)
         {
             if (await CloseDialogsAsync(dialogs) is { } reason) return new NavigationResult(reason);
             if (request.IsGivenUp) return SupersededResult();
         }
 
-        return region.TryClear()
+        return !isForOtherValue || region.TryClear()
             ? null
-            : new NavigationResult($"The region that shows '{region.Route.ToPath()}' cannot be emptied to show '{RouteOf(request).ToPath()}'");
+            : new NavigationResult($"The region that shows '{region.Route.ToPath()}' cannot be emptied to show '{page.ToPath()}'");
     }
 
     /// <summary>

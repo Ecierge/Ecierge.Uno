@@ -569,6 +569,115 @@ public class SelectorRegionTests
         Assert.AreEqual("Form/Digital/Website", host.Root.Journal.Current!.Path, "Expected the history to stay.");
     }
 
+    /// <summary>
+    /// Opens Form/Mechanical, Form/Physical and Form/Physical/Leased, and then the item Mechanical again. The page of
+    /// Physical, which is hidden then, opens the dialog Edit over the page Leased.
+    /// </summary>
+    private static async Task<(NavigationTestHost Host, FakeSelectorNavigator Physical, FakeDialogNavigator Dialog)> OpenDialogInHiddenPhysicalAsync()
+    {
+        var host = CreateHost();
+        await host.Root.NavigateRouteAsync(typeof(SelectorRegionTests), "Form/Mechanical");
+        await SelectAsync(SelectorOf(host), "Physical");
+        var physical = (FakeSelectorNavigator)SelectorOf(host).ChildNavigator!;
+        await physical.NavigateRouteAsync(typeof(SelectorRegionTests), "Leased");
+        await SelectorOf(host).SelectByUserAsync("Mechanical");
+        await physical.NavigateRouteAsync(typeof(SelectorRegionTests), "!Edit");
+        var dialog = Assert.IsInstanceOfType<FakeDialogNavigator>(physical.LeafNavigator, "Expected the dialog over the pages of the hidden page.");
+        return (host, physical, dialog);
+    }
+
+    [TestMethod]
+    [DataRow(-1, "Form/Physical/Leased", DisplayName = "over the page of the entry")]
+    [DataRow(-2, "Form/Physical", DisplayName = "over a page that the entry does not have")]
+    public async Task Going_back_to_a_page_must_close_a_dialog_that_the_page_opened_while_it_was_hidden(int delta, string entry)
+    {
+        var (host, _, dialog) = await OpenDialogInHiddenPhysicalAsync();
+        using var _ = host;
+
+        var response = await host.Root.GoAsync(this, delta);
+
+        Assert.IsTrue(response.Success, "Expected the page of the entry to be shown.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog, which the entry does not have, not to stay on the screen.");
+        Assert.AreEqual(entry, host.Root.ActualRoute.ToPath(), "Expected only what the entry has.");
+        Assert.AreEqual(entry, host.Root.Journal.Current!.Path, "Expected the history to stand at the entry.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_to_a_page_whose_region_shows_no_page_must_close_a_dialog_that_the_page_opened_while_it_was_hidden()
+    {
+        using var host = CreateReportHost(isReportValueOptional: false);
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1");
+        var region = SelectorOf(host).ChildNavigator!;
+        await SelectorOf(host).SelectByUserAsync("Mechanical");
+        await region.NavigateRouteAsync(this, "!Note");
+        var dialog = Assert.IsInstanceOfType<FakeDialogNavigator>(region.ChildNavigator, "Expected the dialog over the region.");
+
+        var response = await host.Root.GoBackAsync(this);
+
+        Assert.IsTrue(response.Success, "Expected the page of the entry to be shown.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog, which the entry does not have, not to stay on the screen.");
+        Assert.AreEqual("Form/Report/1", host.Root.ActualRoute.ToPath(), "Expected only what the entry has.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_to_a_page_must_fail_when_a_dialog_that_the_page_opened_while_it_was_hidden_does_not_close()
+    {
+        var (host, _, dialog) = await OpenDialogInHiddenPhysicalAsync();
+        using var _ = host;
+        dialog.RefusesToClose = true;
+
+        var response = await host.Root.GoBackAsync(this);
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the move to fail.");
+        Assert.AreSequenceEqual(new[] { "The dialog 'Edit' did not close" }, failed.Errors, "Expected the reason.");
+        Assert.AreEqual("Form/Physical/Leased/!Edit", host.Root.ActualRoute.ToPath(), "Expected the dialog that stays on the screen to stay in the route.");
+        Assert.AreEqual("Form/Mechanical", host.Root.Journal.Current!.Path, "Expected the history to stay.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_a_page_opens_when_a_move_closes_the_one_before_must_stay_in_the_route()
+    {
+        var (host, physical, dialog) = await OpenDialogInHiddenPhysicalAsync();
+        using var _ = host;
+        var region = dialog.Parent!;
+        region.ChildNavigatorChanged += Reopen;
+
+        var response = await host.Root.GoBackAsync(this);
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the move to be given up.");
+        Assert.IsTrue(Assert.IsInstanceOfType<FakeDialogNavigator>(host.Root.LeafNavigator, "Expected the newer dialog over the page.").IsOpen, "Expected the newer dialog to stay open.");
+        Assert.AreEqual("Form/Physical/Leased/!Edit", host.Root.ActualRoute.ToPath(), "Expected the route to have the dialog that is on the screen.");
+
+        async void Reopen(object? sender, NavigatorChangedEventArgs e)
+        {
+            if (e.OldNavigator is not FakeDialogNavigator) return;
+
+            region.ChildNavigatorChanged -= Reopen;
+            await physical.NavigateRouteAsync(this, "!Edit");
+        }
+    }
+
+    [TestMethod]
+    [DataRow("Form/Report/1", DisplayName = "over a region that shows no page")]
+    [DataRow("Form/Report/1/Details", DisplayName = "over a page in the region")]
+    public async Task A_dialog_of_a_route_must_take_the_place_of_a_dialog_that_the_page_of_the_route_opened_while_it_was_hidden(string shown)
+    {
+        using var host = CreateReportHost(isReportValueOptional: false);
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, shown);
+        var region = SelectorOf(host).ChildNavigator!;
+        await SelectorOf(host).SelectByUserAsync("Mechanical");
+        await region.NavigateRouteAsync(this, "!Note");
+        var dialog = Assert.IsInstanceOfType<FakeDialogNavigator>(region.ChildNavigator, "Expected the dialog over the region.");
+
+        var response = await SelectorOf(host).NavigateRouteAsync(this, "Report/1/!Note");
+
+        Assert.IsTrue(response.Success, "Expected the dialog of the route to be opened.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog before to be closed.");
+        Assert.IsTrue(Assert.IsInstanceOfType<FakeDialogNavigator>(host.Root.LeafNavigator, "Expected a dialog over the page.").IsOpen, "Expected the dialog of the route to be open.");
+        Assert.AreEqual("Form/Report/1/!Note", host.Root.ActualRoute.ToPath(), "Expected one dialog in the route.");
+    }
+
     [TestMethod]
     public async Task A_dialog_of_a_page_that_the_selector_shows_again_must_be_opened_over_the_page()
     {

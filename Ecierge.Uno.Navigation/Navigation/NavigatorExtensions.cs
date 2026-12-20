@@ -580,12 +580,7 @@ public static class NavigatorExtensions
         // null
         async ValueTask<NavigationResponse?> EmptyRegionAsync(Navigator region, RouteSegmentInstance next)
         {
-            // The step that showed the page closed the dialogs that were open over it, but not one that was opened over
-            // the region while the page was hidden. Emptying the region would drop it from the route while it stays on
-            // the screen: it closes first, and the region keeps what it shows when the dialog refuses to close
-            if (await CloseDialogsOverAsync(region, HasLeft) is { } refusal)
-                return Left() ?? Failed(currentNavigator.ActualRoute, [refusal]);
-
+            // The step that showed the page closed the dialogs that were open over it
             switch (await TryEmptyAsync(region, HasLeft))
             {
                 case null:
@@ -760,30 +755,37 @@ public static class NavigatorExtensions
     /// <summary>
     /// Empties a region on the thread of the user interface. Whether the user went on is asked there: a later move or a
     /// newer navigation may have shown its page while this one waited for the thread, or opened a dialog over the
-    /// region. The dialogs are closed before, and emptying the region under one that opened after that would drop it from
-    /// the route while it stays on the screen.
+    /// region. The dialogs are closed before, and emptying the region under one that opened after that, or the region of
+    /// the dialog itself, would drop it from the route while it stays on the screen.
     /// </summary>
     /// <returns>
     /// <see langword="true"/> if the region is empty, <see langword="false"/> if it cannot be emptied, and
     /// <see langword="null"/> if the navigation was given up or a dialog is open over the region.
     /// </returns>
     private static async ValueTask<bool?> TryEmptyAsync(Navigator region, Func<bool> isGivenUp)
-     => await region.Dispatcher.EnqueueAsync(() => isGivenUp() || region.DialogsBelow() is { Count: > 0 } ? (bool?)null : region.TryClear());
+     => await region.Dispatcher.EnqueueAsync(() => isGivenUp() || OpenDialogsOf(region).Count > 0 ? (bool?)null : region.TryClear());
 
     /// <summary>
     /// Closes the dialogs over a region that is to be emptied, on the thread of the user interface, where a dialog closes.
     /// Whether the user went on is asked there.
     /// </summary>
-    /// <param name="region">The navigator of the region.</param>
+    /// <param name="region">The navigator of the region, which can be that of a dialog.</param>
     /// <param name="isGivenUp">Tells whether nobody waits for the navigation any more.</param>
     /// <returns>
     /// Why a dialog stays open, or <see langword="null"/> if no dialog is open over the region, all of them are closed or
     /// the navigation was given up.
     /// </returns>
-    private static async ValueTask<string?> CloseDialogsOverAsync(Navigator region, Func<bool> isGivenUp)
-     => await region.Dispatcher.EnqueueAsync(() => !isGivenUp() && region.DialogsBelow() is { Count: > 0 } dialogs
-            ? Navigator.CloseDialogsAsync(dialogs)
-            : new ValueTask<string?>((string?)null));
+    private static async ValueTask<string?> CloseDialogsOfAsync(Navigator region, Func<bool> isGivenUp)
+     => await region.Dispatcher.EnqueueAsync(() => isGivenUp()
+            ? new ValueTask<string?>((string?)null)
+            : Navigator.CloseDialogsAsync(OpenDialogsOf(region)));
+
+    /// <summary>
+    /// Gets the navigators of the dialogs that go when a region goes, the innermost first: the ones over the region and the
+    /// regions inside it, and the region itself when it is that of a dialog.
+    /// </summary>
+    private static IReadOnlyList<Navigator> OpenDialogsOf(Navigator region)
+     => region is IDialogNavigator ? [.. region.DialogsBelow(), region] : region.DialogsBelow();
 
     /// <summary>
     /// Gets a value that tells whether a region still shows what it showed when a selector hid the page around it. The
@@ -1017,9 +1019,9 @@ public static class NavigatorExtensions
 
             // A selector shows a page again with everything that the page showed when it was hidden, which can go
             // further than the target. A dialog over the page gives that back when it closes, also the region that the
-            // page attached and filled while the dialog was open. What such a region shows below the given number of
-            // steps of the target is emptied
-            async ValueTask<NavigationResponse?> EmptyKeptAsync(int length)
+            // page attached and filled while the dialog was open. The first region that shows such a thing below the given
+            // number of steps of the target
+            Navigator? KeptRegion(int length)
             {
                 var isKept = false;
                 for (var region = root.ChildNavigator; region is not null; region = region.ChildNavigator)
@@ -1028,15 +1030,29 @@ public static class NavigatorExtensions
                     if (isKept
                         && region.Route.Segments.Length > length
                         && region.Route.CommonPrefixLength(target) >= length)
-                        return await EmptyAsync(region);
+                        return region;
                 }
 
                 return null;
             }
 
+            // Takes away what the pages that are shown again show below the given number of steps of the target
+            async ValueTask<NavigationResponse?> EmptyKeptAsync(int length)
+            {
+                if (KeptRegion(length) is not { } kept) return null;
+
+                // A page can have opened a dialog while it was hidden, which is on the screen with or without the page
+                if (await CloseDialogsOfAsync(kept, IsGivenUp) is { } reason)
+                    return IsGivenUp() ? new NavigationSupersededResponse(target, root) { Mode = mode } : Failed(reason);
+
+                // Nothing is left when the dialog was all that the target does not have
+                return KeptRegion(length) is { } region ? await EmptyAsync(region) : null;
+            }
+
             async ValueTask<NavigationResponse> ShowRestAsync()
             {
-                // The user went back or forward or on to another page while the dialogs closed
+                // The user went back or forward while the dialogs closed, or the page that was kept was replaced, also when
+                // nothing of the target is left to show and only dialogs closed
                 if (IsGivenUp()) return new NavigationSupersededResponse(target, root) { Mode = mode };
 
                 if (tail.IsEmpty)
