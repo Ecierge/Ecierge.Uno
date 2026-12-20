@@ -70,8 +70,8 @@ public interface INavigationEntity
     /// not announced.
     /// </summary>
     /// <remarks>
-    /// Nobody awaits the announcement of a retry, so an exception of a listener is written to the trace there, and the
-    /// other listeners are still told.
+    /// An exception of a listener is written to the trace, and the other listeners are still told: a navigation that
+    /// waits for the entity listens too, and must hear of the new attempt.
     /// </remarks>
     event EventHandler? Changed;
 }
@@ -228,9 +228,17 @@ public sealed class NavigationEntity<TEntity> : INavigationEntity
             if (task != attempt) return;
         }
 
+        Announce();
+    }
+
+    /// <summary>
+    /// Raises <see cref="Changed"/>. A listener that fails keeps the change neither from the other listeners nor from
+    /// whoever reloads the entity: the new attempt is there already.
+    /// </summary>
+    private void Announce()
+    {
         if (Changed is not { } changed) return;
 
-        // Nobody can catch what leaves this method, and the application would end
         foreach (var listener in Delegate.EnumerateInvocationList(changed))
         {
             try
@@ -260,7 +268,7 @@ public sealed class NavigationEntity<TEntity> : INavigationEntity
             reloaded = task = StartLoad();
         }
 
-        Changed?.Invoke(this, EventArgs.Empty);
+        Announce();
         return reloaded;
     }
 

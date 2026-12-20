@@ -382,12 +382,16 @@ public class DataGatingTests
     }
 
     [TestMethod]
-    [DataRow(false, DisplayName = "the reload loads the building")]
-    [DataRow(true, DisplayName = "the reload fails")]
-    public async Task A_reload_must_decide_a_navigation_that_waits_for_an_attempt_that_never_ends(bool isReloadFailed)
+    [DataRow(false, false, DisplayName = "the reload loads the building")]
+    [DataRow(true, false, DisplayName = "the reload fails")]
+    [DataRow(false, true, DisplayName = "the reload loads the building and the listener before the navigation throws")]
+    public async Task A_reload_must_decide_a_navigation_that_waits_for_an_attempt_that_never_ends(bool isReloadFailed, bool hasListenerThatThrows)
     {
         var server = new BuildingServer { Answer = _ => new TaskCompletionSource<Building>().Task };
         using var host = TestRoutes.CreateHost(server);
+        // Raised before the navigation listens to the entity, as a page that was shown before does
+        if (hasListenerThatThrows)
+            host.Status.EntityLoading += (_, args) => args.Entity.Changed += (_, _) => throw new InvalidOperationException("The page cannot be refreshed");
         var navigation = host.Root.NavigateRouteAsync(this, "Building/b1/Menu").AsTask();
         var building = (INavigationEntity)host.Root.Requests[0].Route.Data[BuildingInfo];
         server.Answer = id => isReloadFailed

@@ -171,6 +171,23 @@ public class NavigationEntityTests
     }
 
     [TestMethod]
+    public async Task A_listener_that_throws_must_not_stop_the_others_from_hearing_of_a_reload()
+    {
+        var loader = new Loader();
+        var handle = new NavigationEntity<string>("id-1", loader.Load);
+        await handle.GetAsync();
+        var heard = 0;
+        handle.Changed += (_, _) => throw new InvalidOperationException("The page cannot be refreshed");
+        handle.Changed += (_, _) => heard++;
+        loader.Answer = primitive => Task.FromResult("newer " + primitive);
+
+        var reloaded = await handle.ReloadAsync();
+
+        Assert.AreEqual("newer id-1", reloaded, "Expected whoever reloads the entity to get the new attempt.");
+        Assert.AreEqual(1, heard, "Expected every listener to hear of the reload.");
+    }
+
+    [TestMethod]
     public async Task A_handle_created_with_an_entity_must_be_loaded_and_reload_from_its_value()
     {
         var loader = new Loader { Answer = primitive => Task.FromResult("reloaded " + primitive) };
