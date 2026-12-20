@@ -1,6 +1,7 @@
 namespace Ecierge.Uno.Navigation.Navigators;
 
 using System;
+using System.Collections.Immutable;
 using System.Linq;
 
 using Ecierge.Uno.Navigation;
@@ -29,12 +30,13 @@ internal class SelectorBarNavigator : SelectorNavigator<SelectorBar>
     internal override void OnRegionDetached() => Target.SelectionChanged -= OnSelectionChanged;
 
     /// <inheritdoc/>
-    internal override void RestoreShown(Routing.Route? shownBefore)
+    internal override void RestoreShown(ImmutableDictionary<string, ItemPage> pages)
     {
+        base.RestoreShown(pages);
         // A bar that was loaded again keeps its selection, so the new navigator shows that item without navigating to it
         if (Target.SelectedItem is not { } selectedItem
             || FindSegment(selectedItem) is not { } segment
-            || !TryRestoreShown(segment, shownBefore))
+            || !TryRestoreShown(segment, pages.GetValueOrDefault(segment.Name).Route))
             return;
 
         navigatedName = segment.Name;
