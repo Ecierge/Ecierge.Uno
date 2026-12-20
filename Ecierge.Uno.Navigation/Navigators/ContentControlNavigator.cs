@@ -12,7 +12,9 @@ public abstract class ContentControlNavigatorBase<TContentControl>(IServiceProvi
     /// <inheritdoc/>
     protected override bool TryClearContent()
     {
+        var view = Target.Content as FrameworkElement;
         Target.Content = null;
+        ReleaseNeverLoadedView(view);
         return true;
     }
 }

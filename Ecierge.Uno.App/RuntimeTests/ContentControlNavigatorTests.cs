@@ -88,6 +88,22 @@ public sealed class ContentControlNavigatorTests
     }
 
     [TestMethod]
+    public async Task A_view_that_was_never_loaded_must_dispose_its_view_model_when_the_navigation_takes_it_out()
+    {
+        var models = new List<DisposableModel>();
+        using var services = CreatePageServices(models);
+        // The control is not in the window, so the view that it gets is never loaded, and never unloaded either
+        var control = new ContentControl();
+        var navigator = CreateRoot(services, control, typeof(QuickContentControlNavigator));
+
+        var response = await navigator.NavigateRouteAsync(this, "Page");
+
+        Assert.IsFalse(response.Success, "Expected the navigation to fail, as the view was not loaded.");
+        Assert.IsNull(control.Content, "Expected the view that was not loaded to be taken out.");
+        Assert.IsTrue(Assert.ContainsSingle(models).IsDisposed, "Expected the view model of the view that was taken out to be disposed: a view that was never loaded raises no Unloaded.");
+    }
+
+    [TestMethod]
     public async Task A_navigation_view_must_not_select_the_item_of_a_page_whose_view_was_not_loaded()
     {
         using var services = CreatePageServices([]);
@@ -124,6 +140,13 @@ public sealed class ContentControlNavigatorTests
         public void Dispose() => IsDisposed = true;
     }
 
+    /// <summary>
+    /// Waits for the view for a short time, so that a test of a view that is not loaded ends soon.
+    /// </summary>
+    private sealed class QuickContentControlNavigator(IServiceProvider serviceProvider) : ContentControlNavigator(serviceProvider)
+    {
+        protected override TimeSpan VisualTreeTimeout => TimeSpan.FromMilliseconds(300);
+    }
 
     /// <summary>
     /// Waits for a control that is never in the window, as for a view that the platform did not load, for a short time.
@@ -148,7 +171,7 @@ public sealed class ContentControlNavigatorTests
         // Without a rule that allows them, all routes are refused
         services.AddSingleton<IAuthorizationService, DemoAuthorizationService>();
         services.AddSingleton(models);
-
+        services.AddScoped<QuickContentControlNavigator>();
         services.AddScoped<NeverLoadedNavigationViewContentNavigator>();
         services.AddNavigation(routeBuilder: (views, _, routes) =>
         {
@@ -158,6 +181,20 @@ public sealed class ContentControlNavigatorTests
         return services.BuildServiceProvider();
     }
 
+    /// <summary>
+    /// Creates a root region in the control with its own services, outside of the navigation of the window.
+    /// </summary>
+    private static Navigator CreateRoot(ServiceProvider services, ContentControl control, Type navigatorType)
+    {
+        var scope = NavigationScope.CreateRoot(
+            services.CreateScope(),
+            new DispatcherQueueNavigationDispatcher(control.DispatcherQueue),
+            services.GetRequiredService<IRouteRegistry>().RootSegment,
+            navigatorType
+        );
+        scope.Region.Target = control;
+        return scope.Region.Navigator;
+    }
 
     private sealed record TestRoot(ContentControl Control, Navigator Navigator, HeldNavigationDispatcher Dispatcher);
 
