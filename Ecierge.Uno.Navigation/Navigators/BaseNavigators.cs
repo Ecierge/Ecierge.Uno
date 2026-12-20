@@ -253,6 +253,21 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
     }
 
     /// <summary>
+    /// Gets the route from the root to the page of an item as the page was shown last, with the value that it was shown
+    /// for, or <see langword="null"/> if the page was not shown inside the pages that are around the selector now.
+    /// </summary>
+    /// <param name="item">The segment of the item.</param>
+    /// <returns>The route.</returns>
+    private Routing.Route? ShownRouteOf(NameSegment item)
+    {
+        if (Route.LastNamedSegment?.NameSegment.Name == item.Name) return Route;
+
+        // The pages around the selector can have changed since the page of the item was shown, and then it is shown anew
+        var around = RouteAround ?? Routing.Route.Empty;
+        return itemPages.TryGetValue(item.Name, out var page) && around.CanAdd(item) && around.Add(item).IsPrefixOf(page.Route) ? page.Route : null;
+    }
+
+    /// <summary>
     /// Gets the route from the root to the page of an item. The selector has it for the selected item; for another one
     /// it is the route of the page around the selector followed by the item, and by the value that the page of the item
     /// was shown for last.
@@ -262,14 +277,28 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
     internal override Routing.Route RouteOfPage(NameSegment page)
     {
         // A dialog is no item: it is opened over the page of the selected one
-        if (page is DialogSegment || Route.LastNamedSegment?.NameSegment.Name == page.Name) return Route;
+        if (page is DialogSegment) return Route;
+        if (ShownRouteOf(page) is { } shown) return shown;
 
         var around = RouteAround ?? Routing.Route.Empty;
-        if (!around.CanAdd(page)) return around;
+        return around.CanAdd(page) ? around.Add(page) : around;
+    }
 
-        var item = around.Add(page);
-        // The pages around the selector can have changed since the page of the item was shown, and then it is shown anew
-        return itemPages.TryGetValue(page.Name, out var shown) && item.IsPrefixOf(shown.Route) ? shown.Route : item;
+    /// <summary>
+    /// Gets the route to the page of an item that the user selects. The selection gives no value, and the page still shows
+    /// the one that it was shown for, so the route has that value, with the handle of its entity, and what the caller of
+    /// the page gave. The pages around the selector give their data anew.
+    /// </summary>
+    /// <param name="item">The segment of the item.</param>
+    /// <returns>The route, which starts in the region of the selector.</returns>
+    internal override Routing.Route RouteOfItem(NameSegment item)
+    {
+        if (ShownRouteOf(item) is not { } page) return base.RouteOfItem(item);
+
+        var data = page.Given;
+        if (page.Segments[^1] is Routing.DataSegmentInstance { DataSegment.Name: var name } && page.Data.TryGetValue(name, out var value))
+            data = data.SetItem(name, value);
+        return page.TrimHead(page.LastNamedSegment!) with { Data = data };
     }
 
     /// <inheritdoc/>

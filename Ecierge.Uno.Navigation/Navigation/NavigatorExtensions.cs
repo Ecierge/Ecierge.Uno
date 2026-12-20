@@ -515,8 +515,6 @@ public static class NavigatorExtensions
     /// <summary>
     /// Navigates the segments of the route one after another, each through the navigator of its own region.
     /// <paramref name="reached"/> has the pages that the first step goes on from; every step adds its own.
-    /// <paramref name="isSelection"/> tells whether the route is that of an item that was selected in the control, which
-    /// gives no value of the page of the item.
     /// </summary>
     /// <exception cref="NotSupportedException">A segment of the route is of a kind that is not known.</exception>
     private static async ValueTask<NavigationResponse> NavigateSegmentsAsync(
@@ -526,8 +524,7 @@ public static class NavigatorExtensions
         Routing.Route route,
         HistoryMode historyMode,
         NavigationMode mode,
-        ReachedPages reached,
-        bool isSelection = false
+        ReachedPages reached
     )
     {
         // What the routes above hold is shared with this route: the handle of a building is the same for all its pages
@@ -735,7 +732,7 @@ public static class NavigatorExtensions
                 // the route, whatever follows
                 var isDialogNext = i + 1 < navigatableSegments.Length;
                 if (child is not null
-                    && (ShowsOtherValue(child, currentNavigator, isSelection)
+                    && (ShowsOtherValue(child, currentNavigator)
                         || (isDialogNext
                             && child.Route.Segments.Length > currentNavigator.Route.Segments.Length
                             && IsInRestoredRegion(child))))
@@ -752,7 +749,7 @@ public static class NavigatorExtensions
             {
                 // The page below replaces what the region shows, unless the region has it already, as the item of a selector
                 // does, and then everything below the item stays
-                if (ShowsOtherValue(childNavigator, currentNavigator, isSelection)
+                if (ShowsOtherValue(childNavigator, currentNavigator)
                     && await EmptyRegionAsync(childNavigator, $"show '{currentNavigator.Route.ToPath()}'") is { } notEmptied)
                     return notEmptied;
 
@@ -821,22 +818,19 @@ public static class NavigatorExtensions
     /// Gets a value that tells whether the region of a page still has another value of the page than the page has, for
     /// example the value 1 when the page is shown for the value 2 or without a value, after a selector hid the page or
     /// while its item stays selected. The pages that the region shows for that value are not those of the route that shows
-    /// the page, and nothing says that they will be replaced. A route cannot leave out a mandatory value, and the
-    /// selection of an item in the control gives none: the region keeps the value that it has then. A dialog over the page
-    /// is not a page inside it, and it stays.
+    /// the page, and nothing says that they will be replaced. A route cannot leave out a mandatory value. A dialog over
+    /// the page is not a page inside it, and it stays.
     /// </summary>
     /// <param name="region">The navigator of the region inside the page.</param>
     /// <param name="page">The navigator of the region that shows the page.</param>
-    /// <param name="isSelection">Whether the page is shown because its item was selected in the control.</param>
     /// <returns><see langword="true"/> if the region has another value of the page.</returns>
-    private static bool ShowsOtherValue(Navigator region, Navigator page, bool isSelection)
+    private static bool ShowsOtherValue(Navigator region, Navigator page)
     {
         if (region is IDialogNavigator) return false;
 
         var length = page.Route.Segments.Length;
         return region.Route.CommonPrefixLength(page.Route) < length
-            || (!isSelection
-                && region.Route.Segments.Length > length
+            || (region.Route.Segments.Length > length
                 && region.Route.Segments[length] is DataSegmentInstance { DataSegment.IsMandatory: false });
     }
 
@@ -1515,13 +1509,13 @@ public static class NavigatorExtensions
     /// inside the item shows no page.
     /// </summary>
     /// <remarks>
-    /// The item is navigated alone first: an item that was selected before can still have its region with the pages
-    /// that the user left there, and these stay. The page of an item may attach its region only when it is laid out,
-    /// after the item was selected, so the default pages wait for it as long as <see cref="NavigationOptions.RegionTimeout"/>.
-    /// A page that has attached no region by then fails the selection, and a selection whose page a newer navigation
-    /// replaces meanwhile, also while the page of the item is still shown, is given up with a
-    /// <see cref="NavigationSupersededResponse"/> that names the route of the selection, as a route that goes on below
-    /// the page is.
+    /// The item is navigated alone first, with the value that its page was shown for last: an item that was selected
+    /// before can still have its region with the pages that the user left there, and these stay. The page of an item may
+    /// attach its region only when it is laid out, after the item was selected, so the default pages wait for it as long
+    /// as <see cref="NavigationOptions.RegionTimeout"/>. A page that has attached no region by then fails the selection,
+    /// and a selection whose page a newer navigation replaces meanwhile, also while the page of the item is still shown,
+    /// is given up with a <see cref="NavigationSupersededResponse"/> that names the route of the selection, as a route
+    /// that goes on below the page is.
     /// </remarks>
     /// <param name="selector">The navigator of the selector.</param>
     /// <param name="initiator">The object that starts the navigation.</param>
@@ -1531,7 +1525,7 @@ public static class NavigatorExtensions
     {
         const HistoryMode historyMode = HistoryMode.Push;
         const NavigationMode mode = NavigationMode.New;
-        var item = Routing.Route.Empty.Add(segment);
+        var item = selector.RouteOfItem(segment);
         // The page of the item from the root, taken now: a newer navigation can replace the page, or the pages around the
         // selector, while the item is shown and while its region is waited for
         var shown = RequestedRouteFromRoot(selector, item);
@@ -1540,7 +1534,7 @@ public static class NavigatorExtensions
         var reached = ReachedPages.Around(selector);
         return selector.RunAsNavigationAsync(historyMode, mode, async navigation =>
         {
-            var response = await NavigateSegmentsAsync(navigation, selector, initiator, item, historyMode, mode, reached, isSelection: true);
+            var response = await NavigateSegmentsAsync(navigation, selector, initiator, item, historyMode, mode, reached);
             if (!response.Success || DefaultPagesBelow(segment, selector) is not { } defaultPages) return response;
 
             if (await selector.WaitForChildNavigatorAsync(reached, navigation.Superseded) is not { } content)
@@ -1564,7 +1558,7 @@ public static class NavigatorExtensions
             if (selector.Route.IsPrefixOf(content.Route) && content.Route.Segments.Length > selector.Route.Segments.Length)
                 return response with { Route = selector.ActualRoute };
 
-            return await NavigateSegmentsAsync(navigation, content, initiator, defaultPages, historyMode, mode, reached, isSelection: true);
+            return await NavigateSegmentsAsync(navigation, content, initiator, defaultPages, historyMode, mode, reached);
         }, announced: item);
     }
 

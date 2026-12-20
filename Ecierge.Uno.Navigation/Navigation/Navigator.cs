@@ -278,6 +278,14 @@ public abstract class Navigator
     internal virtual long NumberOfPage(NameSegment page) => ShownPage;
 
     /// <summary>
+    /// Gets the route to the page of an item that the user selects in the control of the region, which starts in the
+    /// region. The default has only the item; a selector shows the page again as it was shown last.
+    /// </summary>
+    /// <param name="item">The segment of the item.</param>
+    /// <returns>The route.</returns>
+    internal virtual Routing.Route RouteOfItem(NameSegment item) => Routing.Route.Empty.Add(item);
+
+    /// <summary>
     /// Gets the route that the navigator was asked to navigate to last.
     /// </summary>
     public Routing.Route RequestedRoute { get; private set; } = Routing.Route.Empty;

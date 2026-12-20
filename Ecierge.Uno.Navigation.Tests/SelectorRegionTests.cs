@@ -2153,6 +2153,132 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
+    [DataRow(true, DisplayName = "an optional value")]
+    [DataRow(false, DisplayName = "a mandatory value")]
+    public async Task A_page_with_a_value_that_the_user_selects_again_must_keep_the_value_for_a_region_that_it_attaches_again(bool isValueOptional)
+    {
+        using var host = CreateReportHost(isValueOptional);
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1/Details");
+        var selector = SelectorOf(host);
+        await selector.SelectByUserAsync("Mechanical");
+        await selector.SelectByUserAsync("Report");
+        await selector.SelectByUserAsync("Mechanical");
+        // The control of the region is loaded again while the page is hidden, and shows what it showed before
+        selector.DetachRegion("Report");
+        RestoreShown(selector.AttachRegion("Report"), "Details");
+
+        var response = await selector.SelectByUserAsync("Report");
+
+        Assert.IsTrue(response.Success, "Expected the page to be shown.");
+        Assert.AreEqual("Form/Report/1/Details", host.Root.ActualRoute.ToPath(), "Expected the route to have what the region of the page shows for the value.");
+        Assert.AreEqual("Form/Report/1/Details", host.Root.Journal.Current!.Path, "Expected the history to have it too.");
+    }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "an optional value")]
+    [DataRow(false, DisplayName = "a mandatory value")]
+    public async Task A_page_with_a_value_and_no_region_that_the_user_selects_again_must_keep_the_value(bool isValueOptional)
+    {
+        using var host = CreateHost(isReportValueOptional: isValueOptional);
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1");
+        await SelectorOf(host).SelectByUserAsync("Mechanical");
+
+        var response = await SelectorOf(host).SelectByUserAsync("Report");
+
+        Assert.AreEqual("Form/Report/1", response.Route.ToPath(), "Expected the response to name the value that the page still shows.");
+        Assert.AreEqual("Form/Report/1", host.Root.ActualRoute.ToPath(), "Expected the page to keep its value.");
+        Assert.AreEqual("Form/Report/1", host.Root.Journal.Current!.Path, "Expected the history to have it too.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_the_user_selects_again_must_keep_the_entity_of_its_value()
+    {
+        var (host, building) = await OpenHiddenBuildingAsync(new BuildingServer());
+        using var _ = host;
+        var entity = building.Route.Data[TestRoutes.BuildingData];
+
+        await SelectorOf(host).SelectByUserAsync(TestRoutes.Building);
+
+        Assert.AreSame(entity, SelectorOf(host).Route.Data[TestRoutes.BuildingData], "Expected the handle that the page has, so that the building is not loaded again.");
+    }
+
+    [TestMethod]
+    public async Task A_page_whose_optional_value_a_route_left_out_must_stay_without_it_when_the_user_selects_the_page_again()
+    {
+        using var host = CreateHost(isReportValueOptional: true);
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1");
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report"));
+        await SelectorOf(host).SelectByUserAsync("Mechanical");
+
+        await SelectorOf(host).SelectByUserAsync("Report");
+
+        Assert.AreEqual("Form/Report", host.Root.ActualRoute.ToPath(), "Expected no value that the last route to the page did not have.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_the_user_selects_again_must_keep_what_its_caller_gave()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Mechanical");
+        var selector = SelectorOf(host);
+        await selector.NavigateRouteAsync(this, "Report/1", NavigationData.Empty.Add("Filter", "open"));
+
+        await selector.SelectByUserAsync("Mechanical");
+        var other = selector.Route.Data.ContainsKey("Filter");
+        await selector.SelectByUserAsync("Report");
+
+        Assert.IsFalse(other, "Expected another page not to get what the caller gave for the page.");
+        Assert.AreEqual("open", selector.Route.Data.TryGetValue("Filter", out var given) ? given : null, "Expected the page that is shown again to keep what it was shown with.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_the_user_selects_again_must_get_the_data_that_the_page_around_the_selector_has_now()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form");
+        await SelectorOf(host).NavigateRouteAsync(this, "Physical", NavigationData.Empty.Add("Filter", "old"));
+        var physical = (FakeSelectorNavigator)SelectorOf(host).ChildNavigator!;
+        await physical.SelectByUserAsync("Leased");
+        await physical.SelectByUserAsync("Rented");
+        await SelectorOf(host).NavigateRouteAsync(this, "Physical", NavigationData.Empty.Add("Filter", "new"));
+
+        await physical.SelectByUserAsync("Leased");
+
+        Assert.AreEqual("new", physical.Route.Data["Filter"], "Expected the page to keep only its own data.");
+    }
+
+    [TestMethod]
+    public async Task An_item_must_not_keep_its_value_when_the_page_around_its_selector_gets_another_value()
+    {
+        using var host = NavigationTestHost.Create((views, _, routes) =>
+        {
+            views.Register(new ViewMap<PageView>());
+            routes.Register((v, _) => [
+                new NameSegment("Form", v[typeof(PageView)], nested: [
+                    new NameSegment(
+                        "Building",
+                        v[typeof(PageView)],
+                        new DataSegment(
+                            "BuildingId",
+                            null,
+                            true,
+                            new NameSegment("Summary"),
+                            new NameSegment("Report", v[typeof(PageView)], new DataSegment("ReportId", null, false))))
+                ])
+            ]);
+        });
+        host.Plan.ChildNavigatorType = segment => segment.Name is "Form" or "Building" ? typeof(FakeSelectorNavigator) : null;
+        await host.Root.NavigateRouteAsync(this, "Form/Building/b1/Report/7");
+        var building = (FakeSelectorNavigator)SelectorOf(host).ChildNavigator!;
+        await building.SelectByUserAsync("Summary");
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Building/b2"));
+
+        await building.SelectByUserAsync("Report");
+
+        Assert.AreEqual("Form/Building/b2/Report", host.Root.ActualRoute.ToPath(), "Expected no report of the building before.");
+    }
+
+    [TestMethod]
     [DataRow("Form/Report", "Form/Report/2", DisplayName = "the value is added")]
     [DataRow("Form/Report/2", "Form/Report", DisplayName = "the value is left out")]
     public async Task A_move_that_only_adds_or_leaves_out_the_optional_value_of_a_page_must_show_the_target(string shown, string target)

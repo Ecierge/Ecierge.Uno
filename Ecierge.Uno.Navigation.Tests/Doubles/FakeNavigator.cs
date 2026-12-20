@@ -196,7 +196,7 @@ internal sealed class FakeSelectorNavigator : SelectorNavigator<Microsoft.UI.Xam
 
     /// <summary>Does what a selector does when the user selects the item of a segment.</summary>
     public ValueTask<NavigationResponse> SelectByUserAsync(string name)
-     => this.NavigateSelectedAsync(this, Region.Segment.Nested.Single(segment => segment.Name == name));
+     => this.NavigateSelectedAsync(this, Region.Segment.NestedAfterData.Single(segment => segment.Name == name));
 
     /// <summary>
     /// Gets or sets what runs while the item of a segment is selected, before the navigator knows the new route.
@@ -220,7 +220,7 @@ internal sealed class FakeSelectorNavigator : SelectorNavigator<Microsoft.UI.Xam
     /// <param name="name">The name of the segment of the item.</param>
     public void RestoreSelection(string name)
     {
-        if (TryRestoreShown(Region.Segment.Nested.Single(s => s.Name == name))) Selected = name;
+        if (TryRestoreShown(Region.Segment.NestedAfterData.Single(s => s.Name == name))) Selected = name;
     }
 
     /// <summary>
@@ -230,7 +230,7 @@ internal sealed class FakeSelectorNavigator : SelectorNavigator<Microsoft.UI.Xam
     /// <returns>The navigator of the region.</returns>
     public Navigator AttachRegion(string name)
     {
-        var segment = Region.Segment.Nested.Single(s => s.Name == name);
+        var segment = Region.Segment.NestedAfterData.Single(s => s.Name == name);
         var scope = Scope.CreateScope(this, segment, plan.ChildNavigatorType(segment)!);
         regions[name] = scope;
         return scope.Region.Navigator;
@@ -258,14 +258,14 @@ internal sealed class FakeSelectorNavigator : SelectorNavigator<Microsoft.UI.Xam
     {
         if (!Dispatcher.HasThreadAccess) throw new InvalidOperationException("The view is read off the thread of the user interface.");
 
-        if (Region.Segment.Nested.FirstOrDefault(s => s.Name == Selected) is { } loaded
+        if (Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == Selected) is { } loaded
             && plan.Loading?.Invoke(loaded) is { } loading)
         {
             await loading;
         }
 
         if (!regions.ContainsKey(Selected)
-            && Region.Segment.Nested.FirstOrDefault(s => s.Name == Selected) is { } segment
+            && Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == Selected) is { } segment
             && plan.ChildNavigatorType(segment) is not null
             && !plan.AttachesLate(segment))
         {
