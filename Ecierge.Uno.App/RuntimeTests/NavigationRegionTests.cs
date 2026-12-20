@@ -591,6 +591,26 @@ public sealed class NavigationRegionTests
     }
 
     /// <summary>
+    /// Shows a navigation view of the page Catalog that has opened the item 42, with a selector bar of the page Details
+    /// inside, whose item History has no segment name and is not selected yet.
+    /// </summary>
+    private async Task<(NavigationView View, SelectorBar Bar)> ShowBarInsideViewAsync(TestTree tree)
+    {
+        var details = new NavigationViewItem { Content = "Details" };
+        global::Ecierge.Uno.Navigation.Route.SetSegmentName(details, "Details");
+        var bar = new SelectorBar { Items = { new SelectorBarItem { Text = "History" } } };
+        var view = new NavigationView { PaneDisplayMode = NavigationViewPaneDisplayMode.Top, MenuItems = { details }, Content = bar };
+        await ShowInHostAsync(tree, view);
+        await UIHelper.WaitForLoaded(bar);
+        view.AttachRegion("Catalog");
+        var opened = await NavigatorOf(view).NavigateRouteAsync(this, "Details/42");
+        Assert.IsTrue(opened.Success, "Expected the item to open for its value.");
+        bar.AttachRegion("Details");
+        await UIHelper.WaitForIdle();
+        return (view, bar);
+    }
+
+    /// <summary>
     /// Clicks the back button of the view while the history of the window has two entries to go back to, and gives the
     /// number of the navigations that the click has started.
     /// </summary>
