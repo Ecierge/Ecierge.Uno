@@ -24,6 +24,8 @@ public abstract class Navigator
 {
     private readonly Lazy<ILogger> logger;
     private readonly WeakReference<Navigator?> child = new(null);
+    // The region that the page attached under a dialog, which is the child until it is closed
+    private readonly WeakReference<Navigator?> covered = new(null);
     private readonly NavigationAttempts attempts = new();
     // Cancelled when the page that the region is inside of is taken out; never for the root region
     private CancellationToken pageAroundRemoved;
@@ -138,17 +140,30 @@ public abstract class Navigator
     internal event EventHandler? ShownPageChanged;
 
     /// <summary>
-    /// Gets a value that tells whether the region shows what it showed when its page was hidden, or what its control had
-    /// selected already when the region was attached, and no navigation has shown a page in it since. A move to a whole
-    /// route empties what such a region and the regions inside it show below the route.
+    /// Gets a value that tells whether the region shows what it showed when its page was hidden or under a dialog, or what
+    /// its control had selected already when the region was attached, and no navigation has shown a page in it since. A
+    /// move to a whole route empties what such a region and the regions inside it show below the route.
     /// </summary>
     internal bool IsRestored { get; set; }
 
     /// <summary>
-    /// Takes the navigator of a region that was just attached inside the content of this region.
+    /// Takes the navigator of a region that was just attached inside the content of this region, or that of a dialog
+    /// over it. A page can attach its region while a dialog is open over the page: the dialog stays the last step of the
+    /// route until it is closed, and the region follows the page then.
     /// </summary>
     /// <param name="navigator">The navigator of the new region.</param>
-    internal virtual void AttachChildNavigator(Navigator navigator) => ChildNavigator = navigator;
+    internal virtual void AttachChildNavigator(Navigator navigator)
+    {
+        if (navigator is IDialogNavigator || ChildNavigator is not IDialogNavigator)
+        {
+            ChildNavigator = navigator;
+            return;
+        }
+
+        // The region gets the route of its page now, so that what its control shows already follows that route
+        covered.SetTarget(navigator);
+        navigator.StartAt(Route);
+    }
 
     /// <summary>
     /// Gives the navigator of a region that does not become a <see cref="ChildNavigator"/> yet the route of its page,
@@ -158,21 +173,44 @@ public abstract class Navigator
     internal void StartAt(Routing.Route page) => Route = page;
 
     /// <summary>
-    /// Lets go of the navigator of a dialog that was shown over the content of this region, so that the content is the
-    /// last thing that the region shows again.
+    /// Lets go of the navigator of a dialog that was shown over the content of this region, so that the content, with the
+    /// region that it attached under the dialog, is the last thing that the region shows again.
     /// </summary>
     /// <param name="dialog">The navigator of the dialog.</param>
-    internal virtual void DetachDialog(Navigator dialog)
+    internal void DetachDialog(Navigator dialog)
     {
-        if (ReferenceEquals(ChildNavigator, dialog)) ChildNavigator = null;
+        if (!ReferenceEquals(ChildNavigator, dialog)) return;
+
+        ChildNavigator = null;
+        FindChildNavigator();
     }
 
     /// <summary>
-    /// Finds the region of the page that was just shown. The default does nothing: a page that is created for a
-    /// navigation attaches its region when it is loaded.
+    /// Finds the region of the page of <see cref="Route"/>, which was just shown or is not under a dialog any more. The
+    /// default takes the region that the page attached under the dialog: a page that is created for a navigation
+    /// attaches its region only when it is loaded.
     /// </summary>
-    /// <param name="segment">The segment of the page.</param>
-    private protected virtual void FindChildNavigator(NameSegment segment) { }
+    private protected virtual void FindChildNavigator()
+    {
+        if (!covered.TryGetTarget(out var navigator)) return;
+
+        covered.SetTarget(null);
+        if (!navigator.Region.IsDetached) TakeBackChildNavigator(navigator);
+    }
+
+    /// <summary>
+    /// Makes a region of the page that is shown the child again. It still shows what it showed when the page was hidden or
+    /// under a dialog, so that stays in the route. It can be pages of another value of the page (Report/1/Details when
+    /// Report/2 is shown), which the navigation that showed the page empties.
+    /// </summary>
+    /// <param name="navigator">The navigator of the region.</param>
+    private protected void TakeBackChildNavigator(Navigator navigator)
+    {
+        navigator.IsRestored = navigator.Route.CommonPrefixLength(Route) == Route.Segments.Length
+            || navigator.Route.Segments.Length > Route.Segments.Length;
+        if (navigator.IsRestored) RestoreChildNavigator(navigator);
+        else ChildNavigator = navigator;
+    }
 
     /// <summary>
     /// Gets the navigator of the region inside the content of this region.
@@ -539,7 +577,7 @@ public abstract class Navigator
         // The request of the result has the task that loads the data of the page
         Route = RouteOf(result.Request, around);
         OnPageRecorded();
-        if (!result.IsSkipped) FindChildNavigator(result.Request.NameSegment);
+        if (!result.IsSkipped) FindChildNavigator();
         ShownPageChanged?.Invoke(this, EventArgs.Empty);
         return result with { ShownPage = attempts.Record(attempt), PageRemoved = attempts.Page.Removed.Token };
     }
@@ -675,6 +713,7 @@ public abstract class Navigator
     private void ForgetShownStep()
     {
         ChildNavigator = null;
+        covered.SetTarget(null);
         Route = Parent?.Route ?? Routing.Route.Empty;
         RequestedRoute = Routing.Route.Empty;
         // What was shown is gone, so nobody asks it to load its data again

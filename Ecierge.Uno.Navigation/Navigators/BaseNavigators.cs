@@ -261,36 +261,17 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
     }
 
     /// <inheritdoc/>
-    internal override void DetachDialog(Navigator dialog)
+    private protected override void FindChildNavigator()
     {
-        if (!ReferenceEquals(ChildNavigator, dialog)) return;
+        if (ChildNavigator is IDialogNavigator || Route.LastNamedSegment?.NameSegment is not { } item) return;
 
-        // The page under the dialog has its region again, also one that it attached while the dialog was open
-        ChildNavigator = null;
-        if (Route.LastNamedSegment?.NameSegment is { } segment) FindChildNavigator(segment);
-    }
-
-    /// <inheritdoc/>
-    private protected override void FindChildNavigator(NameSegment segment)
-    {
-        if (ChildNavigator is IDialogNavigator) return;
-
-        if (!childNavigators.TryGetValue(segment.Name, out var reference)
-            || !reference.TryGetTarget(out var navigator)
-            || navigator.Region.IsDetached)
-        {
-            // The page that was hidden can have attached its region while the item was selected
-            if (ChildNavigator is not null) ChildNavigator = null;
-            return;
-        }
-
-        // The page still shows what it showed when it was hidden, so that stays in the route. It can be pages of another
-        // value of the item (Report/1/Details when Report/2 is selected), which the navigation that selected the item
-        // empties
-        navigator.IsRestored = navigator.Route.CommonPrefixLength(Route) == Route.Segments.Length
-            || navigator.Route.Segments.Length > Route.Segments.Length;
-        if (navigator.IsRestored) RestoreChildNavigator(navigator);
-        else ChildNavigator = navigator;
+        if (childNavigators.TryGetValue(item.Name, out var reference)
+            && reference.TryGetTarget(out var navigator)
+            && !navigator.Region.IsDetached)
+            TakeBackChildNavigator(navigator);
+        // The page that was hidden can have attached its region while the item was selected
+        else if (ChildNavigator is not null)
+            ChildNavigator = null;
     }
 
     /// <summary>

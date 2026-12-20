@@ -686,6 +686,76 @@ public class SelectorRegionTests
     }
 
     /// <summary>
+    /// Opens the page Form with the dialog Note over it. The page attaches its region only after that, as a page does
+    /// whose content is loaded later.
+    /// </summary>
+    private static async Task<(NavigationTestHost Host, FakeDialogNavigator Dialog, FakeSelectorNavigator Region)> OpenFormUnderDialogAsync()
+    {
+        var host = CreateHost();
+        var navigatorType = host.Plan.ChildNavigatorType;
+        host.Plan.ChildNavigatorType = _ => null;
+        await host.Root.NavigateRouteAsync(typeof(SelectorRegionTests), "Form/!Note");
+        var dialog = Assert.IsInstanceOfType<FakeDialogNavigator>(host.Root.ChildNavigator, "Expected the dialog over the page.");
+        host.Plan.ChildNavigatorType = navigatorType;
+        return (host, dialog, (FakeSelectorNavigator)((FakeNavigator)host.Root).AttachRegion());
+    }
+
+    [TestMethod]
+    public async Task A_region_that_a_page_without_a_selector_attaches_while_a_dialog_is_open_over_it_must_not_replace_the_dialog()
+    {
+        var (host, dialog, region) = await OpenFormUnderDialogAsync();
+        using var _ = host;
+
+        Assert.AreSame(dialog, host.Root.ChildNavigator, "Expected a dialog that stays on the screen to stay over the page.");
+        Assert.AreEqual("Form/!Note", host.Root.ActualRoute.ToPath(), "Expected the dialog in the route.");
+        Assert.AreEqual("Form", region.Route.ToPath(), "Expected the region to have the route of its page.");
+    }
+
+    [TestMethod]
+    public async Task A_region_that_a_page_without_a_selector_attached_while_a_dialog_was_open_over_it_must_be_the_region_of_the_page_after_the_dialog_closed()
+    {
+        var (host, dialog, region) = await OpenFormUnderDialogAsync();
+        using var _ = host;
+        await region.NavigateRouteAsync(this, "Physical/Leased");
+
+        dialog.CloseByUser();
+
+        Assert.AreSame(region, host.Root.ChildNavigator, "Expected the region of the page under the closed dialog.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected what the page shows in its region.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.Journal.Current!.Path, "Expected the history to have it too.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_from_a_dialog_must_close_it_and_empty_what_a_page_without_a_selector_showed_under_it()
+    {
+        var (host, dialog, region) = await OpenFormUnderDialogAsync();
+        using var _ = host;
+        await region.NavigateRouteAsync(this, "Physical/Leased");
+
+        var response = await host.Root.GoBackAsync(this);
+
+        Assert.IsTrue(response.Success, "Expected the page of the entry to be shown.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog not to stay on the screen.");
+        Assert.AreEqual(string.Empty, region.Selected, "Expected the region to be emptied of what the entry does not have.");
+        Assert.AreEqual("Form", host.Root.ActualRoute.ToPath(), "Expected only what the entry has.");
+        Assert.AreEqual("Form", host.Root.Journal.Current!.Path, "Expected the history to stand at the entry.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_replaces_a_page_under_a_dialog_must_not_get_the_region_of_the_page_before()
+    {
+        var (host, dialog, _) = await OpenFormUnderDialogAsync();
+        using var _ = host;
+
+        var response = await host.Root.NavigateRouteAsync(this, "Login");
+
+        Assert.IsTrue(response.Success, "Expected the page to be shown.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog of the page before to be closed.");
+        Assert.IsNull(host.Root.ChildNavigator, "Expected no region inside a page that has none.");
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the new page.");
+    }
+
+    /// <summary>
     /// Does what a region does when its control has a selection already: it takes the page of the selection as shown.
     /// </summary>
     private static void RestoreShown(Navigator region, string name)

@@ -142,10 +142,20 @@ internal class FakeNavigator : Navigator
 
         if (!lastResultWasSkipped
             && Route.LastNamedSegment?.NameSegment is { } segment
-            && Plan.ChildNavigatorType(segment) is { } navigatorType)
+            && Plan.ChildNavigatorType(segment) is not null)
         {
-            Scope.CreateScope(this, segment, navigatorType);
+            AttachRegion();
         }
+    }
+
+    /// <summary>
+    /// Attaches the region inside the page that is shown, as the page does when it is loaded.
+    /// </summary>
+    /// <returns>The navigator of the region.</returns>
+    public Navigator AttachRegion()
+    {
+        var page = Route.LastNamedSegment!.NameSegment;
+        return Scope.CreateScope(this, page, Plan.ChildNavigatorType(page)!).Region.Navigator;
     }
 }
 
