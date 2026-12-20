@@ -747,31 +747,60 @@ public abstract class Navigator
         ChildNavigatorChanged?.Invoke(this, new NavigatorChangedEventArgs(current, navigator));
     }
 
+    /// <summary>
+    /// Opens a dialog over the innermost region below this one. The rules are asked about the dialog with the data of the
+    /// page there. When another page takes the place of that page meanwhile, the dialog, which is not open yet, is for the
+    /// newer page, and the rules are asked again.
+    /// </summary>
     private async ValueTask<NavigationResult> NavigateDialogAsync(DialogSegmentNavigationRequest request)
     {
-        var dialogScope = Scope.CreateDialogScope(request.Segment, this);
-        var navigator = dialogScope.Region.Navigator;
-        request.Handle = true;
-        var isShown = false;
-        try
+        while (true)
         {
-            var result = await navigator.NavigateAsync(request);
-            isShown = result.Success;
-            return result;
-        }
-        finally
-        {
-            // A dialog that is not shown must not stay attached, or it would count as a part of what is shown
-            if (!isShown && navigator is IDialogNavigator dialog)
+            var dialogScope = Scope.CreateDialogScope(request.Segment, this);
+            var navigator = dialogScope.Region.Navigator;
+            var isShown = false;
+            try
             {
-                var isClosed = await Dispatcher.EnqueueAsync(() => new ValueTask<bool>(dialog.CloseNavigator()));
+                var result = await navigator.NavigateAsync(request with
+                {
+                    Handle = true,
+                    Route = request.OpenedOver is { } over && navigator.RouteAround is { } page ? over(page) : request.Route,
+                    IsLeft = () => request.IsLeft?.Invoke() == true || !IsAround(navigator)
+                });
+                isShown = result.Success;
+                // A dialog that has been open is not opened again, as the user can have closed it
+                if (isShown || result.IsDenied || navigator.ShownPage > 0 || IsAround(navigator) || request.IsGivenUp) return result;
+            }
+            finally
+            {
+                // A dialog that is not shown must not stay attached, or it would count as a part of what is shown
+                if (!isShown && navigator is IDialogNavigator dialog)
+                {
+                    var isClosed = await Dispatcher.EnqueueAsync(() => new ValueTask<bool>(dialog.CloseNavigator()));
 
-                // A view that was never loaded is never unloaded, and nothing else disposes the services of its scope.
-                // A dialog that refuses to close stays, and the unloading of its view disposes them when the user
-                // closes it
-                if (isClosed) dialogScope.Dispose();
+                    // A view that was never loaded is never unloaded, and nothing else disposes the services of its scope.
+                    // A dialog that refuses to close stays, and the unloading of its view disposes them when the user
+                    // closes it
+                    if (isClosed) dialogScope.Dispose();
+                }
             }
         }
+    }
+
+    /// <summary>
+    /// Tells whether a region is inside what this one shows: every region between them has the next one as its child.
+    /// </summary>
+    /// <param name="region">The navigator of the region.</param>
+    /// <returns><see langword="true"/> if it is, also for this region itself.</returns>
+    private bool IsAround(Navigator region)
+    {
+        for (var current = region; !ReferenceEquals(current, this);)
+        {
+            if (current.Parent is not { } parent || !ReferenceEquals(parent.ChildNavigator, current)) return false;
+            current = parent;
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -958,18 +987,7 @@ public abstract class Navigator
     /// child. It is not when a newer page has replaced a page around it, when a selector hides such a page or when a
     /// dialog is over one.
     /// </summary>
-    internal bool IsOnScreen
-    {
-        get
-        {
-            for (var current = this; current.Parent is { } parent; current = parent)
-            {
-                if (!ReferenceEquals(parent.ChildNavigator, current)) return false;
-            }
-
-            return true;
-        }
-    }
+    internal bool IsOnScreen => RootNavigator.IsAround(this);
 
     /// <summary>
     /// Waits for the region inside the page that was shown. A page attaches its region when it is laid out, and a page

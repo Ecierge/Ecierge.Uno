@@ -659,21 +659,24 @@ public static class NavigatorExtensions
                         break;
                     case DialogSegmentInstance dialogSegmentInstance:
                         // The dialog and the pages inside it get the values of the dialog and of the pages under it
-                        route = route.OpenedOver(stepIndex, currentNavigator.LeafNavigator.Route, above, dialogData, navigator.ServiceProvider);
+                        var steps = route;
+                        Routing.Route OpenedOver(Routing.Route page) => steps.OpenedOver(stepIndex, page, above, dialogData, navigator.ServiceProvider);
                         var parentSegment =
                             i > 0 ?
                             navigatableSegments[i - 1].Segment :
                             navigator.Region.Segment;
                         result = await currentNavigator.NavigateAsync(
-                            new DialogSegmentNavigationRequest(initiator, dialogSegmentInstance.DialogSegment, parentSegment, route)
+                            new DialogSegmentNavigationRequest(initiator, dialogSegmentInstance.DialogSegment, parentSegment, OpenedOver(currentNavigator.LeafNavigator.Route))
                             {
                                 Superseded = navigation.Superseded,
                                 IsLeft = HasLeft,
+                                OpenedOver = OpenedOver,
                                 DataStep = stepIndex + 1 < route.Segments.Length ? route.Segments[stepIndex + 1] as DataSegmentInstance : null
                             }
                         );
                         if (result.Success)
                         {
+                            route = route with { Data = result.Request.Route.Data };
                             // The dialog is over the innermost region, which can be below the one that it was requested
                             // through. The region inside the dialog is taken below, as the one inside a page: it is
                             // attached already, because the dialog has loaded

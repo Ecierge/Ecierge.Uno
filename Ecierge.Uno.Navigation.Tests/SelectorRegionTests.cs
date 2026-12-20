@@ -1866,6 +1866,104 @@ public class SelectorRegionTests
         Assert.AreEqual("Form/Report/2", host.Root.ActualRoute.ToPath(), "Expected no dialog over the page of the value.");
     }
 
+    /// <summary>
+    /// Creates a host in which the page of Report has a region of its own, and whose rules hold back one of the asks about
+    /// the dialog Note. They are asked twice: before the dialog is created, and right before it is opened.
+    /// </summary>
+    /// <param name="heldAsk">The number of the ask that is held back.</param>
+    /// <param name="answer">The answer to it.</param>
+    /// <param name="values">Gets the value of the report that every ask was about.</param>
+    private static NavigationTestHost CreateHostWithHeldNote(int heldAsk, Task<bool> answer, List<object?> values)
+    {
+        var host = CreateHost(rules: new GatedAuthorizationService(asked =>
+        {
+            if (!asked.ToPath().EndsWith("!Note")) return null;
+
+            values.Add(asked.Data.GetValueOrDefault("ReportId"));
+            return values.Count == heldAsk ? answer : null;
+        }));
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" or "Physical" => typeof(FakeSelectorNavigator),
+            "Report" => typeof(FakeNavigator),
+            _ => null
+        };
+        return host;
+    }
+
+    [TestMethod]
+    [DataRow(1, DisplayName = "before the dialog is created")]
+    [DataRow(2, DisplayName = "right before the dialog is opened")]
+    public async Task A_dialog_must_get_the_value_of_the_page_that_is_shown_under_it_while_its_rules_are_asked(int heldAsk)
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var values = new List<object?>();
+        using var host = CreateHostWithHeldNote(heldAsk, rules.Task, values);
+        object? given = null;
+        host.Plan.DialogContent = request => given = request.Route.Data.GetValueOrDefault("ReportId");
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1");
+        // Through the root, so over whatever is shown
+        var opening = host.Root.NavigateRouteAsync(this, "!Note").AsTask();
+        var isWaiting = !opening.IsCompleted;
+        var newer = await SelectorOf(host).NavigateRouteAsync(this, "Report/2");
+
+        rules.SetResult(true);
+        var response = await opening;
+
+        Assert.IsTrue(isWaiting && newer.Success, "Expected the page to get the value while the dialog waits for the rules.");
+        Assert.IsTrue(response.Success, "Expected the dialog to be opened over what is shown.");
+        Assert.AreSequenceEqual(new[] { "Note" }, OpenDialogs(host), "Expected the dialog once.");
+        Assert.AreEqual("Form/Report/2/!Note", host.Root.ActualRoute.ToPath(), "Expected the dialog in the route of the page.");
+        Assert.AreEqual("2", given, "Expected the dialog to get the value of the page that it is over.");
+        Assert.AreEqual("2", host.Root.ActualRoute.Data["ReportId"], "Expected the route to have that value.");
+        Assert.AreEqual("2", values[^1], "Expected the rules to be asked about what the dialog gets.");
+    }
+
+    [TestMethod]
+    [DataRow("Form/Physical/Leased", "Form/Physical/Owned", DisplayName = "a page inside the page of the item")]
+    [DataRow("Form/Physical/Owned", "Form/Mechanical", DisplayName = "the page of the item")]
+    public async Task A_dialog_must_be_opened_over_the_page_that_is_shown_right_before_it_is_opened(string shown, string newer)
+    {
+        var rules = new TaskCompletionSource<bool>();
+        using var host = CreateHostWithHeldNote(heldAsk: 2, rules.Task, []);
+        await host.Root.NavigateRouteAsync(this, shown);
+        var opening = host.Root.NavigateRouteAsync(this, "!Note").AsTask();
+        var isWaiting = !opening.IsCompleted;
+        var selected = newer.EndsWith("Owned")
+            ? await ((FakeSelectorNavigator)SelectorOf(host).ChildNavigator!).SelectByUserAsync("Owned")
+            : await SelectorOf(host).SelectByUserAsync("Mechanical");
+
+        rules.SetResult(true);
+        var response = await opening;
+
+        Assert.IsTrue(isWaiting && selected.Success, "Expected the page to be shown while the dialog waits for the rules.");
+        Assert.IsTrue(response.Success, "Expected the dialog to be opened over what is shown.");
+        Assert.AreSequenceEqual(new[] { "Note" }, OpenDialogs(host), "Expected the dialog once.");
+        Assert.AreEqual($"{newer}/!Note", host.Root.ActualRoute.ToPath(), "Expected the dialog that is open to be in the route.");
+        Assert.AreEqual($"{newer}/!Note", host.Root.Journal.Current!.Path, "Expected the history to have it.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_must_not_be_opened_over_a_page_whose_value_its_rules_refuse()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var asks = 0;
+        using var host = CreateHost(rules: new GatedAuthorizationService(asked =>
+            !asked.ToPath().EndsWith("!Note") ? null
+            : ++asks == 1 ? rules.Task
+            : Task.FromResult("1".Equals(asked.Data.GetValueOrDefault("ReportId")))));
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1");
+        var opening = host.Root.NavigateRouteAsync(this, "!Note").AsTask();
+        await SelectorOf(host).NavigateRouteAsync(this, "Report/2");
+
+        rules.SetResult(true);
+        var response = await opening;
+
+        Assert.IsInstanceOfType<NavigationDeniedResponse>(response, "Expected the rules to refuse the dialog of the newer page.");
+        Assert.IsEmpty(OpenDialogs(host), "Expected no dialog.");
+        Assert.AreEqual("Form/Report/2", host.Root.ActualRoute.WithoutDialog().ToPath(), "Expected the newer page to stay.");
+    }
+
     [TestMethod]
     [DataRow(true, "Edit", DisplayName = "a move to a dialog of the page")]
     [DataRow(false, "Note", DisplayName = "a dialog that is requested through the selector")]

@@ -94,7 +94,17 @@ public record TaskDataSegmentNavigationRequest(
 [DebuggerDisplay("!{Segment.Name}")]
 public record DialogSegmentNavigationRequest : NavigationRequest
 {
-    internal bool Handle { get; set; } = false;
+    /// <summary>
+    /// Gets a value that tells whether the navigator of the dialog itself gets the request, and not the one that the dialog
+    /// is requested through.
+    /// </summary>
+    internal bool Handle { get; init; }
+
+    /// <summary>
+    /// Gets what gives the route of the request with the data that the dialog gets over a page, from the route of the page.
+    /// The page under the dialog can change until the dialog is opened. The default is the route as it is.
+    /// </summary>
+    internal Func<Routing.Route, Routing.Route>? OpenedOver { get; init; }
 
     /// <summary>
     /// Gets the step of the data of the dialog, or <see langword="null"/> if the dialog has none.
