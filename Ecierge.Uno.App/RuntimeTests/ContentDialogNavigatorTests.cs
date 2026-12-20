@@ -1,6 +1,7 @@
 namespace Ecierge.Uno.App.RuntimeTests;
 
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 
 using Ecierge.Uno.Navigation;
@@ -84,6 +85,33 @@ public sealed class ContentDialogNavigatorTests
         {
             await CloseAsync(dialog);
         }
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_is_closed_after_the_services_of_its_region_are_disposed_must_not_end_the_application()
+    {
+        var (navigator, services) = await CreateRootAsync();
+        var dialog = await OpenDialogAsync(navigator);
+        var errors = new List<Exception>();
+        void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
+        {
+            errors.Add(e.Exception);
+            e.Handled = true;
+        }
+
+        // As when a window is closed while the dialog is open
+        await services.DisposeAsync();
+        Application.Current.UnhandledException += OnUnhandledException;
+        try
+        {
+            await CloseAsync(dialog);
+        }
+        finally
+        {
+            Application.Current.UnhandledException -= OnUnhandledException;
+        }
+
+        Assert.IsEmpty(errors, $"Errors: {string.Join(" | ", errors)}");
     }
 
     private async Task<GuardedDialog> OpenDialogAsync(Navigator navigator)
