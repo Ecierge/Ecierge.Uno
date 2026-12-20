@@ -320,7 +320,8 @@ public abstract class Navigator
     /// <summary>
     /// Gets the number of the page that the region records as shown. A navigation that shows a page gives the region
     /// the next number, also when the page has the route of the one before, as a view that a navigator creates for every
-    /// navigation does; a navigation that finds its page shown already leaves it as it is.
+    /// navigation does; a navigation that finds its page shown already leaves it as it is, unless the page gets another
+    /// value.
     /// </summary>
     internal long ShownPage => attempts.Shown;
 
@@ -624,7 +625,9 @@ public abstract class Navigator
 
         Target?.SetNestedSegmentName(result.Request.NameSegment.Name);
         // The request of the result has the task that loads the data of the page
-        Route = RouteOf(result.Request, around);
+        var route = RouteOf(result.Request, around);
+        if (result.IsSkipped && !route.IsSameLocationAs(Route)) attempts.Renew();
+        Route = route;
         OnPageRecorded();
         if (!result.IsSkipped) FindChildNavigator();
         // The page that stays can have got another value, which its region follows when it shows no page of its own

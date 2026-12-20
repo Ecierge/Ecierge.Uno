@@ -391,6 +391,19 @@ internal sealed class NavigationAttempts
     }
 
     /// <summary>
+    /// Gives the page that the region records as shown the next number, because a navigation that found the page shown
+    /// already has given it another value. The page of the value before is gone then, also when a later navigation gives
+    /// the page that value again.
+    /// </summary>
+    public void Renew()
+    {
+        lock (gate)
+        {
+            shownPage++;
+        }
+    }
+
+    /// <summary>
     /// Gets the number of the page of a navigation: the one that <see cref="Succeed"/> gave the page that the navigation
     /// showed, or for one that found its page shown already, the number of the page that the region has now.
     /// </summary>

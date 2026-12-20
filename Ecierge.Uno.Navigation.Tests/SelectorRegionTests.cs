@@ -1865,6 +1865,37 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
+    [DataRow("./Details", "Details", DisplayName = "a page in the region of the page")]
+    [DataRow("!Note", "!Note", DisplayName = "a dialog over the page")]
+    public async Task A_navigation_from_a_page_must_be_given_up_when_the_page_gets_another_value_and_the_first_one_again_while_its_rules_are_asked(
+        string route,
+        string last
+    )
+    {
+        var rules = new TaskCompletionSource<bool>();
+        using var host = CreateHost(rules: new GatedAuthorizationService(asked => asked.ToPath().EndsWith(last) ? rules.Task : null));
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Report" => typeof(FakeNavigator),
+            _ => null
+        };
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1");
+        var navigating = SelectorOf(host).NavigateRouteAsync(this, route).AsTask();
+        var isWaiting = !navigating.IsCompleted;
+        await SelectorOf(host).NavigateRouteAsync(this, "Report/2");
+        await SelectorOf(host).NavigateRouteAsync(this, "Report/1");
+
+        rules.SetResult(true);
+        var response = await navigating;
+
+        Assert.IsTrue(isWaiting, "Expected the navigation to wait for the rules.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation of the page that was left to be given up.");
+        Assert.AreEqual("Form/Report/1", host.Root.ActualRoute.ToPath(), "Expected the page as the newest navigation shows it.");
+        Assert.IsEmpty(OpenDialogs(host), "Expected no dialog.");
+    }
+
+    [TestMethod]
     public async Task A_dialog_of_a_page_without_a_value_must_be_given_up_when_the_page_gets_one_while_its_rules_are_asked()
     {
         var rules = new TaskCompletionSource<bool>();
