@@ -566,7 +566,12 @@ public abstract class Navigator
             // A dialog that is not shown must not stay attached, or it would count as a part of what is shown
             if (!isShown && navigator is IDialogNavigator dialog)
             {
-                await Dispatcher.EnqueueAsync(() => new ValueTask(dialog.CloseNavigator()));
+                var isClosed = await Dispatcher.EnqueueAsync(() => new ValueTask<bool>(dialog.CloseNavigator()));
+
+                // A view that was never loaded is never unloaded, and nothing else disposes the services of its scope.
+                // A dialog that refuses to close stays, and the unloading of its view disposes them when the user
+                // closes it
+                if (isClosed) dialogScope.Dispose();
             }
         }
     }
