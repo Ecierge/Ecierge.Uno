@@ -544,15 +544,14 @@ public abstract class Navigator
     {
         // Asked again on the thread of the user interface, which the navigation may have waited for. A newer navigation can
         // have taken the region over meanwhile
-        if (request.IsGivenUp || attempts.IsOvertakenSince(startedBefore)) return SupersededResult();
+        bool IsLeft() => request.IsGivenUp || attempts.IsOvertakenSince(startedBefore);
+        if (IsLeft()) return SupersededResult();
 
         // A dialog that is open must not stay over a page that is replaced
-        if (DialogsBelow() is { Count: > 0 } dialogs && !KeepsDialogs(request, dialogs))
-        {
-            if (await CloseDialogsAsync(dialogs) is { } reason) return new NavigationResult(reason);
-            // A dialog can take a while to close, and the user can go on meanwhile
-            if (request.IsGivenUp || attempts.IsOvertakenSince(startedBefore)) return SupersededResult();
-        }
+        if (await CloseDialogsBelowAsync(dialogs => IsLeft() || KeepsDialogs(request, dialogs)) is { } reason)
+            return new NavigationResult(reason);
+        // A dialog can take a while to close, and the user can go on meanwhile
+        if (IsLeft()) return SupersededResult();
 
         // Before anything changes: a page whose region cannot be emptied keeps the value that the region has
         if (await PrepareKeptPageAsync(request) is { } failure) return failure;
@@ -712,9 +711,9 @@ public abstract class Navigator
         var page = RouteOf(request);
         var isForOtherValue = region.Route.IsForOtherValueOf(page);
         // Emptying the region would drop a dialog from the route while it stays on the screen
-        if ((isForOtherValue || request.NextStep is { IsDialog: true }) && region.DialogsBelow() is { Count: > 0 } dialogs)
+        if (isForOtherValue || request.NextStep is { IsDialog: true })
         {
-            if (await CloseDialogsAsync(dialogs) is { } reason) return new NavigationResult(reason);
+            if (await region.CloseDialogsBelowAsync(_ => request.IsGivenUp) is { } reason) return new NavigationResult(reason);
             if (request.IsGivenUp) return SupersededResult();
         }
 
@@ -737,6 +736,30 @@ public abstract class Navigator
         }
 
         return dialogs;
+    }
+
+    /// <summary>
+    /// Closes the dialogs over the region and the regions inside it, also the ones that whoever hears of the closing of a
+    /// dialog opens. A dialog that was closed and is open again stays, as one that refuses to close does: it would be opened
+    /// again every time.
+    /// </summary>
+    /// <param name="mayStay">Tells whether the dialogs that are open now may stay, which ends the closing.</param>
+    /// <returns>Why a dialog stays open, or <see langword="null"/> if all of them are closed or may stay.</returns>
+    private async ValueTask<string?> CloseDialogsBelowAsync(Func<IReadOnlyList<Navigator>, bool> mayStay)
+    {
+        HashSet<NameSegment>? closed = null;
+        while (DialogsBelow() is { Count: > 0 } dialogs && !mayStay(dialogs))
+        {
+            // Compared by reference: a segment refers to the ones around it and inside it, so its hash code never ends
+            closed ??= new(ReferenceEqualityComparer.Instance);
+            if (dialogs.FirstOrDefault(dialog => closed.Contains(dialog.Region.Segment)) is { } again)
+                return $"The dialog '{again.Region.Segment.Name}' was opened again when it closed";
+
+            if (await CloseDialogsAsync(dialogs) is { } reason) return reason;
+            closed.UnionWith(dialogs.Select(dialog => dialog.Region.Segment));
+        }
+
+        return null;
     }
 
     /// <summary>

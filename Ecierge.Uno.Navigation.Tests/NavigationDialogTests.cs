@@ -25,6 +25,10 @@ public class NavigationDialogTests
         return dialog;
     }
 
+    /// <summary>Gets the names of the dialogs that are on the screen, also those that are not in the route.</summary>
+    private static string[] OpenDialogs(NavigationTestHost host)
+     => host.Plan.Alive.OfType<FakeDialogNavigator>().Where(dialog => dialog.IsOpen).Select(dialog => dialog.Region.Segment.Name).ToArray();
+
     /// <summary>Opens the menu of building b1 and then the dialog AddAsset over it.</summary>
     private static async Task<(NavigationTestHost Host, FakeNavigator Layout)> OpenMenuWithDialog(bool dialogsInHistory)
     {
@@ -88,6 +92,79 @@ public class NavigationDialogTests
 
         Assert.AreSequenceEqual(new[] { "login", "Login", "Login/!Confirm" }, Paths(host), "Expected the page under the dialog to have an entry of its own, which is not the page before it.");
         Assert.AreEqual(1, host.Root.Journal.CurrentIndex, "Expected the page under the dialog to be current.");
+    }
+
+    /// <summary>
+    /// Opens the page Login with the dialog Confirm over it, and opens a dialog whenever one is closed.
+    /// </summary>
+    /// <param name="next">
+    /// Gives the route of the dialog that opens after the given number of closed ones, or <see langword="null"/> for none.
+    /// </param>
+    private static async Task<NavigationTestHost> OpenDialogThatOthersFollowAsync(Func<int, string?> next)
+    {
+        var host = NavigationTestHost.Create(RegisterPageWithDialogs);
+        await host.Root.NavigateRouteAsync(typeof(NavigationDialogTests), "Login");
+        var page = host.Root.ChildNavigator!;
+        await page.NavigateRouteAsync(typeof(NavigationDialogTests), "!Confirm");
+        var closed = 0;
+        page.ChildNavigatorChanged += (_, e) =>
+        {
+            if (e.NewNavigator is null && next(++closed) is { } route) page.NavigateRouteAsync(typeof(NavigationDialogTests), route).AsTask().GetAwaiter().GetResult();
+        };
+        return host;
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_opens_when_another_one_closes_for_a_new_page_must_be_closed_too()
+    {
+        using var host = await OpenDialogThatOthersFollowAsync(closed => closed == 1 ? "!Edit/Name" : null);
+
+        var response = await host.Root.NavigateRouteAsync(this, "Other");
+
+        Assert.IsTrue(response.Success, "Expected the new page to be shown.");
+        Assert.IsEmpty(OpenDialogs(host), "Expected no dialog of the page before on the screen.");
+        Assert.AreEqual("Other", host.Root.ActualRoute.ToPath(), "Expected the new page alone.");
+        Assert.AreEqual("Other", host.Root.Journal.Current!.Path, "Expected the history to have the new page alone.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_opens_while_a_move_that_was_left_closes_another_one_must_stay()
+    {
+        using var host = NavigationTestHost.Create(RegisterPageWithDialogs);
+        await host.Root.NavigateRouteAsync(this, "Login/!Edit");
+        await host.Root.NavigateRouteAsync(this, "Other");
+        await host.Root.NavigateRouteAsync(this, "Login/!Confirm");
+        // Both navigations close the dialog, and going back hears first that it is closed
+        var closing = new TaskCompletionSource();
+        var closingForBack = new TaskCompletionSource();
+        Dialog(host).Closing = closing.Task;
+        var leaving = host.Root.NavigateRouteAsync(this, "Other").AsTask();
+        Dialog(host).Closing = closingForBack.Task;
+        var goingBack = host.Root.GoAsync(this, -3).AsTask();
+
+        closingForBack.SetResult();
+        var back = await goingBack;
+        closing.SetResult();
+        var response = await leaving;
+
+        Assert.IsTrue(back.Success, "Expected going back to open the dialog of the entry.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the earlier move to be given up.");
+        Assert.AreSequenceEqual(new[] { "Edit" }, OpenDialogs(host), "Expected the dialog of the entry to stay on the screen.");
+        Assert.AreEqual("Login/!Edit", host.Root.ActualRoute.ToPath(), "Expected the dialog of the entry over its page.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_opens_again_whenever_it_is_closed_must_keep_its_page()
+    {
+        using var host = await OpenDialogThatOthersFollowAsync(closed => closed < 10 ? "!Confirm" : null);
+
+        var response = await host.Root.NavigateRouteAsync(this, "Other");
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the new page not to be shown under the dialog.");
+        Assert.AreSequenceEqual(new[] { "The dialog 'Confirm' was opened again when it closed" }, failed.Errors, "Expected the reason.");
+        Assert.AreSequenceEqual(new[] { "Confirm" }, OpenDialogs(host), "Expected the dialog on the screen.");
+        Assert.AreEqual("Login/!Confirm", host.Root.ActualRoute.ToPath(), "Expected the dialog over its page.");
+        Assert.AreEqual("Login/!Confirm", host.Root.Journal.Current!.Path, "Expected the history to have them.");
     }
 
     [TestMethod]

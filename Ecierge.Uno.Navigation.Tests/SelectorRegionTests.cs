@@ -1688,6 +1688,35 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
+    public async Task A_dialog_that_opens_while_a_move_that_was_left_closes_the_dialog_of_a_hidden_page_must_stay()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical/Leased/!Note");
+        await SelectorOf(host).SelectByUserAsync("Mechanical");
+        var physical = host.Plan.Alive.Single(navigator => navigator.Region.Segment.Name == "Physical");
+        await physical.NavigateRouteAsync(this, "!Edit");
+        var edit = Assert.IsInstanceOfType<FakeDialogNavigator>(physical.LeafNavigator, "Expected the dialog over the pages of the hidden page.");
+        // Both navigations close the dialog, and going back hears first that it is closed
+        var closing = new TaskCompletionSource();
+        var closingForBack = new TaskCompletionSource();
+        edit.Closing = closing.Task;
+        var moving = host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Physical/!Note")).AsTask();
+        edit.Closing = closingForBack.Task;
+        var goingBack = host.Root.GoBackAsync(this).AsTask();
+
+        closingForBack.SetResult();
+        var back = await goingBack;
+        var note = Assert.IsInstanceOfType<FakeDialogNavigator>(host.Root.LeafNavigator, "Expected the dialog of the entry.");
+        closing.SetResult();
+        var response = await moving;
+
+        Assert.IsTrue(back.Success, "Expected going back to show the entry before.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the earlier move to be given up.");
+        Assert.IsTrue(note.IsOpen, "Expected the dialog of the entry to stay on the screen.");
+        Assert.AreEqual("Form/Physical/Leased/!Note", host.Root.ActualRoute.ToPath(), "Expected the page of the entry with its dialog.");
+    }
+
+    [TestMethod]
     public async Task A_move_to_another_value_of_a_page_that_the_selector_shows_again_must_show_the_pages_below_it_anew()
     {
         var (host, region) = await OpenHiddenReport(canClear: true);
