@@ -530,7 +530,7 @@ public abstract class Navigator
         if (request.IsGivenUp || attempts.IsOvertakenSince(startedBefore)) return SupersededResult();
 
         // A dialog that is open must not stay over a page that is replaced
-        if (DialogsBelow() is { Count: > 0 } dialogs && !KeepsContent(request))
+        if (DialogsBelow() is { Count: > 0 } dialogs && !KeepsDialogs(request, dialogs))
         {
             if (await CloseDialogsAsync(dialogs) is { } reason) return new NavigationResult(reason);
             // A dialog can take a while to close, and the user can go on meanwhile
@@ -627,6 +627,23 @@ public abstract class Navigator
     /// <param name="request">The request of the navigation.</param>
     /// <returns><see langword="false"/> by default: the content of the region is replaced.</returns>
     internal virtual bool KeepsContent(NavigationRequest request) => false;
+
+    /// <summary>
+    /// Tells whether the dialogs over the region and the regions inside it stay when the region navigates to the request.
+    /// They are for the page that the region shows with its value, so they stay only with both, and not when the route
+    /// goes on with something in their place: another dialog, or a page in the region that a dialog is open over.
+    /// </summary>
+    /// <param name="request">The request of the navigation.</param>
+    /// <param name="dialogs">The navigators of the dialogs.</param>
+    /// <returns><see langword="false"/> if the dialogs are closed first.</returns>
+    private bool KeepsDialogs(NavigationRequest request, IReadOnlyList<Navigator> dialogs)
+    {
+        if (!KeepsContent(request)) return false;
+        if (request.NextStep is { } next && (next.IsDialog || ChildNavigator is IDialogNavigator)) return false;
+
+        var page = RouteOf(request);
+        return !dialogs.Any(dialog => dialog.Route.IsForOtherValueOf(page));
+    }
 
     /// <summary>
     /// Gets the navigators of the dialogs over the region of the navigator and the regions inside it, the innermost

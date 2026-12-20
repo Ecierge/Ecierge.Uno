@@ -35,6 +35,12 @@ public abstract partial record NavigationRequest(object Sender, Routing.Route Ro
     public abstract RouteSegment RouteSegment { get; }
 
     /// <summary>
+    /// Gets the step of the route after the segment of the request, or <see langword="null"/> if the route ends with the
+    /// segment.
+    /// </summary>
+    internal Routing.RouteSegmentInstance? NextStep => Route.Segments.SkipWhile(step => step.Segment != RouteSegment).ElementAtOrDefault(1);
+
+    /// <summary>
     /// Gets the view map of the segment, or <see langword="null"/> if the segment has no view.
     /// </summary>
     internal abstract ViewMapBase? View { get; }

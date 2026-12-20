@@ -1372,6 +1372,22 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
+    public async Task A_move_to_another_value_of_a_page_that_the_selector_shows_again_must_close_a_dialog_that_the_page_opened_while_it_was_hidden()
+    {
+        var (host, region) = await OpenHiddenReport(canClear: true);
+        using var _ = host;
+        await region.NavigateRouteAsync(this, "!Note");
+        var dialog = Assert.IsInstanceOfType<FakeDialogNavigator>(region.ChildNavigator, "Expected the dialog over the pages of the hidden page.");
+
+        var response = await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2"));
+
+        Assert.IsTrue(response.Success, "Expected the page of the value to be shown.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog of the value before not to stay on the screen.");
+        Assert.AreEqual(1, region.ClearCount, "Expected the region to be emptied of the page of the value before.");
+        Assert.AreEqual("Form/Report/2", host.Root.ActualRoute.ToPath(), "Expected the page of the value without pages.");
+    }
+
+    [TestMethod]
     public async Task A_move_to_another_value_of_a_page_that_the_selector_shows_again_must_show_the_pages_below_it_anew()
     {
         var (host, region) = await OpenHiddenReport(canClear: true);
@@ -2339,19 +2355,174 @@ public class SelectorRegionTests
         Assert.DoesNotContain(step => step.Navigator == region && step.Request.RouteSegment.Name == "ReportId", host.Plan.Navigated, "Expected the value to stay a value of the page.");
     }
 
-    [TestMethod]
-    public async Task A_route_to_another_value_of_a_page_under_a_dialog_must_not_try_to_empty_the_dialog()
+    /// <summary>
+    /// Opens Form/Report/1 and the dialog Note over it. The page attaches its region only after that, and the control of
+    /// the region shows the page Details already.
+    /// </summary>
+    private static async Task<(NavigationTestHost Host, FakeNavigator Region, FakeDialogNavigator Dialog)> OpenReportUnderDialogAsync(
+        bool canClear = true,
+        bool isReportValueOptional = false
+    )
     {
-        using var host = CreateHost();
+        var host = CreateReportHost(isReportValueOptional);
+        host.Plan.CanClear = _ => canClear;
         host.Plan.AttachesLate = segment => segment.Name == "Report";
-        await host.Root.NavigateRouteAsync(this, "Form/Report/1");
-        await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+        await host.Root.NavigateRouteAsync(typeof(SelectorRegionTests), "Form/Report/1");
+        await SelectorOf(host).NavigateRouteAsync(typeof(SelectorRegionTests), "!Note");
+        var dialog = Assert.IsInstanceOfType<FakeDialogNavigator>(SelectorOf(host).ChildNavigator, "Expected the dialog over the page.");
+        var region = (FakeNavigator)SelectorOf(host).AttachRegion("Report");
+        RestoreShown(region, "Details");
+        return (host, region, dialog);
+    }
+
+    [TestMethod]
+    [DataRow(false, "Form/Report/2", DisplayName = "the value changes")]
+    [DataRow(true, "Form/Report", DisplayName = "the value is left out")]
+    public async Task A_route_to_another_value_of_a_page_under_a_dialog_must_close_the_dialog_and_empty_what_the_page_showed_under_it(
+        bool isLeftOut,
+        string shown
+    )
+    {
+        var (host, region, dialog) = await OpenReportUnderDialogAsync(isReportValueOptional: isLeftOut);
+        using var _ = host;
+        var selector = SelectorOf(host);
+
+        var response = isLeftOut ? await SelectAsync(selector, "Report") : await selector.NavigateRouteAsync(this, "Report/2");
+
+        Assert.IsTrue(response.Success, "Expected the page of the value to be shown.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog of the value before not to stay on the screen.");
+        Assert.AreEqual(1, region.ClearCount, "Expected the region to be emptied of the page of the value before.");
+        Assert.AreEqual(shown, response.Route.ToPath(), "Expected the response to name what is shown.");
+        Assert.AreEqual(shown, host.Root.ActualRoute.ToPath(), "Expected the page of the value without the dialog.");
+        Assert.AreEqual(shown, host.Root.Journal.Current!.Path, "Expected the history to have it too.");
+    }
+
+    [TestMethod]
+    public async Task A_route_to_another_value_of_a_page_under_a_dialog_must_fail_when_what_the_page_showed_under_the_dialog_cannot_be_emptied()
+    {
+        var (host, _, _) = await OpenReportUnderDialogAsync(canClear: false);
+        using var _ = host;
 
         var response = await SelectorOf(host).NavigateRouteAsync(this, "Report/2");
 
-        var dialog = Assert.IsInstanceOfType<FakeDialogNavigator>(SelectorOf(host).ChildNavigator, "Expected the dialog to stay over the page.");
-        Assert.IsTrue(dialog.IsOpen, "Expected the dialog to stay open.");
-        Assert.IsTrue(response.Success, "Expected the dialog not to be taken for pages of the value before.");
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the route to fail.");
+        Assert.AreSequenceEqual(new[] { "The region that shows 'Form/Report/1/Details' cannot be emptied to show 'Form/Report/2'" }, failed.Errors, "Expected the reason.");
+    }
+
+    [TestMethod]
+    public async Task A_route_to_another_value_of_a_page_under_a_dialog_that_does_not_close_must_fail_and_change_nothing()
+    {
+        var (host, region, dialog) = await OpenReportUnderDialogAsync();
+        using var _ = host;
+        dialog.RefusesToClose = true;
+
+        var response = await SelectorOf(host).NavigateRouteAsync(this, "Report/2");
+        var route = host.Root.ActualRoute.ToPath();
+        dialog.CloseByUser();
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the route to fail.");
+        Assert.AreSequenceEqual(new[] { "The dialog 'Note' did not close" }, failed.Errors, "Expected the reason.");
+        Assert.AreEqual("Form/Report/1/!Note", route, "Expected the dialog to stay over the page of its value.");
+        Assert.AreEqual(0, region.ClearCount, "Expected the region to keep what it shows under a dialog that stays.");
+        Assert.AreEqual("Form/Report/1/Details", host.Root.ActualRoute.ToPath(), "Expected the page to keep its value and its pages after the dialog closed.");
+    }
+
+    [TestMethod]
+    [DataRow("Report/1/Details", 0, DisplayName = "the same value")]
+    [DataRow("Report/2/Details", 1, DisplayName = "another value")]
+    public async Task A_route_that_goes_on_below_a_page_under_a_dialog_must_close_the_dialog(string route, int clearCount)
+    {
+        var (host, region, dialog) = await OpenReportUnderDialogAsync();
+        using var _ = host;
+
+        var response = await SelectorOf(host).NavigateRouteAsync(this, route);
+
+        Assert.IsTrue(response.Success, "Expected the page below to be shown.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog not to stay over the page of the route.");
+        Assert.AreEqual("Details", region.NavigatedName, "Expected the page in the region that was under the dialog.");
+        Assert.AreEqual(clearCount, region.ClearCount, "Expected the region to be emptied only of the pages of another value.");
+        Assert.AreEqual($"Form/{route}", host.Root.ActualRoute.ToPath(), "Expected the whole route to be shown.");
+        Assert.AreEqual($"Form/{route}", host.Root.Journal.Current!.Path, "Expected the history to have it too.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_of_a_route_must_take_the_place_of_the_dialog_that_is_open_over_the_page_of_the_route()
+    {
+        var (host, _, dialog) = await OpenReportUnderDialogAsync();
+        using var _ = host;
+
+        var response = await SelectorOf(host).NavigateRouteAsync(this, "Report/2/!Note");
+
+        Assert.IsTrue(response.Success, "Expected the dialog of the route to be opened.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog before to be closed.");
+        Assert.IsTrue(Assert.IsInstanceOfType<FakeDialogNavigator>(host.Root.LeafNavigator, "Expected a dialog over the page.").IsOpen, "Expected the dialog of the route to be open.");
+        Assert.AreEqual("Form/Report/2/!Note", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page of the route.");
+        Assert.AreEqual("Form/Report/2/!Note", host.Root.Journal.Current!.Path, "Expected the history to have it too.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_of_a_route_must_take_the_place_of_the_dialog_that_is_open_over_a_page_inside_the_page_of_the_route()
+    {
+        var (host, region, dialog) = await OpenReportWithDialog();
+        using var _ = host;
+
+        var response = await SelectorOf(host).NavigateRouteAsync(this, "Report/1/!Note");
+
+        Assert.IsTrue(response.Success, "Expected the dialog of the route to be opened.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog before to be closed.");
+        Assert.IsTrue(Assert.IsInstanceOfType<FakeDialogNavigator>(region.ChildNavigator, "Expected a dialog over the page inside.").IsOpen, "Expected the dialog of the route to be open.");
+        Assert.AreEqual(0, region.ClearCount, "Expected the page inside to stay, as it does when a dialog is opened over it.");
+        Assert.AreEqual("Form/Report/1/Details/!Note", host.Root.ActualRoute.ToPath(), "Expected one dialog in the route.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_over_the_last_page_of_a_route_must_stay_when_the_selectors_show_the_pages_of_the_route_already()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical/Leased");
+        await SelectorOf(host).ChildNavigator!.NavigateRouteAsync(this, "!Edit");
+        var dialog = Assert.IsInstanceOfType<FakeDialogNavigator>(host.Root.LeafNavigator, "Expected the dialog over the last page.");
+
+        var response = await SelectorOf(host).NavigateRouteAsync(this, "Physical/Leased");
+
+        Assert.IsTrue(response.Success, "Expected the pages to be shown.");
+        Assert.IsTrue(dialog.IsOpen, "Expected the dialog to stay over the page that stays.");
+        Assert.AreEqual("Form/Physical/Leased/!Edit", host.Root.ActualRoute.ToPath(), "Expected the dialog to stay in the route.");
+    }
+
+    [TestMethod]
+    public async Task A_page_must_keep_a_mandatory_value_that_a_route_to_the_page_does_not_give()
+    {
+        var (host, region) = await OpenHiddenReport(canClear: true);
+        using var _ = host;
+
+        var response = await SelectAsync(SelectorOf(host), "Report");
+
+        Assert.IsTrue(response.Success, "Expected the page to be shown.");
+        Assert.AreEqual("Form/Report/1/Details", host.Root.ActualRoute.ToPath(), "Expected the page for the value that it has, because it cannot be shown without one.");
+        Assert.AreEqual(0, region.ClearCount, "Expected the region to keep the page of the value.");
+    }
+
+    [TestMethod]
+    [DataRow(true, true, DisplayName = "an optional value, selected by the user")]
+    [DataRow(false, true, DisplayName = "a mandatory value, selected by the user")]
+    [DataRow(false, false, DisplayName = "a route")]
+    public async Task A_dialog_over_a_page_with_a_value_must_stay_when_the_page_is_shown_again_for_the_value(bool isValueOptional, bool isSelectedByUser)
+    {
+        var (host, region, dialog) = await OpenReportUnderDialogAsync(isReportValueOptional: isValueOptional);
+        using var _ = host;
+        var selector = SelectorOf(host);
+
+        var response = isSelectedByUser ? await selector.SelectByUserAsync("Report") : await selector.NavigateRouteAsync(this, "Report/1");
+        var isOpen = dialog.IsOpen;
+        var route = host.Root.ActualRoute.ToPath();
+        dialog.CloseByUser();
+
+        Assert.IsTrue(response.Success, "Expected the page to be shown.");
+        Assert.IsTrue(isOpen, "Expected the dialog to stay over the page that stays.");
+        Assert.AreEqual("Form/Report/1/!Note", route, "Expected the dialog to stay in the route.");
+        Assert.AreEqual(0, region.ClearCount, "Expected the region to keep what it shows.");
+        Assert.AreEqual("Form/Report/1/Details", host.Root.ActualRoute.ToPath(), "Expected what the region shows after the dialog closed.");
     }
 
     /// <summary>

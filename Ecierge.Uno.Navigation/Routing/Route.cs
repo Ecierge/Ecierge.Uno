@@ -287,6 +287,20 @@ public record Route
     internal bool IsSameLocationAs(Route route) => Segments.Length == route.Segments.Length && IsPrefixOf(route);
 
     /// <summary>
+    /// Tells whether the route, which was made for something inside or over a page, is for another value of the page than
+    /// the page has, for example for the value 1 when the page has the value 2 or none. A route cannot leave out a
+    /// mandatory value, so the page has the value of this route when it has none.
+    /// </summary>
+    /// <param name="page">The route from the root to the page.</param>
+    /// <returns><see langword="true"/> if the page has another value.</returns>
+    internal bool IsForOtherValueOf(Route page)
+    {
+        var length = page.Segments.Length;
+        return CommonPrefixLength(page) < length
+            || (Segments.Length > length && Segments[length] is DataSegmentInstance { DataSegment.IsMandatory: false });
+    }
+
+    /// <summary>
     /// Gets the route up to, but without, the first dialog. The route of a page and the route of a dialog over it
     /// have the same page route.
     /// </summary>

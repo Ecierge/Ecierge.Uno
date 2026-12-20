@@ -580,9 +580,9 @@ public static class NavigatorExtensions
         // null
         async ValueTask<NavigationResponse?> EmptyRegionAsync(Navigator region, string action)
         {
-            // A dialog over the region stays over the page, so a selector that keeps its item keeps the dialog. Emptying
-            // the region would drop it from the route while it stays on the screen: it closes first, and the region keeps
-            // what it shows when the dialog refuses to close
+            // The step that showed the page closed the dialogs that were open over it, but not one that was opened over
+            // the region while the page was hidden. Emptying the region would drop it from the route while it stays on
+            // the screen: it closes first, and the region keeps what it shows when the dialog refuses to close
             if (await CloseDialogsOverAsync(region, HasLeft) is { } refusal)
                 return Left() ?? Failed(currentNavigator.ActualRoute, [refusal]);
 
@@ -818,21 +818,12 @@ public static class NavigatorExtensions
     /// Gets a value that tells whether the region of a page still has another value of the page than the page has, for
     /// example the value 1 when the page is shown for the value 2 or without a value, after a selector hid the page or
     /// while its item stays selected. The pages that the region shows for that value are not those of the route that shows
-    /// the page, and nothing says that they will be replaced. A route cannot leave out a mandatory value. A dialog over
-    /// the page is not a page inside it, and it stays.
+    /// the page, and nothing says that they will be replaced.
     /// </summary>
     /// <param name="region">The navigator of the region inside the page.</param>
     /// <param name="page">The navigator of the region that shows the page.</param>
     /// <returns><see langword="true"/> if the region has another value of the page.</returns>
-    private static bool ShowsOtherValue(Navigator region, Navigator page)
-    {
-        if (region is IDialogNavigator) return false;
-
-        var length = page.Route.Segments.Length;
-        return region.Route.CommonPrefixLength(page.Route) < length
-            || (region.Route.Segments.Length > length
-                && region.Route.Segments[length] is DataSegmentInstance { DataSegment.IsMandatory: false });
-    }
+    private static bool ShowsOtherValue(Navigator region, Navigator page) => region.Route.IsForOtherValueOf(page.Route);
 
     /// <summary>
     /// Gets a value that tells whether a wait for the region inside a page that ended without a region was given up:
