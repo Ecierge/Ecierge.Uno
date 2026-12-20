@@ -32,7 +32,8 @@ internal sealed class FakeRegionPlan
 
     /// <summary>
     /// Gets or sets which navigators can empty their regions. By default none can, as the navigators of the library
-    /// that do not override <see cref="Navigator.TryClearContent"/>.
+    /// that do not override <see cref="Navigator.TryClearContent"/>. A test that needs a view taken out, as a content
+    /// control does, lets them.
     /// </summary>
     public Func<FakeNavigator, bool> CanClear { get; set; } = _ => false;
 
