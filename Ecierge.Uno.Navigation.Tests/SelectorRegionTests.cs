@@ -114,6 +114,33 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
+    [DataRow("Form/Mechanical", "Digital/Website", "Form/Digital/Website", DisplayName = "to another item")]
+    [DataRow("Form/Mechanical", "Physical/Leased", "Form/Physical/Leased", DisplayName = "to a page of the same item")]
+    [DataRow("Form/Physical/Rented/Terms", "Physical/Leased", "Form/Physical/Leased", DisplayName = "to a page of the same item, which was shown before")]
+    public async Task A_navigation_that_the_handler_of_a_selection_starts_must_replace_the_one_that_selects_the_item(string before, string newer, string shown)
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, before);
+        var selector = SelectorOf(host);
+        await selector.SelectByUserAsync("Mechanical");
+        Task<NavigationResponse>? redirecting = null;
+        selector.Selecting = item =>
+        {
+            if (item.Name == "Physical") redirecting ??= selector.NavigateRouteAsync(this, newer).AsTask();
+        };
+
+        var selecting = selector.NavigateRouteAsync(this, "Physical").AsTask();
+        var response = await selecting.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        var redirected = await redirecting!.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(redirected.Success, "Expected the page that the handler went to.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation that selected the item to be given up.");
+        Assert.AreEqual(shown, host.Root.ActualRoute.ToPath(), "Expected the route of the page that the handler went to.");
+        Assert.AreEqual(selector.Route.LastNamedSegment!.NameSegment.Name, selector.Selected, "Expected the item of the route to be the one that is selected.");
+        Assert.AreEqual(shown, host.Root.Journal.Current!.Path, "Expected the history to have that page.");
+    }
+
+    [TestMethod]
     public async Task A_selected_item_whose_page_never_attaches_a_region_must_fail_the_selection_after_the_time()
     {
         var time = new FakeTimeProvider();

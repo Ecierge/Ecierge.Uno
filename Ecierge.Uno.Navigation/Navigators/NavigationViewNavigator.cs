@@ -258,6 +258,8 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
         if (KeepsContent(request)) return new NavigationResult(request, isSkipped: true);
 
         NavigationResult result;
+        var shownPage = ShownPage;
+        var wasSelecting = isSelecting;
         isSelecting = true;
         try
         {
@@ -265,10 +267,11 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
         }
         finally
         {
-            isSelecting = false;
+            isSelecting = wasSelecting;
         }
 
-        if (!result.Success) return result;
+        // A navigation that a handler of the selection started has selected its own item by now
+        if (!result.Success || ShownPage != shownPage) return result;
         navigatedItem = Target.SelectedItem;
         navigatedName = request.NameSegment.Name;
         return result;

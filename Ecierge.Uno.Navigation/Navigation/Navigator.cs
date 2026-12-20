@@ -524,7 +524,7 @@ public abstract class Navigator
         return result;
     }
 
-    private static NavigationResult SupersededResult() => new("The navigation was superseded") { IsReplaced = true };
+    private protected static NavigationResult SupersededResult() => new("The navigation was superseded") { IsReplaced = true };
 
     /// <summary>
     /// Shows the page of the request and records it. This is one work of the thread of the user interface: the route of

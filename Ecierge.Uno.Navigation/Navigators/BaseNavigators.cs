@@ -216,10 +216,17 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
 
     /// <inheritdoc/>
     protected override sealed ValueTask<NavigationResult> NavigateCoreAsync(NavigationRequest request)
-     => new(SelectItem(request));
+    {
+        var shownPage = ShownPage;
+        var result = SelectItem(request);
+        // What handles the selection in the application can have navigated to another page of the region, which is shown now
+        return new(result.Success && ShownPage != shownPage ? SupersededResult() with { IsReplaced = true } : result);
+    }
 
     /// <inheritdoc/>
-    internal override bool KeepsContent(NavigationRequest request) => SelectedName == request.NameSegment.Name;
+    // While an item is being selected, its name is known already and its page is not recorded yet
+    internal override bool KeepsContent(NavigationRequest request)
+     => SelectedName == request.NameSegment.Name && Route.LastNamedSegment?.NameSegment.Name == SelectedName;
 
     /// <inheritdoc/>
     internal override void AttachChildNavigator(Navigator navigator)

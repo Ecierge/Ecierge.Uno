@@ -539,6 +539,60 @@ public sealed class NavigationRegionTests
         Assert.AreEqual("Details/42/History", tree.RootRegion.Navigator.ActualRoute.ToPath(), "Expected the page of the item that the bar names by its text.");
     }
 
+    [TestMethod]
+    public async Task A_navigation_that_the_handler_of_a_selection_in_a_view_starts_must_show_its_item()
+    {
+        var tree = await CreateTreeAsync();
+        var first = new NavigationViewItem { Content = "Tab1" };
+        var second = new NavigationViewItem { Content = "Tab2" };
+        global::Ecierge.Uno.Navigation.Route.SetSegmentName(first, "Tab1");
+        global::Ecierge.Uno.Navigation.Route.SetSegmentName(second, "Tab2");
+        var view = new NavigationView { PaneDisplayMode = NavigationViewPaneDisplayMode.Top, MenuItems = { first, second } };
+        await ShowInHostAsync(tree, view);
+        view.AttachRegion(MainSegment);
+        await UIHelper.WaitForIdle();
+        var navigator = RegionOf(view)!.Navigator;
+        Task<NavigationResponse>? redirecting = null;
+        view.SelectionChanged += (_, args) =>
+        {
+            if (args.SelectedItem == first) redirecting = navigator.NavigateRouteAsync(view, "Tab2").AsTask();
+        };
+
+        await navigator.NavigateRouteAsync(view, "Tab1");
+        var redirected = await redirecting!;
+        await UIHelper.WaitForIdle();
+
+        Assert.IsTrue(redirected.Success, "Expected the item that the handler went to.");
+        Assert.AreSame(second, view.SelectedItem, "Expected the view to show that item.");
+        Assert.AreEqual("Tab2", tree.RootRegion.Navigator.ActualRoute.ToPath(), "Expected the route of the item that the view shows.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_that_the_handler_of_a_selection_in_a_selector_bar_starts_must_show_its_item()
+    {
+        var tree = await CreateTreeAsync();
+        var first = new SelectorBarItem { Text = "Tab1" };
+        var second = new SelectorBarItem { Text = "Tab2" };
+        var bar = new SelectorBar { Items = { first, second } };
+        await ShowInHostAsync(tree, bar);
+        bar.AttachRegion(MainSegment);
+        await UIHelper.WaitForIdle();
+        var navigator = RegionOf(bar)!.Navigator;
+        Task<NavigationResponse>? redirecting = null;
+        bar.SelectionChanged += (sender, _) =>
+        {
+            if (sender.SelectedItem == first) redirecting = navigator.NavigateRouteAsync(bar, "Tab2").AsTask();
+        };
+
+        await navigator.NavigateRouteAsync(bar, "Tab1");
+        var redirected = await redirecting!;
+        await UIHelper.WaitForIdle();
+
+        Assert.IsTrue(redirected.Success, "Expected the item that the handler went to.");
+        Assert.AreSame(second, bar.SelectedItem, "Expected the bar to show that item.");
+        Assert.AreEqual("Tab2", tree.RootRegion.Navigator.ActualRoute.ToPath(), "Expected the route of the item that the bar shows.");
+    }
+
     /// <summary>
     /// Shows a navigation view of the page Catalog that has opened the item 42, with a navigation view of the page Details
     /// inside, whose item History is not selected yet.
