@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Ecierge.Uno.Navigation.Navigators;
@@ -421,24 +422,46 @@ public static class NavigatorExtensions
     }
 
     // Waits until the attempt ends or a reload replaces it: an attempt that was replaced may never end. A failure of
-    // the attempt is not thrown here
-    private static async Task WaitForAttemptAsync(INavigationEntity entity, Task attempt)
+    // the attempt is not thrown here. The wait ends too when nobody waits for the rest of the route any more, as when
+    // the user closes the dialog that the route opened: the entity may never load, and the navigation is over without it
+    private static async Task WaitForAttemptAsync(
+        INavigationEntity entity,
+        Task attempt,
+        Navigator waiting,
+        Func<bool> isLeft,
+        CancellationToken superseded
+    )
     {
-        var replaced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var woken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         void OnChanged(object? sender, EventArgs args)
         {
-            if (!ReferenceEquals(entity.LoadTask, attempt)) replaced.TrySetResult();
+            if (!ReferenceEquals(entity.LoadTask, attempt)) woken.TrySetResult();
         }
 
+        // A dialog that closes, or a page that another navigation shows, changes the child of the region that held it
+        void OnChildChanged(object? sender, NavigatorChangedEventArgs args)
+        {
+            if (isLeft()) woken.TrySetResult();
+        }
+
+        var regions = new List<Navigator>();
+        for (var region = waiting; region is not null; region = region.Parent) regions.Add(region);
+
         entity.Changed += OnChanged;
+        foreach (var region in regions) region.ChildNavigatorChanged += OnChildChanged;
+        using var registration = superseded.Register(() => woken.TrySetResult());
         try
         {
-            // A reload can have replaced the attempt before anybody listened
-            if (ReferenceEquals(entity.LoadTask, attempt)) await Task.WhenAny(attempt, replaced.Task).ConfigureAwait(true);
+            // A reload can have replaced the attempt, or the route can have been left, before anybody listened
+            if (ReferenceEquals(entity.LoadTask, attempt) && !isLeft())
+            {
+                await Task.WhenAny(attempt, woken.Task).ConfigureAwait(true);
+            }
         }
         finally
         {
             entity.Changed -= OnChanged;
+            foreach (var region in regions) region.ChildNavigatorChanged -= OnChildChanged;
         }
     }
 
@@ -511,7 +534,7 @@ public static class NavigatorExtensions
                     while (true)
                     {
                         await navigator.RaiseEntityLoading(entity, loading);
-                        await WaitForAttemptAsync(entity, loading);
+                        await WaitForAttemptAsync(entity, loading, currentNavigator, () => Left() is not null, navigation.Superseded);
 
                         // A reload that started meanwhile replaced the attempt, and the pages read the new one, also
                         // when it has failed already. LoadTask gives it without starting another

@@ -570,4 +570,41 @@ public class DataGatingTests
         Assert.IsTrue(((INavigationEntity)host.Root.Route.Data[BuildingInfo]).IsLoaded, "Expected the building that failed to be loaded again before the menu.");
         Assert.AreEqual("b2", ((INavigationEntity)host.Root.ActualRoute.Data[BuildingInfo]).Primitive, "Expected the dialog to get the building that the route gives it.");
     }
+
+    /// <summary>
+    /// Creates a host with the page Login and its dialog Edit of a building, which has the page Name after the building.
+    /// </summary>
+    private static NavigationTestHost CreateHostWithDialogOfBuilding(BuildingServer server)
+     => NavigationTestHost.Create(
+            (views, data, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                data.Register<BuildingMap>();
+                routes.Register((v, d) => [
+                    new NameSegment(
+                        "Login",
+                        v[typeof(PageView)],
+                        nested: [
+                            new DialogSegment("Edit", v[typeof(PageView)], new DataSegment(BuildingInfo, d[typeof(Building)], true, new NameSegment("Name", v[typeof(PageView)])))
+                        ])
+                ]);
+            },
+            services => services.AddSingleton(server));
+
+    [TestMethod]
+    public async Task Closing_a_dialog_whose_page_waits_for_an_entity_must_end_the_navigation_that_opened_it()
+    {
+        var server = new BuildingServer { Answer = _ => new TaskCompletionSource<Building>().Task };
+        using var host = CreateHostWithDialogOfBuilding(server);
+        await host.Root.NavigateRouteAsync(this, "Login");
+        var navigation = host.Root.NavigateRouteAsync(this, "Login/!Edit/b1/Name").AsTask();
+        var dialog = host.Plan.Alive.OfType<FakeDialogNavigator>().Single(open => open.IsOpen);
+
+        dialog.CloseByUser();
+        var response = await navigation.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken);
+
+        Assert.IsInstanceOfType<NavigationSuccessfulResponse>(response, "Expected the page below the dialog, as the user closed the dialog before its page was shown.");
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the page below the dialog.");
+        Assert.IsFalse(host.Plan.Navigated.Any(shown => shown.Request.NameSegment.Name == "Name"), "Expected no page inside the dialog that was closed.");
+    }
 }
