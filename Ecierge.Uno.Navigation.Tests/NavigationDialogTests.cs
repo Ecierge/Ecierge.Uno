@@ -55,6 +55,20 @@ public class NavigationDialogTests
     }
 
     [TestMethod]
+    public async Task A_region_inside_a_dialog_whose_control_shows_an_item_of_another_dialog_must_keep_its_route()
+    {
+        using var host = NavigationTestHost.Create(RegisterPageWithDialogs);
+        await host.Root.NavigateRouteAsync(this, "Login/!Edit");
+        var region = host.Root.LeafNavigator;
+        var confirm = host.Root.Region.Segment.Nested.Single(page => page.Name == "Login").Nested.Single(page => page.Name == "Confirm");
+
+        var isRestored = region.TryRestoreShown(confirm);
+
+        Assert.IsFalse(isRestored, "Expected no second dialog in the route.");
+        Assert.AreEqual("Login/!Edit", region.Route.ToPath(), "Expected the route of the region to stay.");
+    }
+
+    [TestMethod]
     public async Task Closing_a_dialog_must_not_move_back_to_a_page_whose_name_differs_only_in_case()
     {
         using var host = NavigationTestHost.Create((views, _, routes) =>

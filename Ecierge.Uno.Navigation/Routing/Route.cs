@@ -370,19 +370,22 @@ public record Route
     /// <exception cref="InvalidOperationException">The segment is not nested in the last segment of the route.</exception>
     public Route Add(NameSegment segment, INavigationData? navigationData = null)
     {
-        if (!CanAdd(segment)) throw new InvalidOperationException("Segment is not nested.");
+        // A second dialog is refused where the route is made
+        if (segment is not DialogSegment && !CanAdd(segment)) throw new InvalidOperationException("Segment is not nested.");
         var data = navigationData is null ? Data : Data.Union(navigationData);
         return Remade(Segments.Add(CreateInstance(segment)), data, supplied: navigationData);
     }
 
     /// <summary>
     /// Tells whether <see cref="Add(NameSegment, INavigationData?)"/> takes the segment: a dialog, which can be shown
-    /// over any page, or a segment that is nested in the segment of the last step.
+    /// over any page but not over another dialog, or a segment that is nested in the segment of the last step.
     /// </summary>
     /// <param name="segment">The segment.</param>
     /// <returns><see langword="true"/> if the segment can follow the last step of the route.</returns>
     internal bool CanAdd(NameSegment segment)
-     => segment is DialogSegment || (Segments.LastOrDefault()?.Segment.Nested.Contains(segment) ?? true);
+     => segment is DialogSegment
+        ? !Segments.Any(step => step.IsDialog)
+        : Segments.LastOrDefault()?.Segment.Nested.Contains(segment) ?? true;
 
     /// <summary>
     /// Adds the step of a named segment that owns data, followed by the step of its data.
