@@ -1972,4 +1972,70 @@ public class SelectorRegionTests
         Assert.AreEqual(0, region.ClearCount, "Expected the region to keep what it shows under a dialog that stays.");
         Assert.AreEqual("Form/Report/1/Details/!Note", host.Root.ActualRoute.ToPath(), "Expected the dialog to stay in the route.");
     }
+
+    /// <summary>
+    /// Opens Form/Report/1, whose page has a region that shows no page, with the dialog Note over that region.
+    /// </summary>
+    private static async Task<(NavigationTestHost Host, FakeNavigator Region, FakeDialogNavigator Dialog)> OpenEmptyReportWithDialog()
+    {
+        var host = CreateReportHost(isReportValueOptional: false);
+        await host.Root.NavigateRouteAsync(typeof(SelectorRegionTests), "Form/Report/1");
+        var region = (FakeNavigator)SelectorOf(host).ChildNavigator!;
+        await SelectorOf(host).NavigateRouteAsync(typeof(SelectorRegionTests), "!Note");
+        var dialog = Assert.IsInstanceOfType<FakeDialogNavigator>(region.ChildNavigator, "Expected the dialog over the region.");
+        return (host, region, dialog);
+    }
+
+    [TestMethod]
+    public async Task A_route_to_another_value_of_a_page_whose_item_stays_selected_must_close_a_dialog_over_its_region_that_shows_no_page()
+    {
+        var (host, _, dialog) = await OpenEmptyReportWithDialog();
+        using var _ = host;
+
+        var response = await SelectorOf(host).NavigateRouteAsync(this, "Report/2");
+
+        Assert.IsTrue(response.Success, "Expected the page of the value to be shown.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog of the value before not to stay on the screen.");
+        Assert.AreEqual("Form/Report/2", response.Route.ToPath(), "Expected the response to name what is shown.");
+        Assert.AreEqual("Form/Report/2", host.Root.ActualRoute.ToPath(), "Expected the page of the value without the dialog.");
+        Assert.AreEqual("Form/Report/2", host.Root.Journal.Current!.Path, "Expected the history to have it too.");
+    }
+
+    [TestMethod]
+    public async Task A_route_to_another_value_of_a_page_whose_item_stays_selected_must_fail_when_a_dialog_over_its_region_that_shows_no_page_does_not_close()
+    {
+        var (host, _, dialog) = await OpenEmptyReportWithDialog();
+        using var _ = host;
+        dialog.RefusesToClose = true;
+
+        var response = await SelectorOf(host).NavigateRouteAsync(this, "Report/2");
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the route to fail.");
+        Assert.AreSequenceEqual(new[] { "The dialog 'Note' did not close" }, failed.Errors, "Expected the reason.");
+        Assert.IsTrue(dialog.IsOpen, "Expected the dialog to stay open.");
+        Assert.AreEqual("Form/Report/1/!Note", host.Root.ActualRoute.ToPath(), "Expected the dialog to stay in the route.");
+    }
+
+    [TestMethod]
+    public async Task A_move_to_another_value_of_a_page_whose_region_shows_no_page_must_be_given_up_when_a_dialog_is_opened_over_the_region_meanwhile()
+    {
+        using var host = CreateReportHost(isReportValueOptional: false);
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1");
+        var region = (FakeNavigator)SelectorOf(host).ChildNavigator!;
+        var queue = new TaskCompletionSource();
+        // The region gets the value of its page by the next work of the thread
+        host.Services.GetRequiredService<ImmediateDispatcher>().HoldNextAction = queue.Task;
+        var moving = host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2")).AsTask();
+        Assert.IsFalse(moving.IsCompleted, "Expected the move to wait for the thread.");
+
+        await SelectorOf(host).NavigateRouteAsync(this, "!Note");
+        var dialog = Assert.IsInstanceOfType<FakeDialogNavigator>(region.ChildNavigator, "Expected the dialog over the region.");
+        queue.SetResult();
+        var response = await moving.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsTrue(dialog.IsOpen, "Expected the dialog to stay open.");
+        Assert.AreSame(dialog, region.ChildNavigator, "Expected the dialog to stay over the region.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the move to be given up.");
+        Assert.IsTrue(region.Route.IsPrefixOf(dialog.Route), "Expected the region to keep the route that the dialog over it has.");
+    }
 }

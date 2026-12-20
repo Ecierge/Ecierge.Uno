@@ -712,12 +712,15 @@ public abstract class Navigator
     protected virtual bool TryClearContent() => false;
 
     /// <summary>
-    /// Empties the region, when its navigator can remove the content, and forgets what the region showed.
+    /// Empties the region, when its navigator can remove the content, and forgets what the region showed. The region gets
+    /// the route of its page, whose value can have changed.
     /// </summary>
     /// <returns><see langword="true"/> if the region is empty.</returns>
     internal bool TryClear()
     {
-        if (!TryClearContent()) return false;
+        // A region that shows no page has nothing to remove, also when its navigator cannot remove the content
+        var showsPage = Route.LastNamedSegment?.NameSegment != Region.Segment;
+        if (showsPage && !TryClearContent()) return false;
 
         // A navigation that is under way has nothing to put back into a region that was emptied, and shows no page there
         var replaced = attempts.Overtake();

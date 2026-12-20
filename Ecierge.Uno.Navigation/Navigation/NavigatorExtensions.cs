@@ -577,24 +577,14 @@ public static class NavigatorExtensions
         // The same for the request of a step, which asks it again after the rules and on the thread of the user interface
         bool HasLeft() => Left() is not null;
 
-        // Empties the region of a page, which shows pages that the route does not have. The response when nobody waits
-        // for the rest of the route any more or the region cannot be emptied, or null
+        // Empties the region of a page, which shows pages that the route does not have or has the value that the page had
+        // before. The response when nobody waits for the rest of the route any more or the region cannot be emptied, or
+        // null
         async ValueTask<NavigationResponse?> EmptyRegionAsync(Navigator region, string action)
         {
-            // A region that shows no page has nothing to empty, also one that cannot be emptied, but it can have the
-            // value that its page had before: it gets the route of its page
-            if (region.Route.LastNamedSegment?.NameSegment == region.Region.Segment)
-            {
-                await region.Dispatcher.EnqueueAsync(() =>
-                {
-                    if (!HasLeft()) region.StartAt(currentNavigator.Route);
-                });
-                return Left();
-            }
-
-            // A dialog over what the region shows stays over the page, so a selector that keeps its item keeps the dialog.
-            // Emptying the region would drop it from the route while it stays on the screen: it closes first, and the
-            // region keeps what it shows when the dialog refuses to close
+            // A dialog over the region stays over the page, so a selector that keeps its item keeps the dialog. Emptying
+            // the region would drop it from the route while it stays on the screen: it closes first, and the region keeps
+            // what it shows when the dialog refuses to close
             if (await CloseDialogsOverAsync(region, HasLeft) is { } refusal)
                 return Left() ?? Failed(currentNavigator.ActualRoute, [refusal]);
 
