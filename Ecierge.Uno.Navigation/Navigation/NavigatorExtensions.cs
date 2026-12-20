@@ -415,23 +415,20 @@ public static class NavigatorExtensions
         navigator = navigator ?? throw new ArgumentNullException(nameof(navigator));
         route = route ?? throw new ArgumentNullException(nameof(route));
 
-        // Taken before anything is waited for. A dialog is opened over the page that the region shows, unless the region
-        // is about to show another one, as when a new page asks for a dialog while it is created: the dialog is for that
-        // page, which is not shown yet, so the navigation is given up when a newer navigation shows another page in the
-        // region meanwhile. A page is shown inside the page around the region, which can get another value while the
-        // first step waits, and the region stays
+        // Taken before anything is waited for, also before the start is announced, as a selector can hide the page
+        // meanwhile. A dialog is opened over the page that the region shows, unless the region is about to show another
+        // one, as when a new page asks for a dialog while it is created: the dialog is for that page, which is not shown
+        // yet, so the navigation is given up when a newer navigation shows another page in the region meanwhile. A page is
+        // shown inside the page around the region, which can get another value while the first step waits, and the region
+        // stays
         var isDialogRequested = route.Segments is [{ IsDialog: true }, ..];
         var reached = isDialogRequested && !navigator.IsNavigating
-            ? new ReachedPage(navigator)
-            : new ReachedPage(navigator.Parent, creating: isDialogRequested ? navigator : null);
-        // A navigation that is started in a page that is hidden or covered by a dialog goes on there. One that is started
-        // on the screen is left when the region that it has reached is not on the screen any more. Asked with the page,
-        // not after the start is announced: a selector can hide the page meanwhile, and the page around the region stays
-        var isStartedOnScreen = navigator.IsOnScreen;
+            ? new ReachedPages(navigator, navigator.IsOnScreen)
+            : new ReachedPages(navigator.Parent, navigator.IsOnScreen, creating: isDialogRequested ? navigator : null);
         return await navigator.RunAsNavigationAsync(
             historyMode,
             mode,
-            navigation => NavigateSegmentsAsync(navigation, navigator, initiator, route, historyMode, mode, reached, isStartedOnScreen),
+            navigation => NavigateSegmentsAsync(navigation, navigator, initiator, route, historyMode, mode, reached),
             announced: route
         );
     }
@@ -517,10 +514,9 @@ public static class NavigatorExtensions
 
     /// <summary>
     /// Navigates the segments of the route one after another, each through the navigator of its own region.
-    /// <paramref name="reached"/> is the page that the first step goes on from; it moves on with every step.
-    /// <paramref name="isStartedOnScreen"/> tells whether the region of <paramref name="navigator"/> was on the screen
-    /// when the navigation was started, and <paramref name="isSelection"/> whether the route is that of an item that was
-    /// selected in the control, which gives no value of the page of the item.
+    /// <paramref name="reached"/> has the pages that the first step goes on from; every step adds its own.
+    /// <paramref name="isSelection"/> tells whether the route is that of an item that was selected in the control, which
+    /// gives no value of the page of the item.
     /// </summary>
     /// <exception cref="NotSupportedException">A segment of the route is of a kind that is not known.</exception>
     private static async ValueTask<NavigationResponse> NavigateSegmentsAsync(
@@ -530,8 +526,7 @@ public static class NavigatorExtensions
         Routing.Route route,
         HistoryMode historyMode,
         NavigationMode mode,
-        ReachedPage reached,
-        bool isStartedOnScreen,
+        ReachedPages reached,
         bool isSelection = false
     )
     {
@@ -574,9 +569,8 @@ public static class NavigatorExtensions
             if (navigation.IsSuperseded) return Superseded();
             if (dialog is not null && !ReferenceEquals(dialog.Parent?.ChildNavigator, dialog)) return DialogClosed();
 
-            // A newer navigation can have replaced the page that this one goes on from, or the region that it goes on in
-            var isReplaced = !reached.IsShown(isStartedOnScreen: false)
-                || (isStartedOnScreen && !currentNavigator.IsOnScreen);
+            // A newer navigation can have replaced a page that this one goes on from, or the region that it goes on in
+            var isReplaced = !reached.IsShown || (reached.IsStartedOnScreen && !currentNavigator.IsOnScreen);
             return isReplaced ? Superseded() : null;
         }
 
@@ -760,7 +754,7 @@ public static class NavigatorExtensions
 
                 currentNavigator = child ?? currentNavigator;
             }
-            else if (await currentNavigator.WaitForChildNavigatorAsync(shown, result.ShownPage, isStartedOnScreen, navigation.Superseded) is { } childNavigator)
+            else if (await currentNavigator.WaitForChildNavigatorAsync(reached, navigation.Superseded) is { } childNavigator)
             {
                 // The page below replaces what the region shows, unless the region has it already, as the item of a selector
                 // does, and then everything below the item stays
@@ -773,7 +767,7 @@ public static class NavigatorExtensions
             else
             {
                 if (Left() is { } leftMeanwhile) return leftMeanwhile;
-                if (IsRegionWaitGivenUp(currentNavigator, shown, result.ShownPage, isStartedOnScreen, navigation)) return Superseded();
+                if (IsRegionWaitGivenUp(currentNavigator, reached, navigation)) return Superseded();
 
                 // The next page would replace this one in its region
                 return Failed(currentNavigator.ActualRoute, [NoRegionError(currentNavigator.ActualRoute, navigatableSegments[i + 1])]);
@@ -854,18 +848,16 @@ public static class NavigatorExtensions
 
     /// <summary>
     /// Gets a value that tells whether a wait for the region inside a page that ended without a region was given up:
-    /// the navigation was superseded, a newer navigation has replaced the page or emptied its region, or a dialog was
-    /// opened over the page. Nobody waits for what is below the page then. Otherwise the page has attached no region in
-    /// <see cref="NavigationOptions.RegionTimeout"/>.
+    /// the navigation was superseded, a newer navigation has replaced the page or a page around it or emptied its region,
+    /// or a dialog was opened over the page. Nobody waits for what is below the page then. Otherwise the page has attached
+    /// no region in <see cref="NavigationOptions.RegionTimeout"/>.
     /// </summary>
     /// <param name="page">The navigator of the region that shows the page.</param>
-    /// <param name="shown">The route from the root to the page.</param>
-    /// <param name="shownPage">The number that the region gave the page (see <see cref="Navigator.ShownPage"/>).</param>
-    /// <param name="isStartedOnScreen">Whether the navigation that waited was started on the screen.</param>
+    /// <param name="reached">The pages that the navigation has reached, of which the last one is the page.</param>
     /// <param name="navigation">The navigation that waited.</param>
     /// <returns><see langword="true"/> if the navigation is given up rather than failed.</returns>
-    private static bool IsRegionWaitGivenUp(Navigator page, Routing.Route shown, long shownPage, bool isStartedOnScreen, RouteNavigation navigation)
-     => navigation.IsSuperseded || !page.IsShowing(shown, shownPage, isStartedOnScreen) || page.ChildNavigator is IDialogNavigator;
+    private static bool IsRegionWaitGivenUp(Navigator page, ReachedPages reached, RouteNavigation navigation)
+     => navigation.IsSuperseded || !reached.IsShown || page.ChildNavigator is IDialogNavigator;
 
     /// <summary>
     /// Gets the reason of a navigation that fails because its page has attached no region in time.
@@ -1000,8 +992,9 @@ public static class NavigatorExtensions
 
         // The rest of the route goes below the last page that shows its step of the target. That page is taken before
         // anything is waited for: a newer navigation can replace it while the rules are asked. The rest goes on from it,
-        // also a dialog, which is opened over it, and every step of the rest moves on to the page that the step shows
-        var reached = new ReachedPage(changed > 0 ? chain[changed - 1] : null);
+        // also a dialog, which is opened over it, and every step of the rest adds the page that the step shows. A move
+        // shows its route on the screen, from the page that it keeps
+        var reached = new ReachedPages(changed > 0 ? chain[changed - 1] : null, isStartedOnScreen: true);
 
         ValueTask<NavigationResponse> Retry() => root.NavigateToAsync(initiator, target, historyMode, NavigationMode.Refresh);
         NavigationFailedResponse Failed(string error)
@@ -1019,10 +1012,10 @@ public static class NavigatorExtensions
                 ? await root.IsAllowedToNavigateAsync(target)
                 : null;
 
-            // A newer navigation can have replaced the page that the move has reached, at first the one that it keeps, or
-            // the one in the region to empty, and then nothing of the target goes over the newer page, and nothing is
+            // A newer navigation can have replaced a page that the move has reached, at first the ones that it keeps, or
+            // the page in the region to empty, and then nothing of the target goes over the newer page, and nothing is
             // emptied for it
-            bool IsReplaced() => !reached.IsShown(isStartedOnScreen: true)
+            bool IsReplaced() => !reached.IsShown
                 || (emptied is not null && !extra!.ActualRoute.WithoutDialog().IsSameLocationAs(emptied));
             bool IsGivenUp() => navigation.IsSuperseded || IsReplaced();
 
@@ -1102,13 +1095,12 @@ public static class NavigatorExtensions
                 var current = start;
                 if (hasNoRegion && !tail[0].IsDialog)
                 {
-                    var shown = start.Route;
-                    var shownPage = start.ShownPage;
-                    if (await start.WaitForChildNavigatorAsync(shown, shownPage, isStartedOnScreen: true, navigation.Superseded) is not { } childNavigator)
+                    // The page that the move keeps is the last one that it has reached
+                    if (await start.WaitForChildNavigatorAsync(reached, navigation.Superseded) is not { } childNavigator)
                     {
-                        return IsRegionWaitGivenUp(start, shown, shownPage, isStartedOnScreen: true, navigation)
+                        return IsRegionWaitGivenUp(start, reached, navigation)
                             ? new NavigationSupersededResponse(target, root) { Mode = mode }
-                            : Failed(NoRegionError(shown, tail[0]));
+                            : Failed(NoRegionError(start.Route, tail[0]));
                     }
 
                     current = childNavigator;
@@ -1118,8 +1110,7 @@ public static class NavigatorExtensions
                 // What the caller gave a dialog stays over what the pages that stay hold, as when the dialog was opened,
                 // so the handles that were made with it are kept. Pages that are shown again keep their own values
                 if (tail is [{ IsDialog: true }, ..]) data = data.Union(target.Given);
-                // A move shows its route on the screen, from the page that it keeps
-                var rest = await NavigateSegmentsAsync(navigation, current, initiator, new Routing.Route(tail, data) { Given = target.Given }, historyMode, mode, reached, isStartedOnScreen: true);
+                var rest = await NavigateSegmentsAsync(navigation, current, initiator, new Routing.Route(tail, data) { Given = target.Given }, historyMode, mode, reached);
                 if (!rest.Success) return rest;
 
                 return await EmptyKeptAsync(target.Segments.Length) ?? rest;
@@ -1550,24 +1541,20 @@ public static class NavigatorExtensions
         // The page of the item from the root, taken now: a newer navigation can replace the page, or the pages around the
         // selector, while the item is shown and while its region is waited for
         var shown = RequestedRouteFromRoot(selector, item);
-        // A selection that is made in a page that is hidden or covered by a dialog goes on there, as a route does
-        var isStartedOnScreen = selector.IsOnScreen;
-        // The selection goes on from the page around the selector, and the default pages from the page of the item
-        var reached = new ReachedPage(selector.Parent);
+        // The selection goes on from the page around the selector, and the default pages from the page of the item. A
+        // selection that is made in a page that is hidden or covered by a dialog goes on there, as a route does
+        var reached = new ReachedPages(selector.Parent, selector.IsOnScreen);
         return selector.RunAsNavigationAsync(historyMode, mode, async navigation =>
         {
-            var response = await NavigateSegmentsAsync(navigation, selector, initiator, item, historyMode, mode, reached, isStartedOnScreen, isSelection: true);
+            var response = await NavigateSegmentsAsync(navigation, selector, initiator, item, historyMode, mode, reached, isSelection: true);
             if (!response.Success || DefaultPagesBelow(segment, selector) is not { } defaultPages) return response;
 
-            // The page of the item, as the region numbered it when the item was selected, or as it was when the item was
-            // selected already
-            var shownPage = reached.ShownPage;
-            if (await selector.WaitForChildNavigatorAsync(shown, shownPage, isStartedOnScreen, navigation.Superseded) is not { } content)
+            if (await selector.WaitForChildNavigatorAsync(reached, navigation.Superseded) is not { } content)
             {
                 // The selection ends as a route to the item and its default pages would, not with the response of the
                 // item alone
                 var requested = shown.Join(defaultPages);
-                return IsRegionWaitGivenUp(selector, shown, shownPage, isStartedOnScreen, navigation)
+                return IsRegionWaitGivenUp(selector, reached, navigation)
                     ? new NavigationSupersededResponse(requested, selector) { Mode = mode }
                     : new NavigationFailedResponse(selector.ActualRoute, selector)
                     {
@@ -1583,7 +1570,7 @@ public static class NavigatorExtensions
             if (selector.Route.IsPrefixOf(content.Route) && content.Route.Segments.Length > selector.Route.Segments.Length)
                 return response with { Route = selector.ActualRoute };
 
-            return await NavigateSegmentsAsync(navigation, content, initiator, defaultPages, historyMode, mode, reached, isStartedOnScreen, isSelection: true);
+            return await NavigateSegmentsAsync(navigation, content, initiator, defaultPages, historyMode, mode, reached, isSelection: true);
         }, announced: item);
     }
 

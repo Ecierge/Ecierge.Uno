@@ -852,21 +852,16 @@ public abstract class Navigator
     }
 
     /// <summary>
-    /// Gets a value that tells whether the region and the regions around it still show the route, so that no newer
-    /// navigation has replaced its page. A page that got a value since, also one that had none before, is another page.
+    /// Gets a value that tells whether the region still shows the page, so that no newer navigation has replaced it. A
+    /// page that got a value since, also one that had none before, is another page.
     /// </summary>
     /// <param name="route">The route from the root to the page of this region.</param>
     /// <param name="shownPage">
     /// The number that the region gave the page (see <see cref="ShownPage"/>). A navigator that creates a view for every
     /// navigation can replace the page with a view of its own at the same route, so the route does not tell the page.
     /// </param>
-    /// <param name="isStartedOnScreen">
-    /// Whether the navigation that asks was started on the screen, so that the region must be on it still (see
-    /// <see cref="IsOnScreen"/>). A navigation that was started in a hidden or covered page goes on there.
-    /// </param>
-    /// <returns><see langword="true"/> if the page of the route is shown.</returns>
-    internal bool IsShowing(Routing.Route route, long shownPage, bool isStartedOnScreen = true)
-     => ShownPage == shownPage && route.IsSameLocationAs(Route) && (!isStartedOnScreen || IsOnScreen);
+    /// <returns><see langword="true"/> if the page is shown in the region, which can be off the screen.</returns>
+    internal bool IsShowing(Routing.Route route, long shownPage) => ShownPage == shownPage && route.IsSameLocationAs(Route);
 
     /// <summary>
     /// Gets a value that tells whether the region is on the screen: every region around it has the next one as its
@@ -890,19 +885,14 @@ public abstract class Navigator
     /// Waits for the region inside the page that was shown. A page attaches its region when it is laid out, and a page
     /// of a selector is laid out only after its item was selected, so the region can come later than the page.
     /// </summary>
-    /// <param name="shown">The route from the root to the page of this region.</param>
-    /// <param name="shownPage">The number that the region gave the page (see <see cref="ShownPage"/>).</param>
-    /// <param name="isStartedOnScreen">
-    /// Whether the navigation that waits was started on the screen, so that the wait ends also when the region leaves it
-    /// (see <see cref="IsShowing"/>).
-    /// </param>
+    /// <param name="reached">The pages that the navigation that waits has reached, of which the last one is shown in this region.</param>
     /// <param name="superseded">Ends the wait when the navigation is given up.</param>
     /// <returns>
     /// The navigator of the region, or <see langword="null"/> if the page has attached none in
-    /// <see cref="NavigationOptions.RegionTimeout"/>, another page has replaced it, also with a view at the same route,
-    /// the region was emptied, a dialog was opened over the page or the navigation was given up.
+    /// <see cref="NavigationOptions.RegionTimeout"/>, another page has replaced it or a page around it, also with a view at
+    /// the same route, the region was emptied, a dialog was opened over the page or the navigation was given up.
     /// </returns>
-    internal async ValueTask<Navigator?> WaitForChildNavigatorAsync(Routing.Route shown, long shownPage, bool isStartedOnScreen, CancellationToken superseded)
+    internal async ValueTask<Navigator?> WaitForChildNavigatorAsync(ReachedPages reached, CancellationToken superseded)
     {
         if (ChildNavigator is null)
         {
@@ -914,7 +904,7 @@ public abstract class Navigator
             }
             void OnShownPageChanged(object? sender, EventArgs e)
             {
-                if (!IsShowing(shown, shownPage, isStartedOnScreen)) ended.TrySetResult();
+                if (!reached.IsShown) ended.TrySetResult();
             }
 
             ChildNavigatorChanged += OnChildNavigatorChanged;
@@ -922,7 +912,7 @@ public abstract class Navigator
             try
             {
                 // A page that was replaced already is not waited for: nothing may announce it again
-                if (ChildNavigator is null && IsShowing(shown, shownPage, isStartedOnScreen))
+                if (ChildNavigator is null && reached.IsShown)
                 {
                     var timeout = ServiceProvider.GetRequiredService<IOptions<NavigationOptions>>().Value.RegionTimeout;
                     var timeProvider = ServiceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
@@ -942,7 +932,7 @@ public abstract class Navigator
         // already, during the wait or while this waits for the thread of the user interface. A dialog over the page,
         // which ends the wait too, is not the region inside it
         Navigator? Read()
-         => superseded.IsCancellationRequested || !IsShowing(shown, shownPage, isStartedOnScreen) || ChildNavigator is IDialogNavigator
+         => superseded.IsCancellationRequested || !reached.IsShown || ChildNavigator is IDialogNavigator
             ? null
             : ChildNavigator;
         // The control of a region takes over what it shows right after the region is attached, on the thread of the user

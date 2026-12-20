@@ -410,11 +410,10 @@ public class SelectorRegionTests
         using var host = CreateHost();
         await host.Root.NavigateRouteAsync(this, "Form/Physical");
         var selector = SelectorOf(host);
-        var shown = selector.Route;
-        var shownPage = selector.ShownPage;
+        var reached = new ReachedPages(selector, isStartedOnScreen: true);
         await selector.NavigateRouteAsync(this, "Digital/Website");
 
-        var region = await selector.WaitForChildNavigatorAsync(shown, shownPage, isStartedOnScreen: true, CancellationToken.None);
+        var region = await selector.WaitForChildNavigatorAsync(reached, CancellationToken.None);
 
         Assert.IsNull(region, "Expected the region of the new page to be left alone.");
     }
@@ -425,12 +424,11 @@ public class SelectorRegionTests
         using var host = CreateHost();
         await host.Root.NavigateRouteAsync(this, "Form/Physical");
         var selector = SelectorOf(host);
-        var shown = selector.Route;
-        var shownPage = selector.ShownPage;
+        var reached = new ReachedPages(selector, isStartedOnScreen: true);
         // The page of this item has no region, so nothing is announced after it is shown
         await SelectAsync(selector, "Mechanical");
 
-        var wait = selector.WaitForChildNavigatorAsync(shown, shownPage, isStartedOnScreen: true, CancellationToken.None).AsTask();
+        var wait = selector.WaitForChildNavigatorAsync(reached, CancellationToken.None).AsTask();
 
         Assert.IsTrue(wait.IsCompleted, "Expected nobody to wait for the region of a page that is gone.");
         Assert.IsNull(await wait, "Expected no region.");
@@ -443,7 +441,7 @@ public class SelectorRegionTests
         await host.Root.NavigateRouteAsync(this, "Form/Physical");
         var selector = SelectorOf(host);
 
-        var region = await selector.WaitForChildNavigatorAsync(selector.Route, selector.ShownPage, isStartedOnScreen: true, new CancellationToken(true));
+        var region = await selector.WaitForChildNavigatorAsync(new ReachedPages(selector, isStartedOnScreen: true), new CancellationToken(true));
 
         Assert.IsNull(region, "Expected nothing to be shown for a navigation that was given up.");
     }
@@ -1639,6 +1637,70 @@ public class SelectorRegionTests
         Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the step below the page that was replaced to be given up.");
         Assert.AreEqual(string.Empty, physical.Selected, "Expected the page that was left to show nothing new.");
         Assert.AreEqual("Form/Digital/Domain", host.Root.ActualRoute.ToPath(), "Expected the page of the newer selection.");
+    }
+
+    /// <summary>
+    /// Leaves the page of Physical and goes back to it. The selector shows it again with the region that it had, so only
+    /// the number of the page tells that the user was away.
+    /// </summary>
+    private static async Task LeavePhysicalAndReturnAsync(NavigationTestHost host)
+    {
+        await SelectorOf(host).SelectByUserAsync("Digital");
+        await SelectorOf(host).SelectByUserAsync("Physical");
+    }
+
+    [TestMethod]
+    [DataRow("Leased/Contract", DisplayName = "the route goes on below the page that loads")]
+    [DataRow("Leased", DisplayName = "the route ends with the page that loads")]
+    public async Task A_route_in_a_page_that_is_left_and_selected_again_while_its_first_page_loads_must_be_given_up(string route)
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Form/Physical");
+        var loading = new TaskCompletionSource();
+        host.Plan.Loading = segment => segment.Name == "Leased" ? loading.Task : null;
+        var navigating = SelectorOf(host).ChildNavigator!.NavigateRouteAsync(this, route).AsTask();
+        await LeavePhysicalAndReturnAsync(host);
+
+        loading.SetResult();
+        var response = await navigating.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the route to be given up when the user left its page, also when the page is shown again.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected what the newer selection showed.");
+    }
+
+    [TestMethod]
+    [DataRow("Form/Physical", "Leased/Contract", false, DisplayName = "the second page of a route")]
+    [DataRow("Form/Physical/Leased", "Contract", false, DisplayName = "a page inside another page of the selector")]
+    [DataRow("Form/Physical/Leased", "Form/Physical/Leased/Contract", true, DisplayName = "a move below such a page")]
+    public async Task A_navigation_below_a_page_that_is_left_and_selected_again_while_the_rules_of_its_step_are_asked_must_be_given_up(
+        string shown,
+        string route,
+        bool isMove
+    )
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var isHeld = false;
+        using var host = CreateHost(rules: new GatedAuthorizationService(asked => isHeld && asked.Segments[^1].Segment.Name == "Contract" ? rules.Task : null));
+        await host.Root.NavigateRouteAsync(this, shown);
+        var around = shown == "Form/Physical" ? SelectorOf(host).ChildNavigator! : host.Root.LeafNavigator;
+        // The rules of a step are asked about the whole route that it is a part of, so the first step is allowed before that
+        host.Plan.Loading = segment =>
+        {
+            isHeld |= segment.Name == "Leased";
+            return null;
+        };
+        isHeld = shown != "Form/Physical";
+        var navigating = isMove
+            ? host.Root.NavigateToAsync(this, host.Root.ParseRoute(route)).AsTask()
+            : around.NavigateRouteAsync(this, route).AsTask();
+        Assert.IsFalse(navigating.IsCompleted, "Expected the navigation to wait for the rules.");
+        await LeavePhysicalAndReturnAsync(host);
+
+        rules.SetResult(true);
+        var response = await navigating.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation to be given up when the user left its page, also when the page is shown again.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected no page that the user did not ask for after the return.");
     }
 
     /// <summary>
