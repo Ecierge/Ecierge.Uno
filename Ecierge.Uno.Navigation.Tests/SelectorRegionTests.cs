@@ -1641,6 +1641,27 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
+    public async Task A_move_that_is_left_while_the_dialog_of_a_hidden_page_closes_must_leave_what_the_page_shows()
+    {
+        var (host, region) = await OpenHiddenReport(canClear: true);
+        using var _ = host;
+        await region.NavigateRouteAsync(this, "!Note");
+        var closing = new TaskCompletionSource();
+        ((FakeDialogNavigator)region.ChildNavigator!).Closing = closing.Task;
+        var moving = host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2")).AsTask();
+        var isWaiting = !moving.IsCompleted;
+        await host.Root.NavigateRouteAsync(this, "Login");
+
+        closing.SetResult();
+        var response = await moving;
+
+        Assert.IsTrue(isWaiting, "Expected the move to wait until the dialog is closed.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the move to be given up when the user has left.");
+        Assert.AreEqual(0, region.ClearCount, "Expected nothing to be emptied for a move that nobody waits for.");
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the page that the user went to.");
+    }
+
+    [TestMethod]
     public async Task A_move_to_another_value_of_a_page_that_the_selector_shows_again_must_show_the_pages_below_it_anew()
     {
         var (host, region) = await OpenHiddenReport(canClear: true);
@@ -2019,6 +2040,27 @@ public class SelectorRegionTests
         Assert.AreSequenceEqual(new[] { "Note" }, OpenDialogs(host), "Expected the dialog once.");
         Assert.AreEqual($"{newer}/!Note", host.Root.ActualRoute.ToPath(), "Expected the dialog that is open to be in the route.");
         Assert.AreEqual($"{newer}/!Note", host.Root.Journal.Current!.Path, "Expected the history to have it.");
+    }
+
+    [TestMethod]
+    [DataRow(1, DisplayName = "before the dialog is created")]
+    [DataRow(2, DisplayName = "right before the dialog is opened")]
+    public async Task A_dialog_that_the_rules_refuse_must_not_be_opened_over_a_page_that_is_shown_meanwhile(int heldAsk)
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var values = new List<object?>();
+        using var host = CreateHostWithHeldNote(heldAsk, rules.Task, values);
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1");
+        var opening = host.Root.NavigateRouteAsync(this, "!Note").AsTask();
+        await SelectorOf(host).NavigateRouteAsync(this, "Report/2");
+
+        rules.SetResult(false);
+        var response = await opening;
+
+        Assert.IsInstanceOfType<NavigationDeniedResponse>(response, "Expected the refusal to end the request.");
+        Assert.HasCount(heldAsk, values, "Expected the rules not to be asked again.");
+        Assert.IsEmpty(OpenDialogs(host), "Expected no dialog.");
+        Assert.AreEqual("Form/Report/2", host.Root.ActualRoute.ToPath(), "Expected the newer page to stay.");
     }
 
     [TestMethod]

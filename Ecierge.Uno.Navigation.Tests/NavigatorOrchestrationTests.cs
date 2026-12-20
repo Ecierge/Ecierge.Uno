@@ -32,6 +32,26 @@ public class NavigatorOrchestrationTests
     }
 
     [TestMethod]
+    public async Task A_region_that_a_page_attaches_while_a_newer_page_is_created_must_follow_its_own_page()
+    {
+        using var host = CreateHost();
+        host.Plan.ChildNavigatorType = _ => null;
+        await host.Root.NavigateRouteAsync(this, "A");
+        var creation = new TaskCompletionSource();
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == "X" ? creation.Task : null;
+        var newer = host.Root.NavigateRouteAsync(this, "X").AsTask();
+        host.Plan.ChildNavigatorType = _ => typeof(FakeNavigator);
+
+        var region = host.Root.AttachRegion();
+        var route = region.Route.ToPath();
+        creation.SetResult();
+        await newer;
+
+        Assert.AreEqual("A", route, "Expected the route of the page that the region is in.");
+        Assert.AreEqual("X", host.Root.ActualRoute.ToPath(), "Expected the newer page in the end.");
+    }
+
+    [TestMethod]
     public async Task A_denied_route_must_not_reach_the_navigator()
     {
         using var host = NavigationTestHost.Create(

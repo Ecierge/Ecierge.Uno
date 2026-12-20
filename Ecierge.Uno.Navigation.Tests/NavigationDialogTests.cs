@@ -147,6 +147,27 @@ public class NavigationDialogTests
     }
 
     [TestMethod]
+    public async Task A_dialog_that_is_closed_before_its_view_fails_to_load_must_not_be_opened_again()
+    {
+        using var host = NavigationTestHost.Create(RegisterPageWithDialogs);
+        await host.Root.NavigateRouteAsync(this, "Login");
+        var isClosed = false;
+        host.Plan.NeverLoads = segment =>
+        {
+            if (segment.Name != "Confirm") return false;
+            if (!isClosed) Dialog(host).CloseByUser();
+            isClosed = true;
+            return true;
+        };
+
+        await host.Root.NavigateRouteAsync(this, "!Confirm");
+
+        Assert.IsTrue(isClosed, "Expected the dialog to be open before.");
+        Assert.HasCount(1, host.Plan.Alive.OfType<FakeDialogNavigator>(), "Expected the dialog to be opened once.");
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the page below the dialog.");
+    }
+
+    [TestMethod]
     public async Task A_dialog_must_be_an_entry_of_the_history_by_default()
     {
         var (host, _) = await OpenMenuWithDialog(true);
@@ -296,6 +317,23 @@ public class NavigationDialogTests
         var change = Assert.ContainsSingle(changes, "Expected one announcement for both.");
         Assert.AreEqual("Login", change.Response!.Route.ToPath(), "Expected the page to be announced and not the dialog that is closed.");
         Assert.AreSame(host.Root.LeafNavigator, change.Navigator, "Expected the region that is the innermost one now.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_fails_after_a_newer_page_was_shown_must_leave_the_dialog_over_that_page()
+    {
+        using var host = NavigationTestHost.Create(RegisterPageWithDialogs);
+        var creation = new TaskCompletionSource();
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == "Other" ? creation.Task : null;
+        var failing = host.Root.NavigateRouteAsync(this, "Other").AsTask();
+        await host.Root.NavigateRouteAsync(this, "Login/!Confirm");
+        var dialog = Dialog(host);
+
+        creation.SetException(new InvalidOperationException("The page cannot be created"));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => failing);
+
+        Assert.IsTrue(dialog.IsOpen, "Expected the dialog of the newer page to stay on the screen.");
+        Assert.AreEqual("Login/!Confirm", host.Root.ActualRoute.ToPath(), "Expected the newer page with its dialog.");
     }
 
     [TestMethod]
@@ -843,9 +881,14 @@ public class NavigationDialogTests
     /// back until the test completes them. The page Other is a page that can replace Login.
     /// </summary>
     /// <param name="rules">What the rules of the dialog wait for.</param>
+    /// <param name="heldAsk">
+    /// The number of the ask that is held back: the first one comes before the dialog is created, the second one right
+    /// before it is opened.
+    /// </param>
     /// <returns>The host and the request of the dialog, which exists once Login is created.</returns>
-    private static (NavigationTestHost Host, Func<Task<NavigationResponse>> Asking) CreateHostWhereLoginAsksForWelcome(TaskCompletionSource<bool> rules)
+    private static (NavigationTestHost Host, Func<Task<NavigationResponse>> Asking) CreateHostWhereLoginAsksForWelcome(TaskCompletionSource<bool> rules, int heldAsk = 1)
     {
+        var asks = 0;
         var host = NavigationTestHost.Create(
             (views, _, routes) =>
             {
@@ -857,7 +900,7 @@ public class NavigationDialogTests
                 ]);
             },
             services => services.RemoveAll<IAuthorizationService>().AddSingleton<IAuthorizationService>(
-                new GatedAuthorizationService(asked => asked.ToPath() == "!Welcome" ? rules.Task : null)
+                new GatedAuthorizationService(asked => asked.ToPath() == "!Welcome" && ++asks == heldAsk ? rules.Task : null)
             )
         );
         Task<NavigationResponse>? asking = null;
@@ -883,6 +926,26 @@ public class NavigationDialogTests
 
         Assert.IsTrue(response.Success, "Expected the dialog to be opened.");
         Assert.AreEqual("Login/!Welcome", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page.");
+    }
+
+    [TestMethod]
+    [DataRow(1, DisplayName = "before the dialog is created")]
+    [DataRow(2, DisplayName = "right before the dialog is opened")]
+    public async Task A_page_must_be_the_shown_route_while_the_rules_of_a_dialog_that_it_asks_for_while_it_is_created_are_asked(int heldAsk)
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var (host, asking) = CreateHostWhereLoginAsksForWelcome(rules, heldAsk);
+        using var _ = host;
+        await host.Root.NavigateRouteAsync(this, "Other");
+        await host.Root.NavigateRouteAsync(this, "Login");
+
+        var shown = host.Root.ActualRoute.ToPath();
+        var isWaiting = !asking().IsCompleted;
+        rules.SetResult(true);
+        await asking();
+
+        Assert.IsTrue(isWaiting, "Expected the dialog to wait for the rules.");
+        Assert.AreEqual("Login", shown, "Expected the page that asks for the dialog, and not the one before it.");
     }
 
     [TestMethod]
@@ -930,8 +993,9 @@ public class NavigationDialogTests
     /// Creates a host whose page Report opens the dialog Edit while it is created, with rules that answer at once.
     /// </summary>
     /// <param name="before">The route that is shown before, or <see langword="null"/> for none.</param>
+    /// <param name="dialog">The route of the dialog, which has the page Name.</param>
     /// <returns>The host and the request of the dialog, which exists once Report is created.</returns>
-    private static async Task<(NavigationTestHost Host, Func<Task<NavigationResponse>> Opening)> CreateHostWhereReportOpensEdit(string? before)
+    private static async Task<(NavigationTestHost Host, Func<Task<NavigationResponse>> Opening)> CreateHostWhereReportOpensEdit(string? before, string dialog = "!Edit")
     {
         var host = NavigationTestHost.Create((views, _, routes) =>
         {
@@ -939,7 +1003,7 @@ public class NavigationDialogTests
             routes.Register((v, _) => [
                 new NameSegment("Other", v[typeof(PageView)]),
                 new NameSegment("Report", v[typeof(PageView)], new DataSegment("ReportId", null, true)),
-                new DialogSegment("Edit", v[typeof(PageView)])
+                new DialogSegment("Edit", v[typeof(PageView)], nested: [new NameSegment("Name", v[typeof(PageView)])])
             ]);
         });
         if (before is not null) await host.Root.NavigateRouteAsync(typeof(NavigationDialogTests), before);
@@ -947,7 +1011,7 @@ public class NavigationDialogTests
         // The view model of a page is created before the region records the page
         host.Plan.Hold = (navigator, request) =>
         {
-            if (request.NameSegment.Name == "Report") opening = navigator.NavigateDialogSegmentAsync(typeof(NavigationDialogTests), "Edit").AsTask();
+            if (request.NameSegment.Name == "Report") opening = navigator.NavigateRouteAsync(typeof(NavigationDialogTests), dialog).AsTask();
             return null;
         };
         return (host, () => opening!);
@@ -981,6 +1045,25 @@ public class NavigationDialogTests
 
         Assert.AreEqual("Report/2", host.Root.ActualRoute.ToPath(), "Expected the page below the dialog.");
         Assert.AreEqual("Report/2", host.Root.Journal.Current!.Path, "Expected the history to move back to the page.");
+    }
+
+    [TestMethod]
+    [DataRow(false, DisplayName = "before the page that opens the dialog is shown")]
+    [DataRow(true, DisplayName = "after the page that opens the dialog is shown")]
+    public async Task A_dialog_that_a_page_opens_while_it_is_created_must_show_the_page_inside_it(bool isLater)
+    {
+        var (host, opening) = await CreateHostWhereReportOpensEdit("Other", "!Edit/Name");
+        using var _ = host;
+        var creation = new TaskCompletionSource();
+        var opensDialog = host.Plan.Hold!;
+        host.Plan.Hold = (navigator, request) => isLater && request.NameSegment.Name == "Name" ? creation.Task : opensDialog(navigator, request);
+
+        var response = await host.Root.NavigateRouteAsync(this, "Report/2");
+        creation.SetResult();
+        var opened = await opening();
+
+        Assert.IsTrue(response.Success && opened.Success, "Expected the page, its dialog and the page in the dialog to be shown.");
+        Assert.AreEqual("Report/2/!Edit/Name", host.Root.ActualRoute.ToPath(), "Expected the page in the dialog over the page that opened it.");
     }
 
     [TestMethod]
