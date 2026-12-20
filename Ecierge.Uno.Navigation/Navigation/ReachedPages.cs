@@ -37,7 +37,7 @@ internal sealed class ReachedPages
     }
 
     private readonly NavigationAttempts.Attempt? creatingAttempt;
-    private Navigator? creating;
+    private readonly Navigator? creating;
 
     /// <summary>
     /// The pages, the innermost last. A step replaces the array, because a listener of the regions can read it on the
@@ -116,7 +116,8 @@ internal sealed class ReachedPages
 
     /// <summary>
     /// Takes the page that a step has shown, which is inside the ones that the navigation went on from before. The page
-    /// that was created is not asked after any more.
+    /// that was created is not one of them, as it was not shown when the navigation started, and it is still asked after:
+    /// a dialog that the navigation opened over it is closed with it.
     /// </summary>
     /// <param name="navigator">The navigator of the region that shows the page.</param>
     /// <param name="route">The route from the root to the page.</param>
@@ -124,7 +125,6 @@ internal sealed class ReachedPages
     public void MoveTo(Navigator navigator, Routing.Route route, long shownPage)
     {
         pages = pages.Add(new(navigator, route, shownPage));
-        creating = null;
     }
 
     /// <summary>
@@ -133,18 +133,24 @@ internal sealed class ReachedPages
     /// region that it had, and so is the page that another navigation shows in the region of the page that was created.
     /// It is <see langword="true"/> if there is no page to go on from.
     /// </summary>
-    public bool IsShown
-     => AreShown(pages) && (creatingAttempt is null || !(creating?.IsPageLost(creatingAttempt) ?? false));
+    public bool IsShown => AreShown(pages) && !IsCreatedPageLost;
+
+    /// <summary>
+    /// Gets a value that tells whether the region of the page that was created shows another page now, or will never show
+    /// that page.
+    /// </summary>
+    private bool IsCreatedPageLost => creatingAttempt is not null && (creating?.IsPageLost(creatingAttempt) ?? false);
 
     /// <summary>
     /// Tells whether the pages under a dialog that the navigation has opened are still shown, as <see cref="IsShown"/> does
     /// for all the pages. They are when the user has closed the dialog, and are not when a newer navigation has closed it to
-    /// replace one of them.
+    /// replace one of them. The page that was created and that the dialog opened over is one of them too, although the
+    /// navigation did not reach it.
     /// </summary>
     /// <param name="dialog">The navigator of the dialog.</param>
     /// <returns><see langword="true"/> if the pages that the navigation reached before the dialog are still shown.</returns>
     public bool IsShownUnder(Navigator dialog)
-     => AreShown([.. pages.TakeWhile(page => !ReferenceEquals(page.Region, dialog))]);
+     => AreShown([.. pages.TakeWhile(page => !ReferenceEquals(page.Region, dialog))]) && !IsCreatedPageLost;
 
     private bool AreShown(ImmutableArray<Page> reached)
      => reached.All(page => page.IsThere) && (!IsStartedOnScreen || reached.IsEmpty || reached[^1].Region.IsOnScreen);
