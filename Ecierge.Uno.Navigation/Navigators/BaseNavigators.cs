@@ -1,6 +1,7 @@
 namespace Ecierge.Uno.Navigation.Navigators;
 
 using System;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -52,6 +53,12 @@ public abstract class FactoryNavigator<TTarget> : Navigator<TTarget>
     public FactoryNavigator(IServiceProvider serviceProvider) : base(serviceProvider) { }
 
     /// <summary>
+    /// The cleanup of every view that was created with a view model that has to be disposed, and has not been
+    /// unloaded or released yet. A view that is not kept by anything else is not kept by this either.
+    /// </summary>
+    private readonly ConditionalWeakTable<FrameworkElement, Action> viewCleanups = new();
+
+    /// <summary>
     /// Takes the view out of the region, so that the region is empty. A navigation takes out a view that was not loaded
     /// in time, and what it recorded for the view stays as long as the view is there: the navigator tells whether the
     /// view is gone.
@@ -78,19 +85,36 @@ public abstract class FactoryNavigator<TTarget> : Navigator<TTarget>
             {
                 var viewModel = result.Result;
                 view.DataContext = viewModel;
-                view.Unloaded += (_, _) =>
+                if (viewModel is IDisposable disposable)
                 {
-                    if (viewModel is IDisposable disposable)
+                    // Runs once, whichever comes first: the unloading of the view, or its release by the navigator
+                    void Cleanup()
                     {
+                        view.Unloaded -= Unloaded;
+                        viewCleanups.Remove(view);
                         view.DataContext = null;
                         disposable.Dispose();
                     }
-                };
+                    void Unloaded(object sender, RoutedEventArgs e) => Cleanup();
+                    view.Unloaded += Unloaded;
+                    viewCleanups.Add(view, Cleanup);
+                }
                 return new NavigationResult(result.Request ?? request, view);
             }
             else return result;
         }
         return new NavigationResult(request, view);
+    }
+
+    /// <summary>
+    /// Releases a view that the navigator has taken out of its region, and disposes its view model, if the view was
+    /// never loaded. Such a view raises no <c>Unloaded</c>, which is what releases a view that was loaded. A navigator
+    /// that overrides <see cref="Navigator.TryClearContent"/> calls it with the view that it removes.
+    /// </summary>
+    /// <param name="view">The view that was taken out, or <see langword="null"/> if the region showed none.</param>
+    protected void ReleaseNeverLoadedView(FrameworkElement? view)
+    {
+        if (view is { IsLoaded: false } && viewCleanups.TryGetValue(view, out var cleanup)) cleanup();
     }
 
     /// <summary>
