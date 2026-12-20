@@ -30,7 +30,13 @@ public sealed class NavigationScope : IServiceScope, IAsyncDisposable
     private static readonly Type RegionType = typeof(Regions.NavigationRegion);
     private static readonly Type JournalType = typeof(NavigationJournal);
 
+    /// <summary>
+    /// How long a scope that is disposed waits before it disposes its services.
+    /// </summary>
+    private static readonly TimeSpan DisposeDelay = TimeSpan.FromSeconds(30);
+
     private readonly IServiceScope serviceScope;
+    private readonly TimeProvider time;
     private int _disposed;
 
     internal NameSegment Segment { get; }
@@ -95,6 +101,9 @@ public sealed class NavigationScope : IServiceScope, IAsyncDisposable
         Segment = segment ?? throw new ArgumentNullException(nameof(segment));
 
         var serviceProvider = this.ServiceProvider;
+
+        // Read now, while the services are alive: the scope is disposed later, maybe after the application has shut them down
+        time = serviceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
         serviceProvider.SetScopedInstance(NavigationScopeType, this);
         serviceProvider.SetScopedInstance(IServiceScopeType, this);
         serviceProvider.SetScopedInstance(NameSegmentType, segment);
@@ -208,11 +217,16 @@ public sealed class NavigationScope : IServiceScope, IAsyncDisposable
     /// <inheritdoc/>
     public void Dispose() => _ = DisposeAsync();
 
-    /// <inheritdoc/>
+    /// <summary>
+    /// Disposes the services of the scope after 30 seconds. The time is that of the <see cref="TimeProvider"/> of the
+    /// services of the application, or the system time if the application has none, so a test can let it pass. A scope
+    /// that was disposed already does nothing.
+    /// </summary>
+    /// <returns>A task that completes when the services are disposed.</returns>
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
-        await Task.Delay(TimeSpan.FromSeconds(30));
+        await Task.Delay(DisposeDelay, time);
         serviceScope.Dispose();
     }
 

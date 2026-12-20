@@ -108,6 +108,44 @@ public class NavigationDialogTests
         Assert.IsTrue(Dialog(host).IsOpen, "Expected the dialog to be shown again.");
     }
 
+    private sealed class ScopedProbe : IDisposable
+    {
+        public bool IsDisposed { get; private set; }
+
+        public void Dispose() => IsDisposed = true;
+    }
+
+    private sealed class ProbeModel(ScopedProbe probe)
+    {
+        public ScopedProbe Probe { get; } = probe;
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_was_not_loaded_must_dispose_the_services_of_its_scope()
+    {
+        var time = new FakeTimeProvider();
+        using var host = NavigationTestHost.Create(
+            (views, _, routes) =>
+            {
+                views.Register(new ViewMap<PageView, ProbeModel>());
+                routes.Register((v, _) => [new NameSegment("Login", v[typeof(PageView)], nested: [new DialogSegment("Edit", v[typeof(PageView)])])]);
+            },
+            services => services.AddScoped<ScopedProbe>().AddSingleton<TimeProvider>(time));
+        await host.Root.NavigateRouteAsync(this, "Login");
+        host.Plan.NeverLoads = segment => segment.Name == "Edit";
+
+        var response = await host.Root.NavigateRouteAsync(this, "Login/!Edit");
+        var dialog = host.Plan.Alive.OfType<FakeDialogNavigator>().Single();
+        var model = dialog.ViewModel as ProbeModel;
+        // A scope waits a while before it disposes its services
+        time.Advance(TimeSpan.FromSeconds(30));
+
+        Assert.IsFalse(response.Success, "Expected the dialog that was not loaded to fail.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog that was not loaded to be closed.");
+        Assert.IsNotNull(model, "Expected the view model of the dialog.");
+        Assert.IsTrue(model.Probe.IsDisposed, "Expected the services of the dialog to be disposed: its view was never loaded, so no unloading of the view disposes them.");
+    }
+
     [TestMethod]
     public async Task A_dialog_must_be_an_entry_of_the_history_by_default()
     {
