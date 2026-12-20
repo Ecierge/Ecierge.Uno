@@ -27,15 +27,14 @@ using global::Uno.UI.RuntimeTests;
 public sealed class ContentControlNavigatorTests
 {
     [TestMethod]
-    public async Task Going_back_while_a_page_waits_to_be_named_on_the_control_must_keep_the_route_and_the_name_of_the_page_of_the_move()
+    public async Task Going_back_while_a_page_waits_to_be_shown_must_keep_the_route_and_the_name_of_the_page_of_the_move()
     {
         var (root, navigator, dispatcher) = await CreateRootAsync();
         await navigator.NavigateRouteAsync(this, "PageContentControl/a");
         await navigator.NavigateRouteAsync(this, "PageContentControl/b");
         var queue = new TaskCompletionSource();
-        // The page waits for the thread of the user interface to be named, as when its navigation goes on on another
-        // thread
-        dispatcher.HoldNextAction = queue.Task;
+        // The page waits for the thread of the user interface, as when its navigation was started on another thread
+        dispatcher.HoldNextPage = queue.Task;
         var pending = navigator.NavigateRouteAsync(this, "Second/c").AsTask();
 
         var back = await navigator.GoBackAsync(this);
@@ -50,20 +49,21 @@ public sealed class ContentControlNavigatorTests
     }
 
     [TestMethod]
-    public async Task A_page_that_waits_to_be_named_on_the_control_must_not_name_the_page_that_replaced_it()
+    public async Task A_page_that_waits_to_be_shown_must_not_replace_the_page_of_a_newer_navigation()
     {
         var (root, navigator, dispatcher) = await CreateRootAsync();
         await navigator.NavigateRouteAsync(this, "PageContentControl/a");
         var queue = new TaskCompletionSource();
-        dispatcher.HoldNextAction = queue.Task;
-        var replaced = navigator.NavigateRouteAsync(this, "Second/c").AsTask();
+        // The older navigation waits for the thread of the user interface, as when it was started on another thread
+        dispatcher.HoldNextPage = queue.Task;
+        var older = navigator.NavigateRouteAsync(this, "Second/c").AsTask();
 
         var shown = await navigator.NavigateRouteAsync(this, "PageContentControl/b");
         queue.SetResult();
-        var response = await replaced;
+        var response = await older;
 
         Assert.IsTrue(shown.Success, "Expected the newer page to be shown.");
-        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation whose page was replaced to be given up.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the older navigation to be given up.");
         Assert.IsInstanceOfType<PageContentControlPage>(root.Content, "Expected the newer page to stay.");
         Assert.AreEqual("PageContentControl/b", navigator.ActualRoute.ToPath(), "Expected the route of the page that is shown.");
         Assert.AreEqual("PageContentControl", root.GetNestedSegmentName(), "Expected the name of the segment of the page that is shown.");
@@ -226,8 +226,8 @@ public sealed class ContentControlNavigatorTests
     private sealed record TestRoot(ContentControl Control, Navigator Navigator, HeldNavigationDispatcher Dispatcher);
 
     /// <summary>
-    /// Creates a root region in a content control, with the routes of the sample app and a dispatcher that can hold an
-    /// action back.
+    /// Creates a root region in a content control, with the routes of the sample app and a dispatcher that can hold a
+    /// page back.
     /// </summary>
     private static async Task<TestRoot> CreateRootAsync()
     {
@@ -248,56 +248,38 @@ public sealed class ContentControlNavigatorTests
     }
 
     /// <summary>
-    /// The dispatcher of the window, which can make the next action wait, like work that waits in the queue while the
-    /// thread of the user interface does something else.
+    /// The dispatcher of the window, which can make the work that shows the next page wait, like work that waits in the
+    /// queue while the thread of the user interface does something else.
     /// </summary>
     private sealed class HeldNavigationDispatcher(INavigationDispatcher inner) : INavigationDispatcher
     {
         /// <summary>
-        /// Gets or sets a task that the next action waits for.
+        /// Gets or sets a task that the work that shows the next page waits for.
         /// </summary>
-        public Task? HoldNextAction { get; set; }
+        public Task? HoldNextPage { get; set; }
 
         public bool HasThreadAccess => inner.HasThreadAccess;
 
         public bool TryEnqueue(DispatcherQueuePriority priority, Action action) => inner.TryEnqueue(priority, action);
 
         public ValueTask EnqueueAsync(Action action, DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
-         => TakeHold() is { } hold
-            ? new(RunAfter(hold, () => inner.EnqueueAsync(action, priority)))
-            : inner.EnqueueAsync(action, priority);
+         => inner.EnqueueAsync(action, priority);
 
         public ValueTask<T> EnqueueAsync<T>(Func<T> function, DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
-         => TakeHold() is { } hold
-            ? new(RunAfter(hold, () => inner.EnqueueAsync(function, priority)))
-            : inner.EnqueueAsync(function, priority);
+         => inner.EnqueueAsync(function, priority);
 
         public ValueTask EnqueueAsync(Func<ValueTask> function, DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
          => inner.EnqueueAsync(function, priority);
 
-        public ValueTask<T> EnqueueAsync<T>(
+        public async ValueTask<T> EnqueueAsync<T>(
             Func<ValueTask<T>> function,
             DispatcherQueuePriority priority = DispatcherQueuePriority.Normal
         )
-         => inner.EnqueueAsync(function, priority);
-
-        private Task? TakeHold()
         {
-            var hold = HoldNextAction;
-            HoldNextAction = null;
-            return hold;
-        }
-
-        private static async Task RunAfter(Task hold, Func<ValueTask> action)
-        {
-            await hold;
-            await action();
-        }
-
-        private static async Task<T> RunAfter<T>(Task hold, Func<ValueTask<T>> function)
-        {
-            await hold;
-            return await function();
+            var hold = HoldNextPage;
+            HoldNextPage = null;
+            if (hold is not null) await hold;
+            return await inner.EnqueueAsync(function, priority);
         }
     }
 }

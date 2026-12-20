@@ -717,11 +717,14 @@ public static class NavigatorExtensions
                 return Failed(FromRoot(route.TrimTill(segment)), result.Errors, denied: result.IsDenied);
             }
 
+            // Nobody waited for the page any more when it was created, so the region shows something newer
+            if (result.ShownPage is not { } shownPage) return Left() ?? Superseded();
+
             // Child navigator is created after UI is created and attached to a visual tree
             shown ??= currentNavigator.Route;
             // The region gave the page its number when it recorded it, which a newer navigation that shows the page again
             // at the same route changes. A page that was shown already, as the item of a selector, keeps its number
-            reached.MoveTo(currentNavigator, shown, result.ShownPage);
+            reached.MoveTo(currentNavigator, shown, shownPage);
             await currentNavigator.WaitForVisualTreeAsync();
             if (i + 1 >= navigatableSegments.Length || navigatableSegments[i + 1] is DialogSegmentInstance)
             {

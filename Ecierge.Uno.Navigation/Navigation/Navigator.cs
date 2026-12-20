@@ -323,11 +323,11 @@ public abstract class Navigator
     /// <returns>The route from the root to the page.</returns>
     /// <exception cref="InvalidOperationException">The segment of the request is not nested in the segment of the region around.</exception>
     /// <exception cref="NotSupportedException">The request is of a kind that the navigator does not know.</exception>
-    internal Routing.Route RouteOf(NavigationRequest request)
+    internal Routing.Route RouteOf(NavigationRequest request) => RouteOf(request, Parent?.Route);
+
+    private static Routing.Route RouteOf(NavigationRequest request, Routing.Route? around)
     {
-        var parentRoute =
-            Parent?.Route
-            ?? new Routing.Route(request.Route.Data);
+        var parentRoute = around ?? new Routing.Route(request.Route.Data);
 
         Routing.Route route;
         switch (request)
@@ -394,20 +394,81 @@ public abstract class Navigator
         if (request is DialogSegmentNavigationRequest dialogRequest && !dialogRequest.Handle)
             return await NavigateDialogAsync(dialogRequest);
 
-        // A dialog that is open must not stay over a page that is replaced
-        if (DialogsBelow() is { Count: > 0 } dialogs)
+        // A navigation can be started on another thread, and then it waits for the thread of the user interface here
+        var startedBefore = attempts.Started;
+        var result = await Dispatcher.EnqueueAsync(() => ShowPageAsync(request, startedBefore));
+        if (result.ShownPage is not { } shown) return result;
+
+        // A move, or another navigation that replaced the view before it was loaded, leaves nothing to wait for: a view
+        // that was taken out never loads, with the page around its region or alone
+        var reasonsToLeave = new List<CancellationToken> { request.Superseded, result.PageRemoved };
+        for (var region = this; region is not null; region = region.Parent) reasonsToLeave.Add(region.pageAroundRemoved);
+        using var left = CancellationTokenSource.CreateLinkedTokenSource([.. reasonsToLeave]);
+        try
         {
-            // Whether the page stays can be read from the control, so it is asked on the thread of the user interface. A
-            // later move in the history can have given this navigation up while it waited for that thread, and the move
-            // may keep the dialog
-            var asked = request;
-            var reason = await Dispatcher.EnqueueAsync(() => asked.Superseded.IsCancellationRequested || KeepsContent(asked)
-                ? new ValueTask<string?>((string?)null)
-                : CloseDialogsAsync(dialogs));
-            if (reason is not null) return new NavigationResult(reason);
-            if (request.Superseded.IsCancellationRequested) return SupersededResult();
+            // The view is a control, which is read on the thread of the user interface only
+            await Dispatcher.EnqueueAsync(() => WaitForVisualTree(left.Token));
+        }
+        catch (OperationCanceledException) when (left.IsCancellationRequested)
+        {
+            return SupersededResult();
+        }
+        catch (TimeoutException ex)
+        {
+            // The view was not loaded, so the regions inside it do not exist and this region would show the rest of
+            // the route in its place. The step is forgotten, so that the next navigation shows it again, also a
+            // repeat of this one; a newer navigation that has taken the region over keeps what it shows. A region
+            // that cannot take the view out shows it still, so it keeps the step
+            attempts.Withdraw(
+                shown,
+                () =>
+                {
+                    if (!TryClearContent()) return false;
+
+                    ForgetShownStep();
+                    return true;
+                }
+            );
+            await TakeBackUnloadedPageAsync();
+            // Asked after the wait for the thread, during which a newer navigation can show its page
+            return new NavigationResult(ex.Message) { IsReplaced = attempts.IsReplaced(shown) };
         }
 
+        attempts.Loaded(shown);
+        return result;
+    }
+
+    private static NavigationResult SupersededResult() => new("The navigation was superseded") { IsReplaced = true };
+
+    /// <summary>
+    /// Shows the page of the request and records it. This is one work of the thread of the user interface: the route of
+    /// the region, the name of the segment on the control and the region inside the page change with what is on the
+    /// screen, and another navigation or the user comes before all of it or after it.
+    /// </summary>
+    /// <param name="request">The request to navigate.</param>
+    /// <param name="startedBefore">
+    /// The value of <see cref="NavigationAttempts.Started"/> before the navigation waited for the thread.
+    /// </param>
+    /// <returns>
+    /// The result of the navigation. It has no <see cref="NavigationResult.ShownPage"/> if the region has recorded
+    /// nothing.
+    /// </returns>
+    private async ValueTask<NavigationResult> ShowPageAsync(NavigationRequest request, long startedBefore)
+    {
+        // Asked again on the thread of the user interface, which the navigation may have waited for. A newer navigation can
+        // have taken the region over meanwhile
+        if (request.IsGivenUp || attempts.IsOvertakenSince(startedBefore)) return SupersededResult();
+
+        // A dialog that is open must not stay over a page that is replaced
+        if (DialogsBelow() is { Count: > 0 } dialogs && !KeepsContent(request))
+        {
+            if (await CloseDialogsAsync(dialogs) is { } reason) return new NavigationResult(reason);
+            // A dialog can take a while to close, and the user can go on meanwhile
+            if (request.IsGivenUp || attempts.IsOvertakenSince(startedBefore)) return SupersededResult();
+        }
+
+        // The page is created for the pages that are around it now, which can change until it is shown
+        var around = Parent?.Route;
         var oldChildNavigator = ChildNavigator;
         var oldRequestedRoute = RequestedRoute;
         // When the same level navigation happened, the child navigator should be null
@@ -430,148 +491,57 @@ public abstract class Navigator
         );
 
         NavigationResult result;
-        NavigationAttempts.Attempt page;
+        attempts.Open(attempt);
         try
         {
-            var queued = request;
-            (result, page) = await Dispatcher.EnqueueAsync(() => ShowPageAsync(queued, attempt));
+            result = await NavigateCoreAsync(request);
         }
         catch
         {
             // The navigator keeps the state that it had, so the next navigation does not start from a half done one
             attempts.Abandon(attempt)?.Invoke();
-            await TakeBackUnloadedPageAsync();
+            attempts.TakeWithdrawal()?.Invoke();
             throw;
-        }
-
-        // A page that is shown already changes nothing, so what was prepared for it is put back
-        if (result.IsSkipped && attempts.Abandon(attempt) is { } undo)
-        {
-            undo();
-            oldChildNavigator?.Route.ApplyScopedInstanceServices(ServiceProvider);
-        }
-        if (result.Success)
-        {
-            // A navigation whose page the region does not have any more records nothing in the region
-            if (!result.IsSkipped && !attempts.End(attempt)) return SupersededResult();
-
-            // The page that the region records now, which a newer navigation may replace while the view loads. The caller
-            // goes on from this page, so it gets the number of the page, not the one that the region has by then. A dialog
-            // that the page asked for while it was created is given up once the region records another page
-            var shown = attempts.Record(attempt);
-            result = result with { ShownPage = shown };
-
-            // If it is data requests save new request with data load task
-            request = result.Request;
-            // The route, the name of the segment on the control and the region inside a new page change together, on the
-            // thread of the user interface. Another navigation can show its page while this waits for the thread, so what the
-            // region shows is asked again there. A control is written on through the dispatcher, which runs the action at once
-            // on its own thread
-            var recorded = request;
-            var isNewPage = !result.IsSkipped;
-            var isRecorded = Target is null && Dispatcher.HasThreadAccess
-                ? TryRecordShown(recorded, attempt, isNewPage)
-                : await Dispatcher.EnqueueAsync(() => TryRecordShown(recorded, attempt, isNewPage));
-            if (!isRecorded) return SupersededResult();
-
-            ShownPageChanged?.Invoke(this, EventArgs.Empty);
-
-            // A move, or another navigation that replaced the view before it was loaded, leaves nothing to wait for: a view
-            // that was taken out never loads, with the page around its region or alone
-            var reasonsToLeave = new List<CancellationToken> { request.Superseded, page.Removed.Token };
-            for (var region = this; region is not null; region = region.Parent) reasonsToLeave.Add(region.pageAroundRemoved);
-            using var left = CancellationTokenSource.CreateLinkedTokenSource([.. reasonsToLeave]);
-            try
-            {
-                // The view is a control, which is read on the thread of the user interface only
-                await Dispatcher.EnqueueAsync(() => WaitForVisualTree(left.Token));
-            }
-            catch (OperationCanceledException) when (left.IsCancellationRequested)
-            {
-                return SupersededResult();
-            }
-            catch (TimeoutException ex)
-            {
-                // The view was not loaded, so the regions inside it do not exist and this region would show the rest of
-                // the route in its place. The step is forgotten, so that the next navigation shows it again, also a
-                // repeat of this one; a newer navigation that has taken the region over keeps what it shows. A region
-                // that cannot take the view out shows it still, so it keeps the step
-                attempts.Withdraw(
-                    shown,
-                    () =>
-                    {
-                        if (!TryClearContent()) return false;
-
-                        ForgetShownStep();
-                        return true;
-                    }
-                );
-                await TakeBackUnloadedPageAsync();
-                // Asked after the wait for the thread, during which a newer navigation can show its page
-                return new NavigationResult(ex.Message) { IsReplaced = attempts.IsReplaced(shown) };
-            }
-
-            attempts.Loaded(shown);
-        }
-        else
-        {
-            attempts.Abandon(attempt)?.Invoke();
-            await TakeBackUnloadedPageAsync();
-        }
-        return result;
-    }
-
-    private static NavigationResult SupersededResult() => new("The navigation was superseded") { IsReplaced = true };
-
-    /// <summary>
-    /// Creates the page of the request on the thread of the user interface, unless the navigation was given up or a newer
-    /// one has taken the region over while this one waited for that thread.
-    /// </summary>
-    /// <param name="request">The request to navigate.</param>
-    /// <param name="attempt">The navigation of the request in this region.</param>
-    /// <returns>The result, and the navigation whose page the region shows then.</returns>
-    private async ValueTask<(NavigationResult Result, NavigationAttempts.Attempt Page)> ShowPageAsync(
-        NavigationRequest request,
-        NavigationAttempts.Attempt attempt
-    )
-    {
-        // Asked again on the thread of the user interface, which the creation of the page may have waited for
-        if (request.IsGivenUp || attempts.IsOvertaken(attempt)) return (SupersededResult(), attempts.Page);
-
-        NavigationResult result;
-        attempts.Open(attempt);
-        try
-        {
-            result = await NavigateCoreAsync(request);
         }
         finally
         {
             attempts.Close(attempt);
         }
 
-        if (!result.Success) return (result, attempts.Page);
+        if (!result.Success)
+        {
+            attempts.Abandon(attempt)?.Invoke();
+            attempts.TakeWithdrawal()?.Invoke();
+            return result;
+        }
 
-        // Another navigation can show a page here, or find this one shown, before this one goes on on its own thread, so
-        // the order of the pages and the number of the page are taken now
-        attempts.Show(attempt, result.Request);
         if (result.IsSkipped)
         {
-            // The content that is shown stays
-            attempts.Record(attempt);
-            return (result, attempts.Page);
-        }
+            // A page that is shown already changes nothing, so what was prepared for it is put back
+            if (attempts.Abandon(attempt) is { } undo)
+            {
+                undo();
+                oldChildNavigator?.Route.ApplyScopedInstanceServices(ServiceProvider);
+            }
 
-        // A navigation that was left while its page was created, and after which a newer one has shown a page, records
-        // nothing in the region
-        if (!attempts.Succeed(attempt, isLeft: request.Superseded.IsCancellationRequested, RemovesPage))
+            // The page does not get the value of a navigation that nobody waits for any more
+            if (request.IsGivenUp) return result;
+        }
+        else
         {
-            attempts.End(attempt);
-            return (SupersededResult(), attempts.Page);
+            if (!attempts.Succeed(attempt, isLeft: request.IsGivenUp, RemovesPage)) return result;
+
+            Content = result.Result;
+            IsRestored = false;
         }
 
-        Content = result.Result;
-        IsRestored = false;
-        return (result, attempt);
+        Target?.SetNestedSegmentName(result.Request.NameSegment.Name);
+        // The request of the result has the task that loads the data of the page
+        Route = RouteOf(result.Request, around);
+        OnPageRecorded();
+        if (!result.IsSkipped) FindChildNavigator(result.Request.NameSegment);
+        ShownPageChanged?.Invoke(this, EventArgs.Empty);
+        return result with { ShownPage = attempts.Record(attempt), PageRemoved = attempts.Page.Removed.Token };
     }
 
     /// <summary>
@@ -618,36 +588,6 @@ public abstract class Navigator
         }
 
         return null;
-    }
-
-    /// <summary>
-    /// Sets the route and the name of the segment on the control together, to the page of the request, and takes the
-    /// region inside a new page, unless another navigation has shown its page in the region since, or the region was
-    /// emptied. A page that was found shown again meanwhile for another value gets the route of the newer request, and only
-    /// the navigation that showed the page records it.
-    /// </summary>
-    /// <param name="request">The request whose page was shown.</param>
-    /// <param name="attempt">The navigation of the request in this region.</param>
-    /// <param name="isNewPage">Whether the navigation showed the page, rather than found it shown already.</param>
-    /// <returns>
-    /// <see langword="false"/> if the region shows something else, whose route and region it keeps, or none.
-    /// </returns>
-    private bool TryRecordShown(NavigationRequest request, NavigationAttempts.Attempt attempt, bool isNewPage)
-    {
-        if (attempts.IsPageLost(attempt)) return false;
-
-        var route = RouteOf(request);
-        if (attempts.ShownAfter(attempt) is { } later && RouteOf(later) is var newer && !newer.IsSameLocationAs(route))
-        {
-            if (!isNewPage) return false;
-            route = newer;
-        }
-
-        Target?.SetNestedSegmentName(request.NameSegment.Name);
-        Route = route;
-        OnPageRecorded();
-        if (isNewPage) FindChildNavigator(request.NameSegment);
-        return true;
     }
 
     /// <summary>
