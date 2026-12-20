@@ -168,10 +168,8 @@ internal sealed class RouteNavigation
     private static Routing.Route ReadPage(Navigator leaf)
     {
         var page = leaf.Route.WithoutDialog();
-        var dialog = leaf;
-        while (dialog is not null && dialog is not IDialogNavigator) dialog = dialog.Parent;
         // The page can have changed below the dialog, and then the route of the dialog tells which page it is over
-        return dialog?.Parent?.Route is { } below && below.IsSameLocationAs(page) ? below : page;
+        return ShownRoute.DialogOf(leaf)?.Parent?.Route is { } below && below.IsSameLocationAs(page) ? below : page;
     }
 
     /// <summary>
@@ -203,7 +201,29 @@ internal sealed class RouteNavigation
 /// The route up to the page, with the handles of the page: <paramref name="Route"/> without the open dialog.
 /// </param>
 /// <param name="Leaf">The navigator of the innermost region at that time.</param>
-internal readonly record struct ShownRoute(Routing.Route Route, Routing.Route Page, Navigator Leaf);
+internal readonly record struct ShownRoute(Routing.Route Route, Routing.Route Page, Navigator Leaf)
+{
+    /// <summary>
+    /// Gets the navigator of the dialog that a region is in, which is the region itself when it is that of the dialog.
+    /// </summary>
+    /// <param name="region">The navigator of the region.</param>
+    /// <returns>The navigator, or <see langword="null"/> if the region is not in a dialog.</returns>
+    public static Navigator? DialogOf(Navigator region)
+    {
+        var current = region;
+        while (current is not (null or IDialogNavigator)) current = current.Parent;
+        return current;
+    }
+
+    /// <summary>
+    /// Gets what is left of it when the dialog was closed since: the page below the dialog.
+    /// </summary>
+    /// <returns>The same when the dialog is still open or none was.</returns>
+    public ShownRoute WithoutClosedDialog()
+     => DialogOf(Leaf) is { Parent: { } below } dialog && !ReferenceEquals(below.ChildNavigator, dialog)
+        ? new(Page, Page, below)
+        : this;
+}
 
 /// <summary>
 /// Counts the navigations of every window that overlap. When the last one of them ends, it updates the history of the
@@ -491,8 +511,9 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
             // A page that was shown meanwhile is not lost when the one that ends last failed
             if (!response.Success && overlap.Success is { } success)
             {
-                response = success.Response;
-                shown = success.Shown;
+                // The one that failed can have closed the dialog that was opened meanwhile
+                shown = success.Shown.WithoutClosedDialog();
+                response = ReferenceEquals(shown.Leaf, success.Shown.Leaf) ? success.Response : success.Response with { Route = shown.Route };
                 if (overlap.HasDecisionFailed) historyMode = success.HistoryMode;
             }
 

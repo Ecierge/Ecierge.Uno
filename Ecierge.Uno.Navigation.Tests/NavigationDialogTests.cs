@@ -269,6 +269,36 @@ public class NavigationDialogTests
     }
 
     [TestMethod]
+    [DataRow(true, DisplayName = "over the page that was shown")]
+    [DataRow(false, DisplayName = "together with its page")]
+    public async Task A_route_that_fails_after_it_closed_a_dialog_that_was_opened_meanwhile_must_not_record_the_dialog(bool isPageShown)
+    {
+        var rules = new TaskCompletionSource<bool>();
+        using var host = NavigationTestHost.Create(
+            RegisterPageWithDialogs,
+            services => services.RemoveAll<IAuthorizationService>().AddSingleton<IAuthorizationService>(
+                new GatedAuthorizationService(route => route.ToPath() == "Other" ? rules.Task : null)));
+        host.Plan.Intercept = (_, request) => request.NameSegment.Name == "Other" ? new NavigationResult("The page cannot be created") : null;
+        if (isPageShown) await host.Root.NavigateRouteAsync(this, "Login");
+        var changes = new List<RouteChangedEventArgs>();
+        host.Services.GetRequiredService<IRouteNotifier>().RouteChanged += (_, e) => changes.Add(e);
+        var leaving = host.Root.NavigateRouteAsync(this, "Other").AsTask();
+        var opened = await host.Root.NavigateRouteAsync(this, isPageShown ? "!Confirm" : "Login/!Confirm");
+        var dialog = Dialog(host);
+
+        rules.SetResult(true);
+        var response = await leaving;
+
+        Assert.IsTrue(opened.Success, "Expected the dialog to open while the route waits for the rules.");
+        Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the page not to be created.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog to be closed, as its page was to be replaced.");
+        Assert.AreSequenceEqual(new[] { "Login" }, Paths(host), "Expected the page that is shown in the history, without the dialog that is closed.");
+        var change = Assert.ContainsSingle(changes, "Expected one announcement for both.");
+        Assert.AreEqual("Login", change.Response!.Route.ToPath(), "Expected the page to be announced and not the dialog that is closed.");
+        Assert.AreSame(host.Root.LeafNavigator, change.Navigator, "Expected the region that is the innermost one now.");
+    }
+
+    [TestMethod]
     public async Task A_route_must_not_replace_the_page_below_a_dialog_that_refuses_to_close()
     {
         var (host, layout) = await OpenMenuWithDialog(true);
