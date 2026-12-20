@@ -135,7 +135,7 @@ public static class NavigatorExtensions
     {
         route = null;
         error = null;
-        var above = navigator.Parent?.Route;
+        var above = navigator.RouteAround;
         var data = (above?.Data ?? NavigationData.Empty).Union(navigationData);
         var instances = new List<RouteSegmentInstance>(tokens.Count + 2);
 
@@ -424,7 +424,7 @@ public static class NavigatorExtensions
         var isDialogRequested = route.Segments is [{ IsDialog: true }, ..];
         var reached = isDialogRequested && !navigator.IsNavigating
             ? new ReachedPages(navigator, navigator.IsOnScreen)
-            : new ReachedPages(navigator.Parent, navigator.IsOnScreen, creating: isDialogRequested ? navigator : null);
+            : ReachedPages.Around(navigator, creating: isDialogRequested ? navigator : null);
         return await navigator.RunAsNavigationAsync(
             historyMode,
             mode,
@@ -439,15 +439,15 @@ public static class NavigatorExtensions
         // declared on a segment above the last of them, so it is not joined to them as a nested segment is
         if (route.Segments is [{ IsDialog: true }, ..])
         {
-            var pages = navigator.RootNavigator.ActualRoute.WithoutDialog();
+            var pages = navigator.ActualRoute.WithoutDialog();
             return new(pages.Segments.AddRange(route.Segments), pages.Data.Union(route.Data)) { Given = route.Given };
         }
 
-        if (navigator.Parent is not { } parent) return route;
+        if (navigator.RouteAround is not { } around) return route;
         try
         {
             // The retry goes to this route, so it keeps what the caller gave
-            return parent.Route.Join(route).WithGivenBelow(parent.Route, route.Given);
+            return around.Join(route).WithGivenBelow(around, route.Given);
         }
         catch (InvalidOperationException)
         {
@@ -531,9 +531,10 @@ public static class NavigatorExtensions
     )
     {
         // What the routes above hold is shared with this route: the handle of a building is the same for all its pages
-        var above = navigator.Parent?.Route.Data ?? NavigationData.Empty;
+        var around = navigator.RouteAround;
+        var above = around?.Data ?? NavigationData.Empty;
         route = route with { Data = above.Union(route.Data) };
-        var segmentsAbove = navigator.Parent?.Route.Segments ?? ImmutableArray<RouteSegmentInstance>.Empty;
+        var segmentsAbove = around?.Segments ?? ImmutableArray<RouteSegmentInstance>.Empty;
         route = route.WithEntityHandles(navigator.ServiceProvider, segmentsAbove);
 
         var requested = RequestedRouteFromRoot(navigator, route);
@@ -1536,7 +1537,7 @@ public static class NavigatorExtensions
         var shown = RequestedRouteFromRoot(selector, item);
         // The selection goes on from the page around the selector, and the default pages from the page of the item. A
         // selection that is made in a page that is hidden or covered by a dialog goes on there, as a route does
-        var reached = new ReachedPages(selector.Parent, selector.IsOnScreen);
+        var reached = ReachedPages.Around(selector);
         return selector.RunAsNavigationAsync(historyMode, mode, async navigation =>
         {
             var response = await NavigateSegmentsAsync(navigation, selector, initiator, item, historyMode, mode, reached, isSelection: true);

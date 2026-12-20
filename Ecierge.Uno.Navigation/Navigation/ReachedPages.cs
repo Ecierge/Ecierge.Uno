@@ -15,7 +15,18 @@ internal sealed class ReachedPages
     /// <param name="Region">The navigator of the region that shows the page.</param>
     /// <param name="Route">The route from the root to the page.</param>
     /// <param name="Number">The number that the region gave the page (see <see cref="Navigator.ShownPage"/>).</param>
-    private readonly record struct Page(Navigator Region, Routing.Route Route, long Number);
+    /// <param name="Hidden">
+    /// The segment of a page that counts for as long as its region has it, also when a selector hides it or shows it again,
+    /// and then the number is that of <see cref="Navigator.NumberOfPage"/>; or <see langword="null"/> for a page that counts
+    /// while it is shown.
+    /// </param>
+    private readonly record struct Page(Navigator Region, Routing.Route Route, long Number, NameSegment? Hidden = null)
+    {
+        /// <summary>
+        /// Gets a value that tells whether the region still has the page.
+        /// </summary>
+        public bool IsThere => Hidden is null ? Region.IsShowing(Route, Number) : Region.HasPage(Hidden, Route, Number);
+    }
 
     private readonly NavigationAttempts.Attempt? creatingAttempt;
     private Navigator? creating;
@@ -27,9 +38,9 @@ internal sealed class ReachedPages
     private ImmutableArray<Page> pages;
 
     /// <summary>
-    /// Takes the page that the first step of a navigation goes on from. A navigation that is started on the screen goes
-    /// on from the pages around it too: a selector around any of them can show another page and go back to this one, which
-    /// has the region of the navigation again.
+    /// Takes the page that a region shows, which the first step of a navigation goes on from. A navigation that is
+    /// started on the screen goes on from the pages around it too: a selector around any of them can show another page and
+    /// go back to this one, which has the region of the navigation again.
     /// </summary>
     /// <param name="navigator">
     /// The navigator of the region that shows the page, or <see langword="null"/> if there is no page to go on from, as
@@ -39,25 +50,47 @@ internal sealed class ReachedPages
     /// Whether the navigation is started on the screen, so that it is given up when its page leaves the screen. A
     /// navigation that is started in a page that is hidden or covered by a dialog goes on there.
     /// </param>
-    /// <param name="creating">
-    /// The navigator of the region that creates a page which the navigation is requested from, as a page that asks for a
-    /// dialog while it is created does, or <see langword="null"/> if no page is created. The page is not shown yet, so the
-    /// navigation can not go on from it, but the region can show another page instead, also one of an older navigation
-    /// after it showed this one, and then the navigation is given up.
-    /// </param>
-    public ReachedPages(Navigator? navigator, bool isStartedOnScreen, Navigator? creating = null)
+    public ReachedPages(Navigator? navigator, bool isStartedOnScreen) : this(PagesTo(navigator, isStartedOnScreen), isStartedOnScreen) { }
+
+    private ReachedPages(ImmutableArray<Page> pages, bool isStartedOnScreen, Navigator? creating = null)
     {
+        this.pages = pages;
         IsStartedOnScreen = isStartedOnScreen;
         this.creating = creating;
         creatingAttempt = creating?.LatestAttempt;
+    }
 
+    private static ImmutableArray<Page> PagesTo(Navigator? navigator, bool isStartedOnScreen)
+    {
         var reached = ImmutableArray.CreateBuilder<Page>();
         for (var region = navigator; region is not null; region = isStartedOnScreen ? region.Parent : null)
         {
             reached.Insert(0, new(region, region.Route, region.ShownPage));
         }
 
-        pages = reached.ToImmutable();
+        return reached.ToImmutable();
+    }
+
+    /// <summary>
+    /// Takes the page that a region is in, which the first step of a navigation that starts in the region goes on from. A
+    /// page that is hidden or covered by a dialog when the navigation starts can be shown and hidden again: the navigation
+    /// is given up only when another page or value replaces it.
+    /// </summary>
+    /// <param name="region">The navigator of the region that the navigation starts in.</param>
+    /// <param name="creating">
+    /// The navigator of the region that creates a page which the navigation is requested from, as a page that asks for a
+    /// dialog while it is created does, or <see langword="null"/> if no page is created. The page is not shown yet, so the
+    /// navigation can not go on from it, but the region can show another page instead, also one of an older navigation
+    /// after it showed this one, and then the navigation is given up.
+    /// </param>
+    /// <returns>The pages that the navigation goes on from.</returns>
+    public static ReachedPages Around(Navigator region, Navigator? creating = null)
+    {
+        var isOnScreen = region.IsOnScreen;
+        var pages = !isOnScreen && region is { Parent: { } parent, RouteAround: { } route }
+            ? [new Page(parent, route, parent.NumberOfPage(region.Region.Segment), Hidden: region.Region.Segment)]
+            : PagesTo(region.Parent, isOnScreen);
+        return new(pages, isOnScreen, creating);
     }
 
     /// <summary>
@@ -89,7 +122,7 @@ internal sealed class ReachedPages
         get
         {
             var reached = pages;
-            return reached.All(page => page.Region.IsShowing(page.Route, page.Number))
+            return reached.All(page => page.IsThere)
                 && (!IsStartedOnScreen || reached.IsEmpty || reached[^1].Region.IsOnScreen)
                 && (creatingAttempt is null || !(creating?.IsPageLost(creatingAttempt) ?? false));
         }

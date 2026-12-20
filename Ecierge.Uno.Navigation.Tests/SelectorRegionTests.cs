@@ -1775,6 +1775,256 @@ public class SelectorRegionTests
     }
 
     /// <summary>
+    /// Opens Form/Physical/Leased and then the item Mechanical, so that the page of Physical is hidden.
+    /// </summary>
+    /// <returns>The host and the region inside the hidden page.</returns>
+    private static async Task<(NavigationTestHost Host, FakeSelectorNavigator Physical)> OpenHiddenPhysicalAsync(IAuthorizationService? rules = null)
+    {
+        var host = CreateHost(rules: rules);
+        await host.Root.NavigateRouteAsync(typeof(SelectorRegionTests), "Form/Physical/Leased");
+        var physical = (FakeSelectorNavigator)SelectorOf(host).ChildNavigator!;
+        await SelectorOf(host).SelectByUserAsync("Mechanical");
+        return (host, physical);
+    }
+
+    [TestMethod]
+    [DataRow(false, DisplayName = "a route")]
+    [DataRow(true, DisplayName = "a selection of an item with a default page")]
+    public async Task A_navigation_that_is_started_in_a_hidden_page_must_go_on_there(bool isSelectedByUser)
+    {
+        var (host, physical) = await OpenHiddenPhysicalAsync();
+        using var _ = host;
+
+        var response = await GoBelowItemAsync(physical, "Rented", isSelectedByUser);
+        var shown = host.Root.ActualRoute.ToPath();
+        var recorded = Paths(host);
+        await SelectorOf(host).SelectByUserAsync("Physical");
+
+        Assert.IsTrue(response.Success, "Expected a navigation that is started in a hidden page to go on there.");
+        Assert.AreEqual("Form/Physical/Rented/Terms", response.Route.ToPath(), "Expected the response to name the hidden page.");
+        Assert.AreEqual("Form/Mechanical", shown, "Expected the page on the screen to stay.");
+        Assert.AreSequenceEqual(new[] { "Form/Physical/Leased", "Form/Mechanical" }, recorded, "Expected no entry for what the user does not see.");
+        Assert.AreEqual("Form/Physical/Rented/Terms", host.Root.ActualRoute.ToPath(), "Expected the hidden page to show it when the user selects the page.");
+    }
+
+    [TestMethod]
+    [DataRow("Digital", "Form/Digital/Domain", DisplayName = "another item")]
+    [DataRow("Physical", "Form/Physical/Leased/Contract", DisplayName = "the item of the page")]
+    public async Task A_navigation_that_is_started_in_a_hidden_page_must_go_on_there_when_the_user_selects_an_item_meanwhile(string item, string shown)
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var (host, physical) = await OpenHiddenPhysicalAsync(new GatedAuthorizationService(asked => asked.ToPath().EndsWith("Contract") ? rules.Task : null));
+        using var _ = host;
+        var navigating = physical.ChildNavigator!.NavigateRouteAsync(this, "Contract").AsTask();
+        var isWaiting = !navigating.IsCompleted;
+        await SelectorOf(host).SelectByUserAsync(item);
+
+        rules.SetResult(true);
+        var response = await navigating;
+
+        Assert.IsTrue(isWaiting, "Expected the navigation to wait for its rules.");
+        Assert.IsTrue(response.Success, "Expected a selector that hides or shows the page not to replace it.");
+        Assert.AreEqual("Form/Physical/Leased/Contract", physical.ActualRoute.ToPath(), "Expected the page to be shown inside the hidden page.");
+        Assert.AreEqual(shown, host.Root.ActualRoute.ToPath(), "Expected the page that the user selected.");
+    }
+
+    [TestMethod]
+    [DataRow("Digital", "Form/Digital/Domain", DisplayName = "another item")]
+    [DataRow("Physical", "Form/Physical/Owned", DisplayName = "the item of the page")]
+    public async Task A_navigation_that_is_started_directly_below_a_hidden_page_must_go_on_there_when_the_user_selects_an_item_meanwhile(string item, string shown)
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var (host, physical) = await OpenHiddenPhysicalAsync(new GatedAuthorizationService(asked => asked.ToPath().EndsWith("Owned") ? rules.Task : null));
+        using var _ = host;
+        var navigating = physical.NavigateRouteAsync(this, "Owned").AsTask();
+        await SelectorOf(host).SelectByUserAsync(item);
+
+        rules.SetResult(true);
+        var response = await navigating;
+
+        Assert.IsTrue(response.Success, "Expected a selector that shows one more item, or the page again, not to replace the hidden page.");
+        Assert.AreEqual("Form/Physical/Owned", physical.ActualRoute.ToPath(), "Expected the page to be shown inside the hidden page.");
+        Assert.AreEqual(shown, host.Root.ActualRoute.ToPath(), "Expected the page that the user selected.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_that_is_started_in_a_page_that_was_not_shown_yet_must_go_on_there_when_the_user_selects_the_page_meanwhile()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        using var host = CreateHost(rules: new GatedAuthorizationService(asked => asked.ToPath().EndsWith("Leased") ? rules.Task : null));
+        await host.Root.NavigateRouteAsync(this, "Form/Mechanical");
+        var physical = SelectorOf(host).AttachRegion("Physical");
+        var navigating = physical.NavigateRouteAsync(this, "Leased").AsTask();
+        await SelectorOf(host).SelectByUserAsync("Physical");
+
+        rules.SetResult(true);
+        var response = await navigating;
+
+        Assert.IsTrue(response.Success, "Expected the first showing of the page not to replace it.");
+        Assert.AreEqual("Form/Physical/Leased", host.Root.ActualRoute.ToPath(), "Expected the page to be shown inside the page that the user selected.");
+    }
+
+    [TestMethod]
+    [DataRow("Form/Report/2", "Form/Report/2", DisplayName = "the page gets another value")]
+    [DataRow("Login", "Login", DisplayName = "the page around the selector is replaced")]
+    public async Task A_navigation_that_is_started_in_a_hidden_page_must_be_given_up_when_the_page_is_replaced_meanwhile(string newer, string shown)
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var isHeld = false;
+        using var host = CreateHost(rules: new GatedAuthorizationService(asked => isHeld && asked.ToPath().EndsWith("Details") ? rules.Task : null));
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Report" => typeof(FakeNavigator),
+            _ => null
+        };
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1");
+        var region = (FakeNavigator)SelectorOf(host).ChildNavigator!;
+        await SelectorOf(host).SelectByUserAsync("Mechanical");
+        isHeld = true;
+        var navigating = region.NavigateRouteAsync(this, "Details").AsTask();
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute(newer));
+
+        rules.SetResult(true);
+        var response = await navigating;
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation in the page that was replaced to be given up.");
+        Assert.IsNull(region.NavigatedName, "Expected no page of the value before to be created in the region.");
+        Assert.AreEqual(shown, host.Root.ActualRoute.ToPath(), "Expected the newer page.");
+    }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "the page is hidden again")]
+    [DataRow(false, DisplayName = "the page stays on the screen")]
+    public async Task A_navigation_that_is_started_in_a_hidden_page_must_be_given_up_when_the_page_gets_another_value_and_the_first_one_again(bool isHiddenAgain)
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var isHeld = false;
+        using var host = CreateHost(rules: new GatedAuthorizationService(asked => isHeld && asked.ToPath().EndsWith("Details") ? rules.Task : null));
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            "Report" => typeof(FakeNavigator),
+            _ => null
+        };
+        await host.Root.NavigateRouteAsync(this, "Form/Report/1");
+        var region = (FakeNavigator)SelectorOf(host).ChildNavigator!;
+        await SelectorOf(host).SelectByUserAsync("Mechanical");
+        isHeld = true;
+        var navigating = region.NavigateRouteAsync(this, "Details").AsTask();
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/2"));
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Form/Report/1"));
+        if (isHiddenAgain) await SelectorOf(host).SelectByUserAsync("Mechanical");
+
+        rules.SetResult(true);
+        var response = await navigating;
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation in the page that was replaced to be given up.");
+        Assert.IsNull(region.NavigatedName, "Expected nothing that was asked for before the other value to be created in the region.");
+        Assert.AreEqual(isHiddenAgain ? "Form/Mechanical" : "Form/Report/1", host.Root.ActualRoute.ToPath(), "Expected the newer page.");
+    }
+
+    /// <summary>
+    /// Opens the building b1, whose page is the one of an item of the selector of Form, and then the item Mechanical, so
+    /// that the building is hidden. The dialog Rename of the building uses the name of the data of the building for a
+    /// value of its own.
+    /// </summary>
+    /// <returns>The host and the region inside the hidden page.</returns>
+    private static async Task<(NavigationTestHost Host, FakeNavigator Building)> OpenHiddenBuildingAsync(BuildingServer server)
+    {
+        var host = NavigationTestHost.Create(
+            (views, data, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                data.Register<BuildingMap>();
+                routes.Register((v, d) => [
+                    new NameSegment("Form", v[typeof(PageView)], nested: [
+                        new NameSegment("Mechanical"),
+                        new NameSegment(
+                            TestRoutes.Building,
+                            v[typeof(PageView)],
+                            new DataSegment(
+                                TestRoutes.BuildingData,
+                                d[typeof(Building)],
+                                true,
+                                new NameSegment("Menu", v[typeof(PageView)]),
+                                new DialogSegment("Rename", v[typeof(PageView)], new DataSegment(TestRoutes.BuildingData, d[typeof(Building)]))))
+                    ])
+                ]);
+            },
+            services => services.AddSingleton(server));
+        host.Plan.ChildNavigatorType = segment => segment.Name switch
+        {
+            "Form" => typeof(FakeSelectorNavigator),
+            TestRoutes.Building => typeof(FakeNavigator),
+            _ => null
+        };
+        await host.Root.NavigateRouteAsync(typeof(SelectorRegionTests), "Form");
+        // Requested inside Form, whose own route has no building then
+        await SelectorOf(host).NavigateRouteAsync(typeof(SelectorRegionTests), "Building/b1");
+        var building = (FakeNavigator)SelectorOf(host).ChildNavigator!;
+        await SelectorOf(host).SelectByUserAsync("Mechanical");
+        return (host, building);
+    }
+
+    [TestMethod]
+    public async Task A_page_that_is_shown_in_a_hidden_page_must_wait_for_the_entity_of_the_hidden_page()
+    {
+        var answer = new TaskCompletionSource<Building>();
+        var (host, building) = await OpenHiddenBuildingAsync(new BuildingServer { Answer = _ => answer.Task });
+        using var _ = host;
+
+        var navigating = building.NavigateRouteAsync(this, "Menu").AsTask();
+        var created = building.Requests.Count;
+        answer.SetResult(new Building("b1", "Hall"));
+        var response = await navigating;
+
+        Assert.AreEqual(0, created, "Expected no page below the building before the building is loaded.");
+        Assert.IsTrue(response.Success, "Expected the page to be shown inside the hidden page.");
+        Assert.AreEqual("Form/Building/b1/Menu", response.Route.ToPath(), "Expected the route of the hidden page before it.");
+        Assert.IsTrue(building.Requests.Single().Route.Data.ContainsKey(TestRoutes.BuildingData), "Expected the page to get the building, which the page on the screen does not have.");
+    }
+
+    [TestMethod]
+    public async Task A_text_route_that_is_read_in_a_hidden_page_must_take_the_value_of_the_hidden_page()
+    {
+        var (host, building) = await OpenHiddenBuildingAsync(new BuildingServer());
+        using var _ = host;
+
+        var response = await building.NavigateRouteAsync(this, "!Rename");
+
+        Assert.IsTrue(response.Success, "Expected the dialog to take the value that the text does not give from its page.");
+        Assert.AreEqual("Form/Building/b1/!Rename/b1", response.Route.ToPath(), "Expected the building of the hidden page.");
+    }
+
+    [TestMethod]
+    [DataRow("!Edit", "Form/Physical/Leased/!Edit", DisplayName = "a dialog")]
+    [DataRow("Owned", "Form/Physical/Owned", DisplayName = "a page")]
+    public async Task A_step_that_is_denied_in_a_hidden_page_must_keep_the_route_of_the_page_for_the_retry(string route, string requested)
+    {
+        var (host, physical) = await OpenHiddenPhysicalAsync(new PredicateAuthorizationService(asked => !asked.ToPath().EndsWith(route)));
+        using var _ = host;
+
+        var response = await physical.NavigateRouteAsync(this, route);
+
+        var denied = Assert.IsInstanceOfType<NavigationDeniedResponse>(response, "Expected the rules to deny the step.");
+        Assert.AreEqual(requested, denied.RequestedRoute!.ToPath(), "Expected the step in the page that it was requested in.");
+    }
+
+    [TestMethod]
+    public async Task A_hidden_page_must_stay_in_the_route_of_its_region_when_a_view_in_the_region_is_not_loaded()
+    {
+        var (host, physical) = await OpenHiddenPhysicalAsync();
+        using var _ = host;
+        host.Plan.Loading = segment => segment.Name == "Owned" ? Task.FromException(new TimeoutException("The view was not loaded.")) : null;
+
+        var response = await physical.NavigateRouteAsync(this, "Owned");
+
+        Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the view that was not loaded to fail the navigation.");
+        Assert.AreEqual("Form/Physical", physical.Route.ToPath(), "Expected the region to show nothing in its own page.");
+    }
+
+    /// <summary>
     /// Opens Form/Report/1/Details with a region of its own inside the page of Report.
     /// </summary>
     private static async Task<(NavigationTestHost Host, FakeNavigator Region)> OpenReport(bool canClear)

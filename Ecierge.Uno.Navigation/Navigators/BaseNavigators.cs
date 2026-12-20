@@ -1,6 +1,7 @@
 namespace Ecierge.Uno.Navigation.Navigators;
 
 using System;
+using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -187,10 +188,17 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
     private readonly Dictionary<string, WeakReference<Navigator>> childNavigators = new();
 
     /// <summary>
-    /// The routes from the root to the pages of the items as they were shown last, by the names of their segments. A page
-    /// that is hidden still shows the value that it was shown for.
+    /// The page of an item as it was shown last.
     /// </summary>
-    private readonly Dictionary<string, Routing.Route> pageRoutes = new();
+    /// <param name="Route">The route from the root to the page. A page that is hidden still shows the value that it was shown for.</param>
+    /// <param name="Number">The number of the page, which changes when the item is shown for another route.</param>
+    private readonly record struct ItemPage(Routing.Route Route, long Number);
+
+    /// <summary>
+    /// The pages of the items that were shown, by the names of their segments. A navigation that is started on another
+    /// thread reads them there, so a change replaces the dictionary.
+    /// </summary>
+    private ImmutableDictionary<string, ItemPage> itemPages = ImmutableDictionary<string, ItemPage>.Empty;
 
     /// <summary>
     /// Gets the name of the segment that is selected.
@@ -237,7 +245,11 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
     /// <inheritdoc/>
     private protected override void OnPageRecorded()
     {
-        if (Route.LastNamedSegment?.NameSegment is { } item) pageRoutes[item.Name] = Route;
+        if (Route.LastNamedSegment?.NameSegment is not { } item) return;
+
+        // A page that gets another value is another page, also when it gets the value before back later
+        var isSamePage = !itemPages.TryGetValue(item.Name, out var page) || page.Route.IsSameLocationAs(Route);
+        itemPages = itemPages.SetItem(item.Name, new(Route, isSamePage ? page.Number : page.Number + 1));
     }
 
     /// <summary>
@@ -245,20 +257,25 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
     /// it is the route of the page around the selector followed by the item, and by the value that the page of the item
     /// was shown for last.
     /// </summary>
-    private Routing.Route RouteOfPage(NameSegment item)
+    /// <param name="page">The segment of the item.</param>
+    /// <returns>The route.</returns>
+    internal override Routing.Route RouteOfPage(NameSegment page)
     {
-        if (Route.LastNamedSegment?.NameSegment.Name == item.Name) return Route;
+        // A dialog is no item: it is opened over the page of the selected one
+        if (page is DialogSegment || Route.LastNamedSegment?.NameSegment.Name == page.Name) return Route;
 
-        // The segment of the region of the selector ends the route of the page around it. A selector at the root has no
-        // step of its own in the route
-        var own = (RouteSegment?)Region.Segment.DataSegment ?? Region.Segment;
-        var around = Route.Segments.Any(step => step.Segment == own) ? Route.TrimTill(own) : Route.Take(0);
-        if (!around.CanAdd(item)) return around;
+        var around = RouteAround ?? Routing.Route.Empty;
+        if (!around.CanAdd(page)) return around;
 
-        var page = around.Add(item);
+        var item = around.Add(page);
         // The pages around the selector can have changed since the page of the item was shown, and then it is shown anew
-        return pageRoutes.TryGetValue(item.Name, out var shown) && page.IsPrefixOf(shown) ? shown : page;
+        return itemPages.TryGetValue(page.Name, out var shown) && item.IsPrefixOf(shown.Route) ? shown.Route : item;
     }
+
+    /// <inheritdoc/>
+    // A dialog is no item: it is opened over the page of the selected one
+    internal override long NumberOfPage(NameSegment page)
+     => page is DialogSegment ? ShownPage : itemPages.GetValueOrDefault(page.Name).Number;
 
     /// <inheritdoc/>
     private protected override void FindChildNavigator()

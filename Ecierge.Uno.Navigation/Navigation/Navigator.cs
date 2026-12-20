@@ -254,6 +254,30 @@ public abstract class Navigator
     public Routing.Route Route { get; private set; } = Routing.Route.Empty;
 
     /// <summary>
+    /// Gets the route from the root to the page that the region is in, or <see langword="null"/> for the root region. The
+    /// page can be hidden, and then it is not the one that the region around it shows.
+    /// </summary>
+    internal Routing.Route? RouteAround => Parent?.RouteOfPage(Region.Segment);
+
+    /// <summary>
+    /// Gets the route from the root to a page of the region, for the region inside that page. The default is the route of
+    /// the page that is shown, because a page replaces the one before it; a selector keeps the pages that it hides.
+    /// </summary>
+    /// <param name="page">The segment of the page.</param>
+    /// <returns>The route.</returns>
+    internal virtual Routing.Route RouteOfPage(NameSegment page) => Route;
+
+    /// <summary>
+    /// Gets the number of a page of the region, for the region inside that page. A page that takes its place has another
+    /// number, and so has the page itself when it gets another value, also one that it had before. The default is the
+    /// number of the page that is shown (see <see cref="ShownPage"/>); a selector numbers the page of every item on its
+    /// own, as it keeps the pages that it hides.
+    /// </summary>
+    /// <param name="page">The segment of the page.</param>
+    /// <returns>The number.</returns>
+    internal virtual long NumberOfPage(NameSegment page) => ShownPage;
+
+    /// <summary>
     /// Gets the route that the navigator was asked to navigate to last.
     /// </summary>
     public Routing.Route RequestedRoute { get; private set; } = Routing.Route.Empty;
@@ -361,7 +385,7 @@ public abstract class Navigator
     /// <returns>The route from the root to the page.</returns>
     /// <exception cref="InvalidOperationException">The segment of the request is not nested in the segment of the region around.</exception>
     /// <exception cref="NotSupportedException">The request is of a kind that the navigator does not know.</exception>
-    internal Routing.Route RouteOf(NavigationRequest request) => RouteOf(request, Parent?.Route);
+    internal Routing.Route RouteOf(NavigationRequest request) => RouteOf(request, RouteAround);
 
     private static Routing.Route RouteOf(NavigationRequest request, Routing.Route? around)
     {
@@ -415,7 +439,7 @@ public abstract class Navigator
         // Merge navigation data first, so rules see non-null Data
         var mergedRoute = request.Route with
         {
-            Data = (this.Parent?.Route.Data ?? NavigationData.Empty).Union(request.Route.Data)
+            Data = (RouteAround?.Data ?? NavigationData.Empty).Union(request.Route.Data)
         };
         request = request with { Route = mergedRoute };
 
@@ -506,7 +530,7 @@ public abstract class Navigator
         }
 
         // The page is created for the pages that are around it now, which can change until it is shown
-        var around = Parent?.Route;
+        var around = RouteAround;
         var oldChildNavigator = ChildNavigator;
         var oldRequestedRoute = RequestedRoute;
         // When the same level navigation happened, the child navigator should be null
@@ -714,7 +738,7 @@ public abstract class Navigator
     {
         ChildNavigator = null;
         covered.SetTarget(null);
-        Route = Parent?.Route ?? Routing.Route.Empty;
+        Route = RouteAround ?? Routing.Route.Empty;
         RequestedRoute = Routing.Route.Empty;
         // What was shown is gone, so nobody asks it to load its data again
         Content = null;
@@ -844,6 +868,17 @@ public abstract class Navigator
     /// </param>
     /// <returns><see langword="true"/> if the page is shown in the region, which can be off the screen.</returns>
     internal bool IsShowing(Routing.Route route, long shownPage) => ShownPage == shownPage && route.IsSameLocationAs(Route);
+
+    /// <summary>
+    /// Gets a value that tells whether the region still has the page, also when it does not show it, as a selector that
+    /// keeps the pages that it hides.
+    /// </summary>
+    /// <param name="page">The segment of the page.</param>
+    /// <param name="route">The route from the root to the page (see <see cref="RouteOfPage"/>).</param>
+    /// <param name="number">The number of the page (see <see cref="NumberOfPage"/>).</param>
+    /// <returns><see langword="true"/> if no other page or value has replaced the page.</returns>
+    internal bool HasPage(NameSegment page, Routing.Route route, long number)
+     => NumberOfPage(page) == number && route.IsSameLocationAs(RouteOfPage(page));
 
     /// <summary>
     /// Gets a value that tells whether the region is on the screen: every region around it has the next one as its
