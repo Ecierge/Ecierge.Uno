@@ -117,9 +117,11 @@ public abstract class Navigator
         internal set
         {
             child.TryGetTarget(out var oldNavigator);
+            // A region is attached by the page that is shown, also while a newer page is created; a dialog can be opened by
+            // the newer one
             if (value is not null)
             {
-                value.Route = this.Route;
+                value.Route = value is IDialogNavigator ? NewestRoute : Route;
                 value.pageAroundRemoved = attempts.PageAround.Removed.Token;
             }
 
@@ -253,6 +255,13 @@ public abstract class Navigator
     public Routing.Route Route { get; private set; } = Routing.Route.Empty;
 
     /// <summary>
+    /// Gets the route from the root to the newest page of the region: the one that the navigator is creating or selecting,
+    /// or else the one that it shows. A page can open a dialog while it is created, which is over that page although the
+    /// region does not record it yet.
+    /// </summary>
+    internal Routing.Route NewestRoute => attempts.Pending?.Route ?? Route;
+
+    /// <summary>
     /// Gets the route from the root to the page that the region is in, or <see langword="null"/> for the root region. The
     /// page can be hidden, and then it is not the one that the region around it shows.
     /// </summary>
@@ -260,11 +269,12 @@ public abstract class Navigator
 
     /// <summary>
     /// Gets the route from the root to a page of the region, for the region inside that page. The default is the route of
-    /// the page that is shown, because a page replaces the one before it; a selector keeps the pages that it hides.
+    /// the page that is shown, because a page replaces the one before it; a selector keeps the pages that it hides. A
+    /// dialog is no page of the region: it is over the newest one (see <see cref="NewestRoute"/>).
     /// </summary>
-    /// <param name="page">The segment of the page.</param>
+    /// <param name="page">The segment of the page, or of a dialog over the region.</param>
     /// <returns>The route.</returns>
-    internal virtual Routing.Route RouteOfPage(NameSegment page) => Route;
+    internal virtual Routing.Route RouteOfPage(NameSegment page) => page is DialogSegment ? NewestRoute : Route;
 
     /// <summary>
     /// Gets the number of a page of the region, for the region inside that page. A page that takes its place has another
@@ -299,7 +309,13 @@ public abstract class Navigator
     /// Gets a value that tells whether the navigator is creating or selecting a page that the region does not record
     /// yet, so that its <see cref="Route"/> is still that of the page before.
     /// </summary>
-    internal bool IsNavigating => attempts.HasPending;
+    internal bool IsNavigating => CreatingAttempt is not null;
+
+    /// <summary>
+    /// Gets the newest navigation of the region whose page is being created or selected, or <see langword="null"/> if none
+    /// is.
+    /// </summary>
+    internal NavigationAttempts.Attempt? CreatingAttempt => attempts.Pending;
 
     /// <summary>
     /// Gets the number of the page that the region records as shown. A navigation that shows a page gives the region
@@ -541,6 +557,7 @@ public abstract class Navigator
 
         // The page is created for the pages that are around it now, which can change until it is shown
         var around = RouteAround;
+        var page = RouteOf(request, around);
         var oldChildNavigator = ChildNavigator;
         var oldRequestedRoute = RequestedRoute;
         // When the same level navigation happened, the child navigator should be null
@@ -550,6 +567,7 @@ public abstract class Navigator
         var restoreScopedInstances = request.Route.ApplyScopedInstanceServices(ServiceProvider);
         var shownBefore = attempts.Shown;
         var attempt = attempts.Begin(
+            page,
             () =>
             {
                 // An older navigation can show its page while this one is under way, and then the region inside that
@@ -570,9 +588,7 @@ public abstract class Navigator
         }
         catch
         {
-            // The navigator keeps the state that it had, so the next navigation does not start from a half done one
-            attempts.Abandon(attempt)?.Invoke();
-            attempts.TakeWithdrawal()?.Invoke();
+            await PutBackAsync(attempt);
             throw;
         }
         finally
@@ -582,8 +598,7 @@ public abstract class Navigator
 
         if (!result.Success)
         {
-            attempts.Abandon(attempt)?.Invoke();
-            attempts.TakeWithdrawal()?.Invoke();
+            await PutBackAsync(attempt);
             return result;
         }
 
@@ -623,6 +638,22 @@ public abstract class Navigator
     /// view never loads after that. The pages of a selector stay in their items.
     /// </summary>
     private protected virtual bool RemovesPage => true;
+
+    /// <summary>
+    /// Gives the region back the state that it had before a navigation whose page was not created, so that the next one
+    /// does not start from a half done one, and closes the dialogs that the page opened meanwhile. A newer navigation that
+    /// is under way keeps the region, and its page the dialogs.
+    /// </summary>
+    /// <param name="attempt">The navigation.</param>
+    private async ValueTask PutBackAsync(NavigationAttempts.Attempt attempt)
+    {
+        // Those that were open before were closed before the page was created
+        var opened = DialogsBelow();
+        var undo = attempts.Abandon(attempt);
+        undo?.Invoke();
+        attempts.TakeWithdrawal()?.Invoke();
+        if (undo is not null) await CloseDialogsAsync(opened);
+    }
 
     /// <summary>
     /// Tells whether a navigation to the request leaves what the region shows as it is, as a selector does with the item

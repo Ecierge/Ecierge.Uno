@@ -5,7 +5,7 @@ using Ecierge.Uno.Navigation;
 [TestClass, UnitTestCategory, NavigationTestCategory]
 public class NavigationAttemptsTests
 {
-    private static NavigationAttempts.Attempt Begin(NavigationAttempts attempts) => attempts.Begin(() => { }, () => { });
+    private static NavigationAttempts.Attempt Begin(NavigationAttempts attempts) => attempts.Begin(Routing.Route.Empty, () => { }, () => { });
 
     [TestMethod]
     public void The_page_of_a_navigation_must_count_as_replaced_once_a_newer_one_has_shown_its_page()
@@ -55,13 +55,13 @@ public class NavigationAttemptsTests
     public void A_navigation_that_waits_for_the_thread_must_be_overtaken_by_a_newer_page_or_by_emptying_the_region()
     {
         var attempts = new NavigationAttempts();
-        var older = attempts.Begin(() => { }, () => { });
+        var older = Begin(attempts);
         var started = attempts.Started;
 
         attempts.Succeed(older, isLeft: false);
         Assert.IsFalse(attempts.IsOvertakenSince(started), "Expected an older navigation not to overtake it.");
 
-        attempts.Succeed(attempts.Begin(() => { }, () => { }), isLeft: false);
+        attempts.Succeed(Begin(attempts), isLeft: false);
         Assert.IsTrue(attempts.IsOvertakenSince(started), "Expected the page of a newer navigation to overtake it.");
 
         started = attempts.Started;
@@ -73,7 +73,7 @@ public class NavigationAttemptsTests
     public void A_navigation_that_waits_for_the_thread_must_go_on_after_a_page_that_was_not_loaded_is_taken_back()
     {
         var attempts = new NavigationAttempts();
-        attempts.Succeed(attempts.Begin(() => { }, () => { }), isLeft: false);
+        attempts.Succeed(Begin(attempts), isLeft: false);
         var started = attempts.Started;
 
         attempts.Withdraw(attempts.Shown, () => true);

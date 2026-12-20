@@ -158,7 +158,7 @@ internal sealed class RouteNavigation
     public ShownRoute ReadShown()
     {
         var leaf = Root.LeafNavigator;
-        return new ShownRoute(leaf.Route, ReadPage(leaf), leaf);
+        return new ShownRoute(leaf.Route, ReadPage(leaf), leaf, ShownRoute.DialogOf(leaf)?.Parent?.CreatingAttempt);
     }
 
     /// <summary>
@@ -201,7 +201,11 @@ internal sealed class RouteNavigation
 /// The route up to the page, with the handles of the page: <paramref name="Route"/> without the open dialog.
 /// </param>
 /// <param name="Leaf">The navigator of the innermost region at that time.</param>
-internal readonly record struct ShownRoute(Routing.Route Route, Routing.Route Page, Navigator Leaf)
+/// <param name="Creating">
+/// The navigation that was creating the page below the open dialog at that time, as the page can open the dialog while it
+/// is created, or <see langword="null"/> if the page was shown.
+/// </param>
+internal readonly record struct ShownRoute(Routing.Route Route, Routing.Route Page, Navigator Leaf, NavigationAttempts.Attempt? Creating)
 {
     /// <summary>
     /// Gets the navigator of the dialog that a region is in, which is the region itself when it is that of the dialog.
@@ -218,11 +222,15 @@ internal readonly record struct ShownRoute(Routing.Route Route, Routing.Route Pa
     /// <summary>
     /// Gets what is left of it when the dialog was closed since: the page below the dialog.
     /// </summary>
-    /// <returns>The same when the dialog is still open or none was.</returns>
-    public ShownRoute WithoutClosedDialog()
-     => DialogOf(Leaf) is { Parent: { } below } dialog && !ReferenceEquals(below.ChildNavigator, dialog)
-        ? new(Page, Page, below)
-        : this;
+    /// <returns>
+    /// The same when the dialog is still open or none was, or <see langword="null"/> if nothing is left, as the page that
+    /// opened the dialog while it was created was not created after all.
+    /// </returns>
+    public ShownRoute? WithoutClosedDialog()
+    {
+        if (DialogOf(Leaf) is not { Parent: { } below } dialog || ReferenceEquals(below.ChildNavigator, dialog)) return this;
+        return Creating is { IsAbandoned: true } ? null : new(Page, Page, below, Creating: null);
+    }
 }
 
 /// <summary>
@@ -508,12 +516,12 @@ internal class RouteNotifier : IRouteNotifier, IRouteUpdater
             // Nobody waited for an abandoned navigation, so it has the last word for itself. A navigation that failed
             // decides nothing for the others either, such as a reset whose handler of the failure goes elsewhere
             var historyMode = navigation.IsAbandoned || overlap.HasDecisionFailed ? navigation.HistoryMode : overlap.Owner!.HistoryMode;
-            // A page that was shown meanwhile is not lost when the one that ends last failed
-            if (!response.Success && overlap.Success is { } success)
+            // A page that was shown meanwhile is not lost when the one that ends last failed. That one can have closed the
+            // dialog that was opened meanwhile
+            if (!response.Success && overlap.Success is { } success && success.Shown.WithoutClosedDialog() is { } left)
             {
-                // The one that failed can have closed the dialog that was opened meanwhile
-                shown = success.Shown.WithoutClosedDialog();
-                response = ReferenceEquals(shown.Leaf, success.Shown.Leaf) ? success.Response : success.Response with { Route = shown.Route };
+                shown = left;
+                response = ReferenceEquals(left.Leaf, success.Shown.Leaf) ? success.Response : success.Response with { Route = left.Route };
                 if (overlap.HasDecisionFailed) historyMode = success.HistoryMode;
             }
 

@@ -15,14 +15,20 @@ internal sealed class NavigationAttempts
     /// A navigation that puts back what it replaced when it does not happen.
     /// </summary>
     /// <param name="number">The number of the navigation.</param>
+    /// <param name="route">The route from the root to the page of the navigation.</param>
     /// <param name="undo">Puts back what the navigator had before the navigation.</param>
     /// <param name="putBack">Puts back the entities of the scope from before the navigation.</param>
-    internal sealed class Attempt(long number, Action undo, Action putBack)
+    internal sealed class Attempt(long number, Routing.Route route, Action undo, Action putBack)
     {
         /// <summary>
         /// Gets the number of the navigation. A newer navigation has a greater one.
         /// </summary>
         public long Number { get; } = number;
+
+        /// <summary>
+        /// Gets the route from the root to the page of the navigation, which the region has once the page is shown.
+        /// </summary>
+        public Routing.Route Route { get; } = route;
 
         /// <summary>
         /// Gets or sets what puts the replaced state back, also for the older navigations that did not happen either.
@@ -46,6 +52,12 @@ internal sealed class NavigationAttempts
         /// while it has none.
         /// </summary>
         public long? Page { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value that tells whether the navigation ended without creating its page. One that found the page
+        /// shown already did too, and has the number of that page.
+        /// </summary>
+        public bool IsAbandoned { get; set; }
     }
 
     /// <summary>
@@ -74,7 +86,7 @@ internal sealed class NavigationAttempts
     /// Taking a page back because its view was not loaded does not count, unlike in <see cref="succeeded"/>.
     /// </summary>
     private long overtaken;
-    private Attempt page = new(0, static () => { }, static () => { });
+    private Attempt page = new(0, Routing.Route.Empty, static () => { }, static () => { });
     private Attempt? opening;
 
     /// <summary>
@@ -204,15 +216,16 @@ internal sealed class NavigationAttempts
     }
 
     /// <summary>
-    /// Gets a value that tells whether a navigation that may give the region another page has not ended.
+    /// Gets the newest navigation that has not ended and may give the region another page, or <see langword="null"/> if
+    /// none is under way.
     /// </summary>
-    public bool HasPending
+    public Attempt? Pending
     {
         get
         {
             lock (gate)
             {
-                return pending.Count > 0;
+                return pending.Count > 0 ? pending[^1] : null;
             }
         }
     }
@@ -311,14 +324,15 @@ internal sealed class NavigationAttempts
     /// <summary>
     /// Marks the start of a navigation.
     /// </summary>
+    /// <param name="route">The route from the root to the page of the navigation.</param>
     /// <param name="undo">Puts back what the navigator had before the navigation.</param>
     /// <param name="putBack">Puts back the entities of the scope from before the navigation.</param>
     /// <returns>The navigation.</returns>
-    public Attempt Begin(Action undo, Action putBack)
+    public Attempt Begin(Routing.Route route, Action undo, Action putBack)
     {
         lock (gate)
         {
-            var attempt = new Attempt(++started, undo, putBack);
+            var attempt = new Attempt(++started, route, undo, putBack);
             pending.Add(attempt);
             latest = attempt;
             return attempt;
@@ -408,7 +422,7 @@ internal sealed class NavigationAttempts
     /// Tells whether the region does not show the page of the navigation any more, or will not show it. Once that page
     /// has its number, which it gets when it is shown, any other page replaces it, also one of a navigation that started
     /// before, and so does emptying the region. Until then only a newer navigation does that has shown its page, or
-    /// emptying the region.
+    /// emptying the region, and a page that was not created is never shown.
     /// </summary>
     /// <param name="attempt">The navigation.</param>
     /// <returns><see langword="true"/> if the region has something else instead of the page of the navigation.</returns>
@@ -416,7 +430,7 @@ internal sealed class NavigationAttempts
     {
         lock (gate)
         {
-            return attempt.Page is { } page ? page != shownPage : succeeded > attempt.Number;
+            return attempt.Page is { } page ? page != shownPage : attempt.IsAbandoned || succeeded > attempt.Number;
         }
     }
 
@@ -432,6 +446,7 @@ internal sealed class NavigationAttempts
     {
         lock (gate)
         {
+            attempt.IsAbandoned = true;
             var index = pending.IndexOf(attempt);
             if (index < 0) return null;
 
@@ -464,7 +479,7 @@ internal sealed class NavigationAttempts
             withdrawal = null;
             putBackUnloaded = null;
             var replaced = page;
-            page = new(succeeded, static () => { }, static () => { });
+            page = new(succeeded, Routing.Route.Empty, static () => { }, static () => { });
             return replaced;
         }
     }

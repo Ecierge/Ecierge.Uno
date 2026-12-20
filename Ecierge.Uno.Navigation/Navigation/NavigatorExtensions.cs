@@ -439,7 +439,7 @@ public static class NavigatorExtensions
         // declared on a segment above the last of them, so it is not joined to them as a nested segment is
         if (route.Segments is [{ IsDialog: true }, ..])
         {
-            var pages = navigator.ActualRoute.WithoutDialog();
+            var pages = navigator.LeafNavigator.NewestRoute.WithoutDialog();
             return new(pages.Segments.AddRange(route.Segments), pages.Data.Union(route.Data)) { Given = route.Given };
         }
 
@@ -666,7 +666,7 @@ public static class NavigatorExtensions
                             navigatableSegments[i - 1].Segment :
                             navigator.Region.Segment;
                         result = await currentNavigator.NavigateAsync(
-                            new DialogSegmentNavigationRequest(initiator, dialogSegmentInstance.DialogSegment, parentSegment, OpenedOver(currentNavigator.LeafNavigator.Route))
+                            new DialogSegmentNavigationRequest(initiator, dialogSegmentInstance.DialogSegment, parentSegment, OpenedOver(currentNavigator.LeafNavigator.NewestRoute))
                             {
                                 Superseded = navigation.Superseded,
                                 IsLeft = HasLeft,

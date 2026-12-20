@@ -1531,6 +1531,28 @@ public class NavigationDataMapTests
     }
 
     [TestMethod]
+    public async Task A_dialog_that_a_page_opens_while_it_is_created_must_give_its_loader_the_values_of_that_page()
+    {
+        using var host = CreateRoomHost([]);
+        await host.Root.NavigateRouteAsync(this, "Building/b1");
+        Task<NavigationResponse>? opening = null;
+        // The view model of a page is created before the region records the page
+        host.Plan.Hold = (navigator, request) =>
+        {
+            if (request.NameSegment.Name == "Building") opening = navigator.NavigateDialogSegmentAsync(this, "EditRoom", "r1").AsTask();
+            return null;
+        };
+
+        await host.Root.NavigateRouteAsync(this, "Building/b2");
+        var opened = await opening!;
+        var room = await ((NavigationEntity<Room>)host.Root.ActualRoute.Data[RoomName]).GetAsync();
+
+        Assert.IsTrue(opened.Success, "Expected the dialog to open.");
+        Assert.AreEqual("Building/b2/!EditRoom/r1", host.Root.ActualRoute.ToPath(), "Expected the dialog over the page that opened it.");
+        Assert.AreEqual("b2", room.BuildingId, "Expected the room to be looked for in the building of the page that opened the dialog.");
+    }
+
+    [TestMethod]
     public void Union_must_take_the_other_value_of_a_name_in_another_case()
     {
         var shown = DataWith(Map.CreateEntity("b1"));

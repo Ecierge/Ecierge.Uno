@@ -277,7 +277,7 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
     internal override Routing.Route RouteOfPage(NameSegment page)
     {
         // A dialog is no item: it is opened over the page of the selected one
-        if (page is DialogSegment) return Route;
+        if (page is DialogSegment) return base.RouteOfPage(page);
         if (ShownRouteOf(page) is { } shown) return shown;
 
         var around = RouteAround ?? Routing.Route.Empty;
