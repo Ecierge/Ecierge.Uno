@@ -236,8 +236,9 @@ internal readonly record struct ShownRoute(
 
     /// <summary>
     /// Gets what is left of it after a navigation that ended later has failed. When the dialog was closed since, that is the
-    /// page below it, unless the page was taken back because its view was not loaded. The page that opened the dialog while
-    /// it was created can have failed too, and then a dialog that did not close is over the page that was shown before.
+    /// page below it with what its region shows now, which the page can have attached and filled under the dialog, unless
+    /// the page was taken back because its view was not loaded. The page that opened the dialog while it was created can
+    /// have failed too, and then a dialog that did not close is over the page that was shown before.
     /// </summary>
     /// <returns>
     /// The same when the dialog is still open over its page or none was, or <see langword="null"/> if nothing is left.
@@ -251,8 +252,10 @@ internal readonly record struct ShownRoute(
         var number = Creating is null ? PageNumber : Creating.Page;
         var hasNoPage = number is { } page ? below.IsTakenBack(page) : Creating is { IsAbandoned: true };
         if (hasNoPage) return isOpen ? Read(dialog.LeafNavigator) : null;
+        if (isOpen) return this;
 
-        return isOpen ? this : new(Page, Page, below);
+        // Another page there is one of the navigation that failed
+        return below.Route.IsSameLocationAs(Page) ? Read(below.LeafNavigator) : new(Page, Page, below);
     }
 }
 

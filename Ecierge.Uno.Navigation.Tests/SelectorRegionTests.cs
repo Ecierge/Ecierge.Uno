@@ -1005,6 +1005,67 @@ public class SelectorRegionTests
     }
 
     [TestMethod]
+    [DataRow("Physical/Leased", true, DisplayName = "that the history has")]
+    [DataRow("Physical/Leased", false, DisplayName = "that was opened meanwhile")]
+    [DataRow("Report/5/Details", false, DisplayName = "that was opened meanwhile, over the page of a value")]
+    [DataRow(null, false, DisplayName = "that was opened meanwhile, over an empty region")]
+    public async Task A_route_that_fails_after_it_closed_a_dialog_must_leave_the_history_at_what_the_page_showed_under_the_dialog(string? below, bool isDialogRecorded)
+    {
+        var rules = new TaskCompletionSource<bool>();
+        using var host = CreateHost(rules: new GatedAuthorizationService(route => route.ToPath() == "Login" ? rules.Task : null));
+        host.Plan.Intercept = (_, request) => request.NameSegment.Name == "Login" ? new NavigationResult("The page cannot be created") : null;
+        // The page attaches its region only under the dialog
+        host.Plan.ChildNavigatorType = _ => null;
+        await host.Root.NavigateRouteAsync(this, "Form/!Note");
+        if (!isDialogRecorded) ((FakeDialogNavigator)host.Root.ChildNavigator!).CloseByUser();
+        var note = Routing.Route.Empty.Add(host.Root.Route.LastNamedSegment!.NameSegment.Nested.Single(segment => segment.Name == "Note"));
+        var changes = new List<RouteChangedEventArgs>();
+        host.Services.GetRequiredService<IRouteNotifier>().RouteChanged += (_, e) => changes.Add(e);
+        var leaving = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+        if (!isDialogRecorded) await host.Root.NavigateRouteAsync(this, note);
+        host.Plan.ChildNavigatorType = segment => segment.NestedAfterData.Any(nested => nested is not DialogSegment) ? typeof(FakeSelectorNavigator) : null;
+        var region = ((FakeNavigator)host.Root).AttachRegion();
+        if (below is not null) await region.NavigateRouteAsync(this, below);
+        var dialogs = OpenDialogs(host);
+
+        rules.SetResult(true);
+        var response = await leaving;
+
+        var shown = below is null ? "Form" : $"Form/{below}";
+        Assert.AreSequenceEqual(new[] { "Note" }, dialogs, "Expected the dialog over the page while the route waits for the rules.");
+        Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the page not to be created.");
+        Assert.IsEmpty(OpenDialogs(host), "Expected the dialog to be closed, as its page was to be replaced.");
+        Assert.AreEqual(shown, host.Root.ActualRoute.ToPath(), "Expected the page with what its region shows.");
+        Assert.AreEqual(shown, host.Root.Journal.Current!.Path, "Expected the history to stand at what is shown.");
+        Assert.AreEqual(below is null ? 0 : 1, host.Root.Journal.CurrentIndex, "Expected only the page before it.");
+        var change = Assert.ContainsSingle(changes, "Expected one announcement.");
+        Assert.AreEqual(shown, change.Response!.Route.ToPath(), "Expected what is shown to be announced.");
+        Assert.AreSame(region.LeafNavigator, change.Navigator, "Expected the region that is the innermost one now.");
+    }
+
+    [TestMethod]
+    public async Task A_route_that_fails_after_it_replaced_a_page_that_was_shown_with_a_dialog_meanwhile_must_leave_the_history_at_that_page()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        using var host = CreateHost(rules: new GatedAuthorizationService(route => route.ToPath() == "Form/Physical/Leased" ? rules.Task : null));
+        host.Plan.Loading = segment => segment.Name == "Physical" ? Task.FromException(new TimeoutException("The view of 'Physical' was not loaded.")) : null;
+        var changes = new List<RouteChangedEventArgs>();
+        host.Services.GetRequiredService<IRouteNotifier>().RouteChanged += (_, e) => changes.Add(e);
+        var leaving = host.Root.NavigateRouteAsync(this, "Form/Physical/Leased").AsTask();
+        var opened = await host.Root.NavigateRouteAsync(this, "Login/!Help");
+
+        rules.SetResult(true);
+        var response = await leaving;
+
+        Assert.IsTrue(opened.Success, "Expected the page with its dialog while the route waits for the rules.");
+        Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the item not to be shown.");
+        Assert.IsEmpty(OpenDialogs(host), "Expected the dialog to be closed, as its page was replaced.");
+        Assert.AreEqual("Form", host.Root.ActualRoute.ToPath(), "Expected the page that the route showed before it failed.");
+        Assert.AreSequenceEqual(new[] { "Login" }, Paths(host), "Expected the page of the navigation that succeeded, not of the one that failed.");
+        Assert.AreEqual("Login", Assert.ContainsSingle(changes, "Expected one announcement.").Response!.Route.ToPath(), "Expected that page to be announced.");
+    }
+
+    [TestMethod]
     public async Task A_dialog_of_a_page_that_fails_must_give_the_region_under_it_back_when_the_user_closes_it()
     {
         using var host = CreateHost();
