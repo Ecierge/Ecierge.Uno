@@ -359,6 +359,7 @@ public partial class GroupedComboBox : ListViewBase
         };
         // The box does not watch its selection while it is unloaded, so the selection can have been renamed meanwhile
         Loaded += (_, _) => RefreshDisplay();
+        SizeChanged += (_, _) => UpdateDropDownWidth();
         Items.VectorChanged += (_, _) => ForgetTexts();
 #if HAS_UNO
         // Uno reports no change of Items when the items of a group change, so the box observes the groups itself
@@ -395,6 +396,7 @@ public partial class GroupedComboBox : ListViewBase
         contentPresenter = GetTemplateChild(ContentPresenter) as ContentPresenter;
         AttachTemplateParts();
 
+        UpdateDropDownWidth();
         UpdateTabStop();
         UpdateDisplay(keepText: false);
         UpdateFieldNames();
@@ -441,6 +443,14 @@ public partial class GroupedComboBox : ListViewBase
         if (textBox is not null) textBox.TextChanged -= OnTextChanged;
         if (dropDownButton is not null) dropDownButton.Click -= OnDropDownButtonClick;
         if (contentPresenter is not null) contentPresenter.Tapped -= OnFieldTapped;
+    }
+
+    /// <summary>
+    /// Makes the drop-down at least as wide as the box. The template cannot do it, because the box may have no <see cref="FrameworkElement.Width"/>, only an actual one.
+    /// </summary>
+    private void UpdateDropDownWidth()
+    {
+        if (dropDown is FrameworkElement panel) panel.MinWidth = ActualWidth;
     }
 
     #region Display

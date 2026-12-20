@@ -247,8 +247,8 @@
                        ShouldConstrainToRootBounds="True"
                        IsLightDismissEnabled="True"
                        LightDismissOverlayMode="{TemplateBinding LightDismissOverlayMode}">
+                  <!-- The box makes it at least as wide as itself -->
                   <Border x:Name="PopupBorder"
-                          MinWidth="{TemplateBinding Width}"
                           MaxHeight="500"
                           Margin="0"
                           HorizontalAlignment="Stretch"
