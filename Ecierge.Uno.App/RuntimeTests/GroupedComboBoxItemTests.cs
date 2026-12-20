@@ -32,7 +32,7 @@ public sealed class GroupedComboBoxItemTests
         foreach (var floor in page.Floors)
         {
             var container = Assert.IsInstanceOfType<GroupedComboBoxItem>(page.ContainerOf(floor));
-            Assert.AreEqual(floor.Name, TextOf(container));
+            Assert.AreEqual(floor.Name, GroupedComboBoxPage.TextOf(container));
         }
     }
 
@@ -58,7 +58,7 @@ public sealed class GroupedComboBoxItemTests
         var container = page.ContainerOf(page.Floors[0]);
         Assert.AreEqual("App", container.Tag);
         Assert.IsNotNull(CommonStateOf(container), "The item lost its template.");
-        Assert.AreEqual("N1", TextOf(container));
+        Assert.AreEqual("N1", GroupedComboBoxPage.TextOf(container));
     }
 
     [TestMethod]
@@ -173,7 +173,7 @@ public sealed class GroupedComboBoxItemTests
 
         await page.SetDropDownOpenAsync(true);
 
-        Assert.AreEqual("North", TextOf(page.ContainerOf(page.Floors[0])));
+        Assert.AreEqual("North", GroupedComboBoxPage.TextOf(page.ContainerOf(page.Floors[0])));
         Assert.AreEqual("North", page.DisplayedText());
     }
 
@@ -206,7 +206,7 @@ public sealed class GroupedComboBoxItemTests
         Assert.AreEqual("Two", page.DisplayedText());
         await page.SetDropDownOpenAsync(true);
 
-        Assert.AreEqual("Two", TextOf(page.ContainerOf(items[1])));
+        Assert.AreEqual("Two", GroupedComboBoxPage.TextOf(page.ContainerOf(items[1])));
     }
 
     [TestMethod]
@@ -224,8 +224,6 @@ public sealed class GroupedComboBoxItemTests
 
         Assert.AreEqual("Two", page.DisplayedText());
     }
-
-    private static string TextOf(DependencyObject container) => string.Concat(UIHelper.GetChildren<TextBlock>(container).Select(block => block.Text));
 
     private static string? CommonStateOf(DependencyObject container) =>
         VisualTreeHelper.GetChildrenCount(container) == 0

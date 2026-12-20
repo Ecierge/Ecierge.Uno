@@ -32,6 +32,9 @@ using Windows.UI.Core;
 /// <para>
 /// The text of an item is followed when the item, or a step of <see cref="ItemsControl.DisplayMemberPath"/>, reports its change through <see cref="INotifyPropertyChanged"/>. The text of a <see cref="TextBlock"/> and the content of a <see cref="GroupedComboBoxItem"/> are followed too, other dependency properties are not. A change that is not reported can be missed by the search for a typed text until the box gets the focus again, and the closed box shows the former text until the item is selected again.
 /// </para>
+/// <para>
+/// A value object selects the item that is equal to it. On Windows it does so only as <see cref="Selector.SelectedItem"/>, and in a grouped source only when the groups are observable, for example an <see cref="System.Collections.ObjectModel.ObservableCollection{T}"/>; otherwise WinUI finds only the very object that the source holds.
+/// </para>
 /// </remarks>
 [TemplatePart(Name = EditableText, Type = typeof(TextBox))]
 [TemplatePart(Name = Popup, Type = typeof(Popup))]
@@ -1205,4 +1208,14 @@ public partial class GroupedComboBox : ListViewBase
     {
         return new GroupedComboBoxItem();
     }
+
+#if HAS_UNO
+    /// <inheritdoc/>
+    protected override void PrepareContainerForItemOverride(DependencyObject element, object item)
+    {
+        // The base class does the same, but a container that reports it makes Uno select its item again, and that is the first one of equal items
+        if (element is GroupedComboBoxItem container) container.ShowSelection(IndexFromContainer(container) == SelectedIndex);
+        base.PrepareContainerForItemOverride(element, item);
+    }
+#endif
 }
