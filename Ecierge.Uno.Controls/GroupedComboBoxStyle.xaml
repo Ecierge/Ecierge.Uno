@@ -204,6 +204,7 @@
                              VerticalAlignment="Center"
                              Style="{StaticResource ComboBoxItemPill}"
                              HorizontalAlignment="Left"
+                             IsHitTestVisible="False"
                              Visibility="Collapsed"/>
 
                   <Border x:Name="DropDownOverlay"

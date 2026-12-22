@@ -14,6 +14,7 @@ using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using Windows.Foundation;
@@ -437,6 +438,27 @@ public sealed class GroupedComboBoxTests
         try
         {
             pointer.Tap(page.Field);
+            await UIHelper.WaitForIdle();
+
+            Assert.IsTrue(page.Box.IsDropDownOpen);
+        }
+        finally
+        {
+            pointer.CleanupPointers();
+        }
+    }
+
+    [TestMethod]
+    public async Task Clicking_the_focus_mark_of_a_box_that_is_not_editable_must_open_the_drop_down()
+    {
+        var pointer = TestInput.RequirePointer();
+        var page = await GroupedComboBoxPage.LoadAsync();
+        await page.FocusBoxAsync();
+        var mark = UIHelper.GetChild<Rectangle>("FocusedLine", page.Box);
+        Assert.AreEqual(Visibility.Visible, mark.Visibility, "The focused box shows no mark.");
+        try
+        {
+            pointer.Tap(mark);
             await UIHelper.WaitForIdle();
 
             Assert.IsTrue(page.Box.IsDropDownOpen);
