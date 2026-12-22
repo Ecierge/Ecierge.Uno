@@ -3,6 +3,7 @@ namespace Ecierge.Uno.Controls;
 using System;
 using System.ComponentModel;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
@@ -118,6 +119,11 @@ public partial class GroupedComboBox : ListViewBase
     private readonly List<Action> stopWatchingSelection = [];
 
     private readonly BindingEvaluator bindingEvaluator = new();
+
+    /// <summary>
+    /// A step of a property path, a property or an indexer: "Rooms[0].Name" reads Rooms, then its item at 0, then Name.
+    /// </summary>
+    private static readonly Regex PathStep = new(@"\[[^\]]*\]|[^.\[]+", RegexOptions.CultureInvariant);
 
 #if HAS_UNO
     /// <summary>
@@ -525,16 +531,18 @@ public partial class GroupedComboBox : ListViewBase
 
         PropertyChangedEventHandler handler = (_, _) => onChange();
         var source = ContentOf(item);
-        foreach (var step in (DisplayMemberPath ?? string.Empty).Split('.'))
+        var steps = PathStep.Matches(DisplayMemberPath ?? string.Empty);
+        for (var read = 0; source is not null; read++)
         {
             if (source is INotifyPropertyChanged observable)
             {
                 observable.PropertyChanged += handler;
                 stopWatching.Add(() => observable.PropertyChanged -= handler);
             }
-            if (source is null || step.Length == 0) return;
+            // What the last step gives is the text itself
+            if (read >= steps.Count - 1) return;
 
-            source = bindingEvaluator.GetValue(source, step);
+            source = bindingEvaluator.GetValue(source, steps[read].Value);
         }
     }
 

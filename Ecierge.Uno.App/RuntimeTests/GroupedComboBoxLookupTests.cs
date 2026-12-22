@@ -2,6 +2,7 @@ namespace Ecierge.Uno.App.RuntimeTests;
 
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Threading.Tasks;
 
@@ -350,6 +351,43 @@ public sealed class GroupedComboBoxLookupTests
         Assert.AreSame(rows[1], page.Box.SelectedItem);
     }
 
+    [TestMethod]
+    public async Task Text_of_a_closed_box_must_follow_an_item_of_a_collection_on_the_DisplayMemberPath()
+    {
+        var wing = new Wing(new Room("Hall", notifies: true));
+        var page = await LoadWingAsync(wing);
+        page.Box.SelectedItem = wing;
+        await UIHelper.WaitForIdle();
+        Assert.AreEqual("Hall", page.DisplayedText());
+
+        wing.Rooms[0] = new Room("Lobby", notifies: true);
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual("Lobby", page.DisplayedText());
+    }
+
+    [TestMethod]
+    public async Task Typed_text_must_follow_an_item_of_a_collection_on_the_DisplayMemberPath()
+    {
+        var wing = new Wing(new Room("Hall", notifies: true));
+        var page = await LoadWingAsync(wing, isEditable: true);
+        await page.FocusBoxAsync();
+        await EnterAsync(page, "Hall");
+
+        wing.Rooms[0] = new Room("Lobby", notifies: true);
+        await EnterAsync(page, string.Empty);
+        await EnterAsync(page, "Lobby");
+
+        Assert.AreSame(wing, page.Box.SelectedItem);
+    }
+
+    private static Task<GroupedComboBoxPage> LoadWingAsync(Wing wing, bool isEditable = false) =>
+        GroupedComboBoxPage.LoadAsync(isEditable, configure: box =>
+        {
+            box.ItemsSource = new List<Wing> { wing };
+            box.DisplayMemberPath = $"{nameof(Wing.Rooms)}[0].{nameof(Room.Name)}";
+        });
+
     /// <summary>
     /// Takes the box out of the page, makes the change and puts it back.
     /// </summary>
@@ -413,6 +451,14 @@ internal sealed class Renamer(Room room, string name)
         room.Name = name;
         return nameof(Renamer);
     }
+}
+
+/// <summary>
+/// An item whose name is that of the first room of its collection.
+/// </summary>
+internal sealed class Wing(Room room)
+{
+    public ObservableCollection<Room> Rooms { get; } = [room];
 }
 
 /// <summary>
