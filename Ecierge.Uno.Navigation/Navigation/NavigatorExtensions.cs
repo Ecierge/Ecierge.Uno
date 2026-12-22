@@ -751,6 +751,8 @@ public static class NavigatorExtensions
         // The regions were read before anything is waited for. A newer navigation can show another page in place of one that
         // stays while the rules are asked or the dialogs close, and then the rest of the route has nowhere to go
         var kept = chain.Take(changed).Select(region => (Region: region, Page: region.Route)).ToList();
+        // The same for the pages in the region that is emptied. The dialogs over them are closed by this navigation
+        var emptied = extra?.ActualRoute.WithoutDialog();
         bool IsReplaced()
         {
             Navigator? shown = root;
@@ -760,7 +762,8 @@ public static class NavigatorExtensions
                 shown = region.ChildNavigator;
             }
 
-            return !hasNoRegion && !ReferenceEquals(shown, start);
+            if (!hasNoRegion && !ReferenceEquals(shown, start)) return true;
+            return emptied is not null && !extra!.ActualRoute.WithoutDialog().IsSameLocationAs(emptied);
         }
 
         ValueTask<NavigationResponse> Retry() => root.NavigateToAsync(initiator, target, historyMode, NavigationMode.Refresh);

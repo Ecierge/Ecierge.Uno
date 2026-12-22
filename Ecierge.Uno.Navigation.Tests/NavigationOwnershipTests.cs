@@ -227,6 +227,26 @@ public class NavigationOwnershipTests
     }
 
     [TestMethod]
+    public async Task A_region_to_empty_that_shows_another_page_after_the_rules_were_asked_must_keep_it()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        using var host = CreateHostWithRules(new GatedAuthorizationService(route => route.ToPath() == "Building/b1" ? rules.Task : null));
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var region = (FakeNavigator)host.Root.ChildNavigator!;
+        var pending = host.Root.NavigateToAsync(this, host.Root.ActualRoute.Take(2)).AsTask();
+        await region.NavigateRouteAsync(this, "Assets");
+
+        rules.SetResult(true);
+        var response = await pending;
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the route whose page is gone to be given up.");
+        Assert.AreEqual(0, region.ClearCount, "Expected the region not to be emptied.");
+        Assert.AreEqual("Building/b1/Assets", host.Root.ActualRoute.ToPath(), "Expected the newer page to stay as it is.");
+        Assert.AreEqual("Building/b1/Assets", host.Root.Journal.Current!.Path, "Expected the entry of the page that is shown.");
+    }
+
+    [TestMethod]
     public async Task A_page_that_fails_after_a_newer_page_was_shown_must_not_put_the_old_state_back()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer());
