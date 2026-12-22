@@ -595,7 +595,8 @@ public class NavigationOwnershipTests
         var response = await host.Root.GoBackAsync(this, 2);
 
         Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the move to fail.");
-        Assert.AreEqual(host.Root.ActualRoute.ToPath(), host.Root.Journal.Current!.Path, "Expected the entry of what is shown.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page below the dialog to stay.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.Journal.Current!.Path, "Expected the entry of what is shown.");
     }
 
     [TestMethod]
