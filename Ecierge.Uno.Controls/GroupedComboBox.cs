@@ -145,9 +145,15 @@ public partial class GroupedComboBox : ListViewBase
     private Action? stopObservingGroups;
 
     /// <summary>
-    /// The item of the drop-down that has the focus, with the number of the rows of the same item before it, or <see langword="null"/> when the focus is not on an item.
+    /// The item of the drop-down that has the focus, with its group and its place in that group, or <see langword="null"/> when the focus is not on an item.
+    /// Equal values of several groups are one item, which only the group tells apart.
     /// </summary>
-    private (object? Item, int RowsBefore, FocusState FocusState)? focusedRow;
+    private (object? Item, object? Group, int IndexInGroup, FocusState FocusState)? focusedRow;
+
+    /// <summary>
+    /// The groups of the source that the box observes, each with its items.
+    /// </summary>
+    private IReadOnlyList<(object Group, IObservableVector<object> GroupItems)> observedGroups = [];
 #endif
 
     #region IsDropDownOpen
@@ -910,14 +916,12 @@ public partial class GroupedComboBox : ListViewBase
     /// <summary>
     /// The index of the item itself, or of an equal one when the source has other objects by now, and -1 when there is none.
     /// </summary>
-    /// <param name="item">The item to find.</param>
-    /// <param name="rowsBefore">How many rows of the same item to pass by, because equal values of several groups are the same item. The last row counts when there are fewer.</param>
-    private int IndexOfItem(object? item, int rowsBefore = 0)
+    private int IndexOfItem(object? item)
     {
         // Items of Uno does not find a row of a grouped source that is its own container
         var items = Items.ToList();
-        var rows = Enumerable.Range(0, items.Count).Where(index => IsSameItem(items[index], item)).Take(rowsBefore + 1).ToList();
-        return rows.Count > 0 ? rows[^1] : items.IndexOf(item);
+        var index = items.FindIndex(candidate => IsSameItem(candidate, item));
+        return index >= 0 ? index : items.IndexOf(item);
     }
 
     /// <summary>
@@ -938,13 +942,14 @@ public partial class GroupedComboBox : ListViewBase
         StopObservingGroups();
         if (!IsLoaded || ItemsSource is not ICollectionView { CollectionGroups: { } groups }) return;
 
-        var observed = groups.OfType<ICollectionViewGroup>().Select(group => group.GroupItems).ToList();
+        var observed = groups.OfType<ICollectionViewGroup>().Select(group => (group.Group, group.GroupItems)).ToList();
+        observedGroups = observed;
         groups.VectorChanged += OnGroupsChanged;
-        foreach (var items in observed) items.VectorChanged += OnGroupItemsChanged;
+        foreach (var (_, items) in observed) items.VectorChanged += OnGroupItemsChanged;
         stopObservingGroups = () =>
         {
             groups.VectorChanged -= OnGroupsChanged;
-            foreach (var items in observed) items.VectorChanged -= OnGroupItemsChanged;
+            foreach (var (_, items) in observed) items.VectorChanged -= OnGroupItemsChanged;
         };
 
         // Uno applied the changes made while nothing observed the groups in the same wrong way
@@ -955,6 +960,7 @@ public partial class GroupedComboBox : ListViewBase
     {
         stopObservingGroups?.Invoke();
         stopObservingGroups = null;
+        observedGroups = [];
     }
 
     private void OnGroupsChanged(IObservableVector<object> sender, IVectorChangedEventArgs e)
@@ -966,7 +972,24 @@ public partial class GroupedComboBox : ListViewBase
     private void OnGroupItemsChanged(IObservableVector<object> sender, IVectorChangedEventArgs e)
     {
         ForgetTexts();
+        MoveFocusedRow(sender, e);
         RebuildGroupedContainers();
+    }
+
+    /// <summary>
+    /// Keeps the focused row at its item when an item of its group is added or removed before it.
+    /// </summary>
+    private void MoveFocusedRow(IObservableVector<object> groupItems, IVectorChangedEventArgs change)
+    {
+        if (focusedRow is not { } row || !observedGroups.Any(other => ReferenceEquals(other.GroupItems, groupItems) && ReferenceEquals(other.Group, row.Group))) return;
+
+        var shift = change.CollectionChange switch
+        {
+            CollectionChange.ItemInserted when change.Index <= row.IndexInGroup => 1,
+            CollectionChange.ItemRemoved when change.Index < row.IndexInGroup => -1,
+            _ => 0,
+        };
+        focusedRow = row with { IndexInGroup = row.IndexInGroup + shift };
     }
 
     /// <summary>
@@ -977,9 +1000,32 @@ public partial class GroupedComboBox : ListViewBase
         var index = GetFocusedIndex();
         if (index < 0) return;
 
-        var item = Items[index];
         var focusState = (GetFocusedElement() as Control)?.FocusState ?? FocusState.Programmatic;
-        focusedRow = (item, Items.Take(index).Count(other => IsSameItem(other, item)), focusState);
+        var (group, indexInGroup) = PlaceInGroups(index);
+        focusedRow = (Items[index], group, indexInGroup, focusState);
+    }
+
+    /// <summary>
+    /// The group of the item at an index and the place of the item in that group, or no group when the box observes none.
+    /// </summary>
+    private (object? Group, int IndexInGroup) PlaceInGroups(int index)
+    {
+        foreach (var (group, groupItems) in observedGroups)
+        {
+            if (index < groupItems.Count) return (group, index);
+            index -= groupItems.Count;
+        }
+
+        return (null, -1);
+    }
+
+    /// <summary>
+    /// The index of the row at its place in its group, or of the same item anywhere when the place holds another item by now, and -1 when there is none.
+    /// </summary>
+    private int IndexOfRow(object? item, object? group, int indexInGroup)
+    {
+        var index = observedGroups.TakeWhile(other => !ReferenceEquals(other.Group, group)).Sum(other => other.GroupItems.Count) + indexInGroup;
+        return indexInGroup >= 0 && index < Items.Count && IsSameItem(Items[index], item) ? index : IndexOfItem(item);
     }
 
     /// <summary>
@@ -1010,7 +1056,7 @@ public partial class GroupedComboBox : ListViewBase
             if (!IsDropDownOpen || row is null && IsFocusWithin(this)) return;
 
             dropDown?.UpdateLayout();
-            var index = row is { } focused ? IndexOfItem(focused.Item, focused.RowsBefore) : -1;
+            var index = row is { } focused ? IndexOfRow(focused.Item, focused.Group, focused.IndexInGroup) : -1;
             FocusItem(index >= 0 ? index : FindStartItem(), row?.FocusState ?? FocusState.Programmatic);
         });
     }

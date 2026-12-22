@@ -3,6 +3,7 @@ namespace Ecierge.Uno.App.RuntimeTests;
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -357,6 +358,48 @@ public sealed class GroupedComboBoxValueObjectTests
 
         Assert.AreEqual(1, FocusedIndexOf(page));
     }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Removing_an_equal_item_before_the_focused_one_must_keep_the_focus_on_it(bool wholeGroup)
+    {
+        var groups = ThreeGroupsWithAnEqualItem();
+        var page = await LoadAsync(groups);
+        await page.SetDropDownOpenAsync(true);
+        await FocusRowAsync(page, 2);
+
+        if (wholeGroup) groups.RemoveAt(0);
+        else groups[0].RemoveAt(1);
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual(wholeGroup ? 0 : 1, FocusedIndexOf(page));
+    }
+
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(1)]
+    public async Task Adding_an_equal_item_before_the_focused_one_must_keep_the_focus_on_it(int changedGroup)
+    {
+        var groups = ThreeGroupsWithAnEqualItem();
+        var page = await LoadAsync(groups);
+        await page.SetDropDownOpenAsync(true);
+        await FocusRowAsync(page, 2);
+
+        groups[changedGroup].Insert(0, StructOf(20));
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual(3, FocusedIndexOf(page));
+    }
+
+    /// <summary>
+    /// Three groups with an item of the same value each. The one of the second group is at index 2.
+    /// </summary>
+    private static ObservableCollection<ObservableGroup<string, Money>> ThreeGroupsWithAnEqualItem() =>
+        [new("Standard", [StructOf(10), StructOf(20)]), new("Deluxe", [StructOf(20), StructOf(30)]), new("Suite", [StructOf(20), StructOf(40)])];
+
+    private static Task<GroupedComboBoxPage> LoadAsync(ObservableCollection<ObservableGroup<string, Money>> groups) =>
+        GroupedComboBoxPage.LoadAsync(configure: box => box.ItemsSource = new CollectionViewSource { IsSourceGrouped = true, Source = groups }.View);
 
     private static Task<GroupedComboBoxPage> LoadAsync(bool isStruct, bool isEditable = false, Action<GroupedComboBox>? configure = null, IEnumerable<object>? groups = null) =>
         GroupedComboBoxPage.LoadAsync(isEditable, box =>
