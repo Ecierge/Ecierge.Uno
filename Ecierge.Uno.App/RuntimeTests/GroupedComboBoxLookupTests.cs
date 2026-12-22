@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 
 using Ecierge.Uno.Controls;
 
+using Microsoft.UI.Xaml;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using global::Uno.UI.RuntimeTests;
@@ -397,7 +398,13 @@ public sealed class GroupedComboBoxLookupTests
         page.Panel.Children.RemoveAt(index);
         await UIHelper.WaitForIdle();
         change();
+        // WinUI raises Loaded after a layout pass, which can come after the dispatcher gets idle. The handler of the box runs before this one
+        var loaded = new TaskCompletionSource();
+        void OnLoaded(object sender, RoutedEventArgs e) => loaded.TrySetResult();
+        page.Box.Loaded += OnLoaded;
         page.Panel.Children.Insert(index, page.Box);
+        await loaded.Task;
+        page.Box.Loaded -= OnLoaded;
         await UIHelper.WaitForIdle();
     }
 
