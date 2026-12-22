@@ -96,7 +96,7 @@ public sealed class GroupedComboBoxTests
         {
             if (hasOwnPadding) box.Padding = new Thickness(30, 5, 0, 7);
         });
-        var placeholderLeft = LeftOf(page.Placeholder, page.Box);
+        var placeholderLeft = LeftOf(page.Placeholder, page.Box) + page.Placeholder.Padding.Left;
 
         page.Box.SelectedItem = page.Floors[0];
         await UIHelper.WaitForIdle();

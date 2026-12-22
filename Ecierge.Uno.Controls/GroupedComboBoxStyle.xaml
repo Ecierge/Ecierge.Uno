@@ -227,7 +227,6 @@
                                FontFamily="{TemplateBinding FontFamily}"
                                FontSize="{TemplateBinding FontSize}"
                                FontWeight="{TemplateBinding FontWeight}"
-                               Padding="{ThemeResource ComboBoxPadding}"
                                Foreground="{TemplateBinding PlaceholderForeground}"
                                Text="{TemplateBinding PlaceholderText}" />
                   </ContentPresenter>
