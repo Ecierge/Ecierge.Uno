@@ -703,6 +703,23 @@ public sealed class GroupedComboBoxTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Field_must_have_the_FontSize_of_the_box(bool isEditable)
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable, configure: box =>
+        {
+            box.FontSize = 20;
+            box.SelectedIndex = 0;
+        });
+
+        page.Box.UpdateLayout();
+        var size = isEditable ? page.TextBox.FontSize : UIHelper.GetChildren<TextBlock>(page.Field).Single().FontSize;
+
+        Assert.AreEqual(20, size);
+    }
+
+    [TestMethod]
     public async Task Accepting_an_item_with_a_line_break_in_its_text_must_keep_it_selected()
     {
         var page = await GroupedComboBoxPage.LoadAsync(isEditable: true, groups: [new FloorGroup("North", "North", "North\nAnnex")]);
