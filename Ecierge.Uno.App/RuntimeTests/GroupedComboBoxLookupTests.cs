@@ -320,6 +320,36 @@ public sealed class GroupedComboBoxLookupTests
         Assert.AreEqual("Lobby", page.DisplayedText());
     }
 
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Selected_row_must_show_the_content_that_replaces_its_content(bool isEditable)
+    {
+        GroupedComboBoxItem[] rows = [new() { Content = "Hall" }];
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable, configure: box => box.ItemsSource = rows);
+        page.Box.SelectedItem = rows[0];
+        await UIHelper.WaitForIdle();
+
+        rows[0].Content = "Lobby";
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual("Lobby", page.DisplayedText());
+    }
+
+    [TestMethod]
+    public async Task Typed_text_must_find_a_row_by_the_content_that_replaces_its_content()
+    {
+        GroupedComboBoxItem[] rows = [new() { Content = "Hall" }, new() { Content = "Attic" }];
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable: true, configure: box => box.ItemsSource = rows);
+        await page.FocusBoxAsync();
+        await EnterAsync(page, "Hall");
+
+        rows[1].Content = "Lobby";
+        await EnterAsync(page, "Lobby");
+
+        Assert.AreSame(rows[1], page.Box.SelectedItem);
+    }
+
     /// <summary>
     /// Takes the box out of the page, makes the change and puts it back.
     /// </summary>

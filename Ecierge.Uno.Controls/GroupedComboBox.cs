@@ -108,14 +108,14 @@ public partial class GroupedComboBox : ListViewBase
     private int textChanges;
 
     /// <summary>
-    /// The items of that search which report the changes of their properties.
+    /// What stops watching the changes of the texts of that search.
     /// </summary>
-    private readonly List<INotifyPropertyChanged> watchedItems = [];
+    private readonly List<Action> stopWatchingItems = [];
 
     /// <summary>
-    /// The objects that the text of the selected item is read from, while the box watches the changes of their properties.
+    /// What stops watching the changes of the text of the selected item.
     /// </summary>
-    private readonly List<INotifyPropertyChanged> watchedSelection = [];
+    private readonly List<Action> stopWatchingSelection = [];
 
     private readonly BindingEvaluator bindingEvaluator = new();
 
@@ -336,7 +336,7 @@ public partial class GroupedComboBox : ListViewBase
             IsDropDownOpen = false;
             // The items can live longer than the box
             ForgetTexts();
-            Unwatch(watchedSelection, OnSelectionPropertyChanged);
+            StopWatching(stopWatchingSelection);
         };
         // The box does not watch its selection while it is unloaded, so the selection can have been renamed meanwhile
         Loaded += (_, _) => RefreshDisplay();
@@ -505,28 +505,32 @@ public partial class GroupedComboBox : ListViewBase
         VisualStateManager.GoToState(this, isEmpty ? PlaceholderVisible : PlaceholderCollapsed, false);
     }
 
-    /// <summary>
-    /// What the fields show for an item: the content of an item that is its own container.
-    /// </summary>
     private void WatchSelection(object? selection)
     {
         // A step of the path can be another object by now
-        Unwatch(watchedSelection, OnSelectionPropertyChanged);
-        if (selection is not null) WatchTextSources(selection, OnSelectionPropertyChanged, watchedSelection);
+        StopWatching(stopWatchingSelection);
+        if (selection is not null) WatchTextSources(selection, OnSelectionTextChanged, stopWatchingSelection);
     }
 
     /// <summary>
-    /// Subscribes to every object that the text of an item is read from: its content and the steps of <see cref="ItemsControl.DisplayMemberPath"/> before the value.
+    /// Watches everything that the text of an item is read from: the content of its row when it is its own container, that content and the steps of <see cref="ItemsControl.DisplayMemberPath"/> before the value.
     /// </summary>
-    private void WatchTextSources(object item, PropertyChangedEventHandler handler, List<INotifyPropertyChanged> watched)
+    private void WatchTextSources(object item, Action onChange, List<Action> stopWatching)
     {
+        if (item is GroupedComboBoxItem row)
+        {
+            var token = row.RegisterPropertyChangedCallback(ContentControl.ContentProperty, (_, _) => onChange());
+            stopWatching.Add(() => row.UnregisterPropertyChangedCallback(ContentControl.ContentProperty, token));
+        }
+
+        PropertyChangedEventHandler handler = (_, _) => onChange();
         var source = ContentOf(item);
         foreach (var step in (DisplayMemberPath ?? string.Empty).Split('.'))
         {
             if (source is INotifyPropertyChanged observable)
             {
                 observable.PropertyChanged += handler;
-                watched.Add(observable);
+                stopWatching.Add(() => observable.PropertyChanged -= handler);
             }
             if (source is null || step.Length == 0) return;
 
@@ -534,18 +538,21 @@ public partial class GroupedComboBox : ListViewBase
         }
     }
 
-    private static void Unwatch(List<INotifyPropertyChanged> watched, PropertyChangedEventHandler handler)
+    private static void StopWatching(List<Action> stopWatching)
     {
-        foreach (var source in watched) source.PropertyChanged -= handler;
-        watched.Clear();
+        foreach (var stop in stopWatching) stop();
+        stopWatching.Clear();
     }
 
     // A text that the user typed stays, the one that the box wrote follows its item
     private void RefreshDisplay() => UpdateDisplay(keepText: textBox?.Text != writtenText);
 
     // An item can report a change on any thread
-    private void OnSelectionPropertyChanged(object? sender, PropertyChangedEventArgs e) => DispatcherQueue.TryEnqueue(RefreshDisplay);
+    private void OnSelectionTextChanged() => DispatcherQueue.TryEnqueue(RefreshDisplay);
 
+    /// <summary>
+    /// What the fields show for an item: the content of an item that is its own container.
+    /// </summary>
     private static object? ContentOf(object? item) => item is GroupedComboBoxItem row ? row.Content : item;
 
     private string GetItemText(object? item) => ContentOf(item) switch
@@ -617,7 +624,7 @@ public partial class GroupedComboBox : ListViewBase
         foreach (var item in Items.Where(item => item is not null))
         {
             // Watched before it is read, so that no change of it is lost
-            WatchTextSources(item, OnItemPropertyChanged, watchedItems);
+            WatchTextSources(item, OnItemTextChanged, stopWatchingItems);
             found.TryAdd(GetItemText(item), item);
         }
 
@@ -625,7 +632,7 @@ public partial class GroupedComboBox : ListViewBase
     }
 
     // Only drops the search, because an item can report a change on any thread
-    private void OnItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    private void OnItemTextChanged()
     {
         Interlocked.Increment(ref textChanges);
         itemsByText = null;
@@ -634,7 +641,7 @@ public partial class GroupedComboBox : ListViewBase
     private void ForgetTexts()
     {
         itemsByText = null;
-        Unwatch(watchedItems, OnItemPropertyChanged);
+        StopWatching(stopWatchingItems);
     }
 
     private object? FindSelectableItem(string text) => Items.Where((item, index) => IsSameText(GetItemText(item), text) && CanSelectItem(index)).FirstOrDefault();
