@@ -305,6 +305,21 @@ public sealed class GroupedComboBoxLookupTests
         Assert.AreEqual("Lobby", page.TextBox.Text);
     }
 
+    [TestMethod]
+    public async Task Field_without_a_template_must_follow_the_selected_item_that_is_renamed()
+    {
+        var room = new Room("Hall", notifies: true);
+        var page = await GroupedComboBoxPage.LoadAsync(configure: box => box.ItemsSource = new List<Room> { room });
+        page.Box.SelectedItem = room;
+        await UIHelper.WaitForIdle();
+        Assert.AreEqual("Hall", page.DisplayedText());
+
+        room.Name = "Lobby";
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual("Lobby", page.DisplayedText());
+    }
+
     /// <summary>
     /// Takes the box out of the page, makes the change and puts it back.
     /// </summary>

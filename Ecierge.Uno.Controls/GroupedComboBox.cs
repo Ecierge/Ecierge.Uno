@@ -452,9 +452,8 @@ public partial class GroupedComboBox : ListViewBase
                 ? null
                 : row?.ContentTemplate ?? row?.ContentTemplateSelector?.SelectTemplate(content, contentPresenter)
                     ?? ItemTemplate ?? ItemTemplateSelector?.SelectTemplate(SelectedItem, contentPresenter);
-            // Without a template the presenter cannot follow DisplayMemberPath either
-            var showsText = isElement
-                || SelectedItem is not null && contentPresenter.ContentTemplate is null && !string.IsNullOrEmpty(DisplayMemberPath);
+            // Without a template the presenter cannot follow DisplayMemberPath, and it reads the text of its content only once
+            var showsText = isElement || SelectedItem is not null && contentPresenter.ContentTemplate is null;
             contentPresenter.Content = showsText ? text : content;
         }
         UpdatePlaceholder();
