@@ -209,6 +209,22 @@ public sealed class GroupedComboBoxItemTests
         Assert.AreEqual("Two", TextOf(page.ContainerOf(items[1])));
     }
 
+    [TestMethod]
+    public async Task Closed_box_with_an_ItemTemplate_must_show_the_text_of_a_TextBlock_item()
+    {
+        TextBlock[] items = [new() { Text = "One" }, new() { Text = "Two" }];
+        var page = await GroupedComboBoxPage.LoadAsync(configure: box =>
+        {
+            box.ItemTemplate = GroupedComboBoxPage.TextTemplate(nameof(TextBlock.Text));
+            box.ItemsSource = items;
+        });
+
+        page.Box.SelectedItem = items[1];
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual("Two", page.DisplayedText());
+    }
+
     private static string TextOf(DependencyObject container) => string.Concat(UIHelper.GetChildren<TextBlock>(container).Select(block => block.Text));
 
     private static string? CommonStateOf(DependencyObject container) =>
