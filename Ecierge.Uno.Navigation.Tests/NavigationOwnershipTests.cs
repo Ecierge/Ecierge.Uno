@@ -247,6 +247,27 @@ public class NavigationOwnershipTests
     }
 
     [TestMethod]
+    public async Task A_page_that_fails_must_keep_the_region_that_the_page_before_it_attached_meanwhile()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        var load = new TaskCompletionSource();
+        var creation = new TaskCompletionSource();
+        host.Plan.Loading = segment => segment.Name == TestRoutes.Building ? load.Task : null;
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == TestRoutes.Login ? creation.Task : null;
+        var building = host.Root.NavigateRouteAsync(this, "Building/b1/Menu").AsTask();
+        var login = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+
+        load.SetResult();
+        await building;
+        creation.SetException(new InvalidOperationException("The page cannot be created"));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => login);
+
+        Assert.IsNotNull(host.Root.ChildNavigator, "Expected the region of the page that is shown to stay attached.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page in the region to stay in the route.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu" }, Paths(host), "Expected the history to have what is shown.");
+    }
+
+    [TestMethod]
     public async Task A_page_that_fails_after_a_newer_page_was_shown_must_not_put_the_old_state_back()
     {
         using var host = TestRoutes.CreateHost(new BuildingServer());
