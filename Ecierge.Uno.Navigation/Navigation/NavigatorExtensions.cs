@@ -617,6 +617,8 @@ public static class NavigatorExtensions
             if (!result.Success)
             {
                 if (Left() is { } leftMeanwhile) return leftMeanwhile;
+                // Another navigation replaced the page of this step before it was loaded, or emptied its region
+                if (result.IsReplaced) return Superseded();
                 return Failed(FromRoot(route.TrimTill(segment)), result.Errors, denied: result.IsDenied);
             }
 

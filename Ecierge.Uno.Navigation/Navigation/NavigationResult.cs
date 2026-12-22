@@ -32,6 +32,12 @@ public readonly record struct NavigationResult
     public bool IsDenied { get; private init; }
 
     /// <summary>
+    /// Gets a value that tells that the navigation did not fail but was given up: the user went back or forward, or the
+    /// region shows the page of another navigation or was emptied.
+    /// </summary>
+    internal bool IsReplaced { get; init; }
+
+    /// <summary>
     /// Gets the reasons why the navigation failed, or an empty list if it did not.
     /// </summary>
     public IReadOnlyList<string> Errors => errors ?? [];

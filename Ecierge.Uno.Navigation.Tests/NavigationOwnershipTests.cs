@@ -13,6 +13,8 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 [TestClass, UnitTestCategory, NavigationTestCategory]
 public class NavigationOwnershipTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     private static string[] Paths(NavigationTestHost host) => host.Root.Journal.Entries.Select(e => e.Path).ToArray();
 
     // The host allows everything by default, and a route that one service allows is allowed
@@ -144,6 +146,84 @@ public class NavigationOwnershipTests
         Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the route whose page is gone to be given up.");
         Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the newer page to stay as it is.");
         Assert.AreEqual("Login", host.Root.Journal.Current!.Path, "Expected the entry of the page that is shown.");
+    }
+
+    [TestMethod]
+    [DataRow("Building", DisplayName = "the view of the page with the region")]
+    [DataRow("Menu", DisplayName = "the view of the page in the region")]
+    public async Task A_page_that_another_one_replaces_before_its_view_is_loaded_must_be_given_up(string held)
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        await host.Root.NavigateRouteAsync(this, "Login");
+        var failures = new List<NavigationFailedResponse>();
+        host.Status.NavigationFailed += (_, failed) => failures.Add(failed);
+        // A view that is taken out before it is loaded never loads
+        host.Plan.Loading = segment => segment.Name == held ? new TaskCompletionSource().Task : null;
+        var replaced = host.Root.NavigateRouteAsync(this, "Building/b2/Menu").AsTask();
+        host.Plan.Loading = null;
+
+        await host.Root.NavigateRouteAsync(this, "Login");
+        var response = await replaced.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken);
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation whose view was taken out to be given up.");
+        Assert.IsEmpty(failures, "Expected no error about a page that another one replaced.");
+        Assert.AreSequenceEqual(new[] { "Login", "Building/b1/Menu" }, Paths(host), "Expected the pages that are shown after it to be recorded.");
+    }
+
+    [TestMethod]
+    public async Task A_page_whose_region_is_emptied_before_its_view_is_loaded_must_be_given_up()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var building = host.Root.ActualRoute.Take(2);
+        host.Plan.Loading = segment => segment.Name == "Assets" ? new TaskCompletionSource().Task : null;
+        var replaced = host.Root.ChildNavigator!.NavigateRouteAsync(this, "Assets").AsTask();
+
+        await host.Root.NavigateToAsync(this, building);
+        var response = await replaced.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken);
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation whose view was taken out to be given up.");
+        Assert.AreEqual("Building/b1", host.Root.ActualRoute.ToPath(), "Expected the region to stay empty.");
+        Assert.AreEqual("Building/b1", host.Root.Journal.Current!.Path, "Expected the entry of what is shown.");
+    }
+
+    [TestMethod]
+    [DataRow(false, DisplayName = "a newer page is shown")]
+    [DataRow(true, DisplayName = "the region is emptied")]
+    public async Task A_page_that_waits_to_be_created_must_not_replace_what_a_newer_navigation_did(bool isEmptied)
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var building = host.Root.ActualRoute.Take(2);
+        var region = (FakeNavigator)host.Root.ChildNavigator!;
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        var queue = new TaskCompletionSource();
+        void HoldNext(object? sender, Routing.Route route)
+        {
+            host.Status.NavigationStarted -= HoldNext;
+            dispatcher.HoldNextAction = queue.Task;
+        }
+
+        // The older navigation is started on another thread, and its page waits for the thread of the user interface
+        host.Status.NavigationStarted += HoldNext;
+        dispatcher.HasThreadAccess = false;
+        var older = region.NavigateRouteAsync(this, "Assets").AsTask();
+        dispatcher.HasThreadAccess = true;
+        if (isEmptied) await host.Root.NavigateToAsync(this, building);
+        else await region.NavigateRouteAsync(this, "MyProperty");
+        var expected = isEmptied ? "Building/b1" : "Building/b1/MyProperty";
+        Assert.AreEqual(expected, host.Root.ActualRoute.ToPath(), "Expected the newer navigation not to wait for the older one.");
+
+        queue.SetResult();
+        var response = await older;
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the older navigation to be given up.");
+        Assert.DoesNotContain("Assets", region.Requests.Select(request => request.NameSegment.Name), "Expected its page not to be created.");
+        Assert.AreEqual(expected, host.Root.ActualRoute.ToPath(), "Expected what the newer navigation did to stay.");
+        Assert.AreEqual(expected, host.Root.Journal.Current!.Path, "Expected the entry of what is shown.");
     }
 
     [TestMethod]

@@ -136,6 +136,9 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
     public SelectorNavigator(IServiceProvider serviceProvider) : base(serviceProvider) { }
 
     /// <inheritdoc/>
+    private protected override bool RemovesPage => false;
+
+    /// <inheritdoc/>
     protected override sealed ValueTask<NavigationResult> NavigateCoreAsync(NavigationRequest request)
      => new(SelectItem(request));
 

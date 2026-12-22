@@ -2,6 +2,7 @@ namespace Ecierge.Uno.Navigation;
 
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 /// <summary>
 /// Knows which navigations of one navigator may still put back the state that they replaced. A navigation that did not
@@ -26,6 +27,12 @@ internal sealed class NavigationAttempts
         /// Gets or sets what puts the replaced state back, also for the older navigations that did not happen either.
         /// </summary>
         public Action Undo { get; set; } = undo;
+
+        /// <summary>
+        /// Gets what is cancelled when the page of the navigation is taken out of the region. A view that is taken out
+        /// before it is loaded never loads, so nobody may wait for it any more.
+        /// </summary>
+        public CancellationTokenSource Removed { get; } = new();
     }
 
     private readonly object gate = new();
@@ -36,6 +43,8 @@ internal sealed class NavigationAttempts
     private readonly List<Attempt> pending = new();
     private long started;
     private long succeeded;
+    private Attempt page = new(0, static () => { });
+    private Attempt? opening;
 
     /// <summary>
     /// Gets the number of the navigation whose page the region shows.
@@ -48,6 +57,61 @@ internal sealed class NavigationAttempts
             {
                 return succeeded;
             }
+        }
+    }
+
+    /// <summary>
+    /// Gets the navigation whose page was put into the region last. It can be older than <see cref="Shown"/>: a page that
+    /// takes long to create replaces the page of a newer navigation. After the region was emptied it is a navigation
+    /// without a page.
+    /// </summary>
+    public Attempt Page
+    {
+        get
+        {
+            lock (gate)
+            {
+                return page;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets the navigation of the page that a region attached now is inside of: the one that is created, or
+    /// <see cref="Page"/> when none is.
+    /// </summary>
+    public Attempt PageAround
+    {
+        get
+        {
+            lock (gate)
+            {
+                return opening ?? page;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Marks that the page of a navigation is created now.
+    /// </summary>
+    /// <param name="attempt">The navigation.</param>
+    public void Open(Attempt attempt)
+    {
+        lock (gate)
+        {
+            opening = attempt;
+        }
+    }
+
+    /// <summary>
+    /// Marks that the creation of the page of a navigation has ended, with a page or without.
+    /// </summary>
+    /// <param name="attempt">The navigation.</param>
+    public void Close(Attempt attempt)
+    {
+        lock (gate)
+        {
+            if (opening == attempt) opening = null;
         }
     }
 
@@ -67,19 +131,26 @@ internal sealed class NavigationAttempts
     }
 
     /// <summary>
-    /// Marks the end of a navigation that showed its page: the ones that started before it have nothing to put back.
+    /// Marks that a navigation has put its page into the region: the ones that started before it have nothing to put back,
+    /// and nobody waits for the view of the page that was there.
     /// </summary>
     /// <param name="attempt">The navigation.</param>
-    /// <returns><see langword="false"/> if a newer navigation showed its page before.</returns>
-    public bool Succeed(Attempt attempt)
+    /// <param name="removesPage">
+    /// Whether the page that was there is taken out, unlike the page of an item that a selector hides, which can still load.
+    /// </param>
+    public void Succeed(Attempt attempt, bool removesPage)
     {
+        Attempt replaced;
         lock (gate)
         {
-            var isNewest = attempt.Number > succeeded;
-            if (isNewest) succeeded = attempt.Number;
+            succeeded = Math.Max(succeeded, attempt.Number);
             pending.RemoveAll(other => other.Number <= attempt.Number);
-            return isNewest;
+            replaced = page;
+            page = attempt;
         }
+
+        // Outside of the lock, because whoever waited for the view goes on now
+        if (removesPage) replaced.Removed.Cancel();
     }
 
     /// <summary>
@@ -125,14 +196,22 @@ internal sealed class NavigationAttempts
     }
 
     /// <summary>
-    /// Takes the region over without a navigation, as when it is emptied.
+    /// Takes the region over without a navigation, as when it is emptied. Nobody waits for the view of the page that was
+    /// there any more.
     /// </summary>
-    public void Overtake()
+    /// <returns>
+    /// The navigation whose page was there. Its <see cref="Attempt.Removed"/> is for the caller to cancel, after the region
+    /// has forgotten the page: whoever waited for the view goes on then and reads what is shown.
+    /// </returns>
+    public Attempt Overtake()
     {
         lock (gate)
         {
             succeeded = ++started;
             pending.Clear();
+            var replaced = page;
+            page = new(succeeded, static () => { });
+            return replaced;
         }
     }
 }

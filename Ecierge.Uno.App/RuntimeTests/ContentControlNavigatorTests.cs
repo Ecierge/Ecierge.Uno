@@ -1,6 +1,7 @@
 namespace Ecierge.Uno.App.RuntimeTests;
 
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 
 using Ecierge.Uno.App.Presentation;
@@ -44,6 +45,45 @@ public sealed class ContentControlNavigatorTests
         Assert.IsInstanceOfType<PageContentControlPage>(root.Content, "Expected the page of the move to be shown.");
         Assert.AreEqual("PageContentControl/a", navigator.ActualRoute.ToPath(), "Expected the route of the page that is shown.");
         Assert.AreEqual("PageContentControl", root.GetNestedSegmentName(), "Expected the name of the segment of the page that is shown.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_waits_to_be_named_on_the_control_must_not_name_the_page_that_replaced_it()
+    {
+        var (root, navigator, dispatcher) = await CreateRootAsync();
+        await navigator.NavigateRouteAsync(this, "PageContentControl/a");
+        var queue = new TaskCompletionSource();
+        dispatcher.HoldNextAction = queue.Task;
+        var replaced = navigator.NavigateRouteAsync(this, "Second/c").AsTask();
+
+        var shown = await navigator.NavigateRouteAsync(this, "PageContentControl/b");
+        queue.SetResult();
+        var response = await replaced;
+
+        Assert.IsTrue(shown.Success, "Expected the newer page to be shown.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation whose page was replaced to be given up.");
+        Assert.IsInstanceOfType<PageContentControlPage>(root.Content, "Expected the newer page to stay.");
+        Assert.AreEqual("PageContentControl/b", navigator.ActualRoute.ToPath(), "Expected the route of the page that is shown.");
+        Assert.AreEqual("PageContentControl", root.GetNestedSegmentName(), "Expected the name of the segment of the page that is shown.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_another_one_replaces_before_it_is_loaded_must_not_hold_the_history()
+    {
+        var (root, navigator, _) = await CreateRootAsync();
+        await navigator.NavigateRouteAsync(this, "PageContentControl/a");
+        var replaced = navigator.NavigateRouteAsync(this, "Second/c").AsTask();
+        Assert.IsFalse(replaced.IsCompleted, "Expected the navigation to wait until its view is loaded.");
+
+        await navigator.NavigateRouteAsync(this, "PageContentControl/b");
+        var response = await replaced.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation whose view was taken out to be given up.");
+        Assert.IsInstanceOfType<PageContentControlPage>(root.Content, "Expected the newer page to be shown.");
+        Assert.AreEqual(
+            "PageContentControl/a, PageContentControl/b",
+            string.Join(", ", navigator.Journal.Entries.Select(entry => entry.Path)),
+            "Expected the page that is shown to be recorded.");
     }
 
     private sealed record TestRoot(ContentControl Control, Navigator Navigator, HeldNavigationDispatcher Dispatcher);

@@ -24,6 +24,8 @@ public abstract class Navigator
     private readonly Lazy<ILogger> logger;
     private readonly WeakReference<Navigator?> child = new(null);
     private readonly NavigationAttempts attempts = new();
+    // Cancelled when the page that the region is inside of is taken out; never for the root region
+    private CancellationToken pageAroundRemoved;
 
     /// <summary>
     /// Creates a navigator. A navigator is created by the <see cref="NavigationScope"/> of its region, which provides
@@ -109,7 +111,12 @@ public abstract class Navigator
         internal set
         {
             child.TryGetTarget(out var oldNavigator);
-            if (value is not null) value.Route = this.Route;
+            if (value is not null)
+            {
+                value.Route = this.Route;
+                value.pageAroundRemoved = attempts.PageAround.Removed.Token;
+            }
+
             child.SetTarget(value);
 
             ChildNavigatorChanged?.Invoke(this, new NavigatorChangedEventArgs(oldNavigator, value));
@@ -326,13 +333,11 @@ public abstract class Navigator
         });
 
         NavigationResult result;
+        NavigationAttempts.Attempt page;
         try
         {
-            // Asked again on the thread of the user interface, which the creation of the page may have waited for
             var queued = request;
-            result = await Dispatcher.EnqueueAsync(() => queued.Superseded.IsCancellationRequested
-                ? new ValueTask<NavigationResult>(SupersededResult())
-                : NavigateCoreAsync(queued));
+            (result, page) = await Dispatcher.EnqueueAsync(() => ShowPageAsync(queued, attempt));
         }
         catch
         {
@@ -349,29 +354,28 @@ public abstract class Navigator
         }
         if (result.Success)
         {
-            // A navigation that was left, and whose page a newer one has replaced, records nothing in the region
-            if (!result.IsSkipped && !attempts.Succeed(attempt) && request.Superseded.IsCancellationRequested)
-                return result;
-
             // If it is data requests save new request with data load task
             request = result.Request;
             // The route and the name of the segment on the control change together, on the thread of the user
-            // interface. A move back or forward can show its page while this waits for the thread, so whether the user
-            // went on is asked again there
-            var page = request;
+            // interface. Another navigation can show its page while this waits for the thread, so what the region shows is
+            // asked again there
+            var recorded = request;
             var isRecorded = Target is null
-                ? TryRecordShown(page, attempt)
-                : await Dispatcher.EnqueueAsync(() => TryRecordShown(page, attempt));
-            if (!isRecorded) return result;
+                ? TryRecordShown(recorded, page)
+                : await Dispatcher.EnqueueAsync(() => TryRecordShown(recorded, page));
+            if (!isRecorded) return SupersededResult();
 
+            // A move, or another navigation that replaced the view before it was loaded, leaves nothing to wait for: a view
+            // that was taken out never loads, with the page around its region or alone
+            var reasonsToLeave = new List<CancellationToken> { request.Superseded, page.Removed.Token };
+            for (var region = this; region is not null; region = region.Parent) reasonsToLeave.Add(region.pageAroundRemoved);
+            using var left = CancellationTokenSource.CreateLinkedTokenSource([.. reasonsToLeave]);
             try
             {
-                // The view is a control, which is read on the thread of the user interface only. A move that replaced the
-                // view before it was loaded leaves nothing to wait for: a view that was taken out never loads
-                var superseded = request.Superseded;
-                await Dispatcher.EnqueueAsync(() => WaitForVisualTree(superseded));
+                // The view is a control, which is read on the thread of the user interface only
+                await Dispatcher.EnqueueAsync(() => WaitForVisualTree(left.Token));
             }
-            catch (OperationCanceledException) when (request.Superseded.IsCancellationRequested)
+            catch (OperationCanceledException) when (left.IsCancellationRequested)
             {
                 return SupersededResult();
             }
@@ -383,7 +387,48 @@ public abstract class Navigator
         return result;
     }
 
-    private static NavigationResult SupersededResult() => new("The navigation was superseded");
+    private static NavigationResult SupersededResult() => new("The navigation was superseded") { IsReplaced = true };
+
+    /// <summary>
+    /// Creates the page of the request on the thread of the user interface, unless the navigation was given up or a newer
+    /// one has taken the region over while this one waited for that thread.
+    /// </summary>
+    /// <param name="request">The request to navigate.</param>
+    /// <param name="attempt">The navigation of the request in this region.</param>
+    /// <returns>The result, and the navigation whose page the region shows then.</returns>
+    private async ValueTask<(NavigationResult Result, NavigationAttempts.Attempt Page)> ShowPageAsync(
+        NavigationRequest request,
+        NavigationAttempts.Attempt attempt
+    )
+    {
+        if (request.Superseded.IsCancellationRequested || attempts.IsOvertaken(attempt)) return (SupersededResult(), attempts.Page);
+
+        NavigationResult result;
+        attempts.Open(attempt);
+        try
+        {
+            result = await NavigateCoreAsync(request);
+        }
+        finally
+        {
+            attempts.Close(attempt);
+        }
+
+        if (!result.Success || result.IsSkipped) return (result, attempts.Page);
+
+        // A navigation that was left while its page was created, and after which a newer one has shown a page, records
+        // nothing in the region
+        if (request.Superseded.IsCancellationRequested && attempts.IsOvertaken(attempt)) return (SupersededResult(), attempts.Page);
+
+        attempts.Succeed(attempt, RemovesPage);
+        return (result, attempt);
+    }
+
+    /// <summary>
+    /// Gets a value that tells whether the page that the region shows is taken out when another one is shown, so that its
+    /// view never loads after that. The pages of a selector stay in their items.
+    /// </summary>
+    private protected virtual bool RemovesPage => true;
 
     /// <summary>
     /// Tells whether a navigation to the request leaves what the region shows as it is, as a selector does with the item
@@ -426,17 +471,17 @@ public abstract class Navigator
     }
 
     /// <summary>
-    /// Sets the route and the name of the segment on the control together, to the page of the request, unless the
-    /// navigation was superseded and a newer one has shown its page in the region since.
+    /// Sets the route and the name of the segment on the control together, to the page of the request, unless another
+    /// navigation has shown its page in the region since, or the region was emptied.
     /// </summary>
     /// <param name="request">The request whose page was shown.</param>
-    /// <param name="attempt">The navigation of the request in this region.</param>
+    /// <param name="page">The navigation whose page the region showed for the request.</param>
     /// <returns>
-    /// <see langword="false"/> if the region shows the page of a newer navigation, which keeps its route.
+    /// <see langword="false"/> if the region shows another page, which keeps its route, or none.
     /// </returns>
-    private bool TryRecordShown(NavigationRequest request, NavigationAttempts.Attempt attempt)
+    private bool TryRecordShown(NavigationRequest request, NavigationAttempts.Attempt page)
     {
-        if (request.Superseded.IsCancellationRequested && attempts.IsOvertaken(attempt)) return false;
+        if (attempts.Page != page) return false;
 
         Target?.SetNestedSegmentName(request.NameSegment.Name);
         SetRoute(request);
@@ -478,12 +523,13 @@ public abstract class Navigator
     {
         if (!TryClearContent()) return false;
 
-        // A navigation that is under way has nothing to put back into a region that was emptied
-        attempts.Overtake();
+        // A navigation that is under way has nothing to put back into a region that was emptied, and shows no page there
+        var replaced = attempts.Overtake();
         ChildNavigator = null;
         Route = Parent?.Route ?? Routing.Route.Empty;
         RequestedRoute = Routing.Route.Empty;
         Target?.ClearNestedSegmentName();
+        replaced.Removed.Cancel();
         return true;
     }
 
