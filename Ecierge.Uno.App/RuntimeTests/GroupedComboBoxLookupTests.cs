@@ -1,5 +1,6 @@
 namespace Ecierge.Uno.App.RuntimeTests;
 
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Threading.Tasks;
@@ -285,6 +286,36 @@ public sealed class GroupedComboBoxLookupTests
         await UIHelper.WaitForIdle();
 
         Assert.AreEqual("hALL", page.TextBox.Text);
+    }
+
+    [TestMethod]
+    public async Task Text_box_of_a_box_loaded_again_must_keep_a_typed_text_and_update_its_own_one()
+    {
+        var room = new Room("Hall", notifies: true);
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable: true, configure: box => box.ItemsSource = new List<Room> { room });
+
+        await EnterAsync(page, "Ha");
+        await ReloadBoxAsync(page, () => { });
+        Assert.AreEqual("Ha", page.TextBox.Text, "The typed text was lost.");
+
+        page.Box.SelectedItem = room;
+        await UIHelper.WaitForIdle();
+        await ReloadBoxAsync(page, () => room.Name = "Lobby");
+
+        Assert.AreEqual("Lobby", page.TextBox.Text);
+    }
+
+    /// <summary>
+    /// Takes the box out of the page, makes the change and puts it back.
+    /// </summary>
+    private static async Task ReloadBoxAsync(GroupedComboBoxPage page, Action change)
+    {
+        var index = page.Panel.Children.IndexOf(page.Box);
+        page.Panel.Children.RemoveAt(index);
+        await UIHelper.WaitForIdle();
+        change();
+        page.Panel.Children.Insert(index, page.Box);
+        await UIHelper.WaitForIdle();
     }
 
     private static Task<GroupedComboBoxPage> LoadBookingsAsync(Booking[] bookings, bool isEditable = false) =>

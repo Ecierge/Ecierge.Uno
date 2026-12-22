@@ -338,7 +338,8 @@ public partial class GroupedComboBox : ListViewBase
             ForgetTexts();
             Unwatch(watchedSelection, OnSelectionPropertyChanged);
         };
-        Loaded += (_, _) => UpdateDisplay(keepText: true);
+        // The box does not watch its selection while it is unloaded, so the selection can have been renamed meanwhile
+        Loaded += (_, _) => RefreshDisplay();
         Items.VectorChanged += (_, _) => ForgetTexts();
 #if HAS_UNO
         // Uno reports no change of Items when the items of a group change, so the box observes the groups itself
@@ -540,9 +541,11 @@ public partial class GroupedComboBox : ListViewBase
         watched.Clear();
     }
 
-    // A text that the user typed stays, the one that the box wrote follows its item. An item can report a change on any thread
-    private void OnSelectionPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        DispatcherQueue.TryEnqueue(() => UpdateDisplay(keepText: textBox?.Text != writtenText));
+    // A text that the user typed stays, the one that the box wrote follows its item
+    private void RefreshDisplay() => UpdateDisplay(keepText: textBox?.Text != writtenText);
+
+    // An item can report a change on any thread
+    private void OnSelectionPropertyChanged(object? sender, PropertyChangedEventArgs e) => DispatcherQueue.TryEnqueue(RefreshDisplay);
 
     private static object? ContentOf(object? item) => item is GroupedComboBoxItem row ? row.Content : item;
 
