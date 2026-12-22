@@ -22,6 +22,9 @@
     <win:Setter Property="IsSwipeEnabled" Value="True" />
     <Setter Property="IsTabStop" Value="True" />
     <Setter Property="VerticalAlignment" Value="Top" />
+    <!-- The placeholder lies where the text of the fields does: the same padding over the same columns -->
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+    <Setter Property="Padding" Value="{ThemeResource ComboBoxEditableTextPadding}" />
     <Setter Property="ItemContainerStyle" Value="{StaticResource GroupedComboBoxItemStyle}" />
 
     <win:Setter Property="ItemContainerTransitions">
@@ -182,6 +185,7 @@
                   <ContentPresenter x:Name="PlaceholderContentPresenter"
                                     Grid.Row="1"
                                     Grid.Column="0"
+                                    Grid.ColumnSpan="2"
                                     Margin="{TemplateBinding Padding}"
                                     HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                     VerticalAlignment="{TemplateBinding VerticalContentAlignment}"

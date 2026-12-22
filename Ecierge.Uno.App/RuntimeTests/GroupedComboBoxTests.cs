@@ -88,6 +88,20 @@ public sealed class GroupedComboBoxTests
     }
 
     [TestMethod]
+    public async Task Placeholder_must_start_where_the_text_of_the_selection_starts()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync();
+        var placeholderLeft = LeftOf(page.Placeholder, page.Box);
+
+        page.Box.SelectedItem = page.Floors[0];
+        await UIHelper.WaitForIdle();
+        page.Box.UpdateLayout();
+        var textLeft = LeftOf(UIHelper.GetChildren<TextBlock>(page.Field).Single(), page.Box);
+
+        Assert.AreEqual(textLeft, placeholderLeft, delta: 1.5);
+    }
+
+    [TestMethod]
     public async Task ItemTemplate_must_show_the_selection_and_nothing_while_there_is_none()
     {
         var page = await GroupedComboBoxPage.LoadAsync(configure: box =>
@@ -818,6 +832,8 @@ public sealed class GroupedComboBoxTests
     }
 
     private static List<string> TextsOf(GroupedComboBoxPage page) => [.. UIHelper.GetChildren<TextBlock>(page.DropDown).Select(block => block.Text)];
+
+    private static double LeftOf(UIElement element, UIElement ancestor) => element.TransformToVisual(ancestor).TransformPoint(default).X;
 
     private static List<object?> CollectSelections(GroupedComboBox box)
     {
