@@ -558,6 +558,30 @@ public sealed class GroupedComboBoxTests
     }
 
     [TestMethod]
+    public async Task Typing_the_text_of_a_disabled_item_must_not_select_it()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable: true);
+        await page.DisableItemsAsync("S3");
+
+        page.TextBox.Text = "s3";
+        await UIHelper.WaitForIdle();
+
+        Assert.IsNull(page.Box.SelectedItem);
+    }
+
+    [TestMethod]
+    public async Task Typing_the_text_of_a_collapsed_item_must_not_select_it()
+    {
+        GroupedComboBoxItem[] items = [new() { Content = "One" }, new() { Content = "Two", Visibility = Visibility.Collapsed }];
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable: true, configure: box => box.ItemsSource = items);
+
+        page.TextBox.Text = "Two";
+        await UIHelper.WaitForIdle();
+
+        Assert.IsNull(page.Box.SelectedItem);
+    }
+
+    [TestMethod]
     public async Task Selecting_the_second_of_two_items_with_the_same_text_must_keep_the_second_one_selected()
     {
         var page = await GroupedComboBoxPage.LoadAsync(isEditable: true, groups: [new FloorGroup("North", "1", "2"), new FloorGroup("South", "1", "2")]);
