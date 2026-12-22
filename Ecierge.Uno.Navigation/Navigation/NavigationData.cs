@@ -122,7 +122,8 @@ internal static class RouteExtensions
     /// Only an entity that is already loaded is added. A pending or a failed load is never waited for, because a
     /// wait on the thread of the user interface may never end, and a failed load has no entity. The instances of the
     /// types of the entities of the route that the scope held before are removed first, so that a page never gets
-    /// the entity of an earlier route while its own one is loading.
+    /// the entity of an earlier route while its own one is loading. What an earlier route gave is taken away also when
+    /// the route has no entity of the type, and the scope gets back what it held before the routes.
     /// </remarks>
     /// <param name="route">The route to apply scoped instance services from its navigation data.</param>
     /// <param name="serviceProvider">The services of the scope to add the instances to.</param>
@@ -136,12 +137,35 @@ internal static class RouteExtensions
         if (scopedInstanceOptions is null)
             return static () => { };
 
-        var instances = serviceProvider.GetRequiredService<IScopedInstanceRepository>().Instances;
+        var repository = serviceProvider.GetRequiredService<IScopedInstanceRepository>();
+        var instances = repository.Instances;
+        var fromRoute = repository.FromRoute;
         var before = new Dictionary<Type, object?>();
-        void Remember(Type type)
+        object? Held(Type type) => instances.TryGetValue(type, out var held) ? held : null;
+        void Put(Type type, object? instance)
         {
-            if (!before.ContainsKey(type)) before.Add(type, instances.TryGetValue(type, out var held) ? held : null);
+            if (instance is null) instances.Remove(type);
+            else instances[type] = instance;
         }
+
+        void Give(Type type, object? instance)
+        {
+            before.TryAdd(type, Held(type));
+            var own = fromRoute.TryGetValue(type, out var given) ? given.Own : Held(type);
+            fromRoute[type] = new RouteInstance(own, instance);
+            Put(type, instance);
+        }
+
+        var fromRouteBefore = fromRoute.ToList();
+        foreach (var (type, (own, given)) in fromRouteBefore)
+        {
+            var held = Held(type);
+            before.Add(type, held);
+            // What the application has set since stays
+            if (ReferenceEquals(held, given)) Put(type, own);
+        }
+
+        fromRoute.Clear();
 
         var typesToClone = scopedInstanceOptions.TypesToClone;
         foreach (var value in route.Data.Values)
@@ -152,11 +176,7 @@ internal static class RouteExtensions
                 Task task => GetTaskResultType(task),
                 _ => null
             };
-            if (entityType is not null && typesToClone.Contains(entityType))
-            {
-                Remember(entityType);
-                serviceProvider.RemoveScopedInstance(entityType);
-            }
+            if (entityType is not null && typesToClone.Contains(entityType)) Give(entityType, null);
         }
 
         foreach (var value in route.Data.Values)
@@ -165,33 +185,26 @@ internal static class RouteExtensions
             {
                 case INavigationEntity handle:
                     if (typesToClone.Contains(handle.EntityType) && handle.TryGetLoadedEntity(out var entity))
-                        serviceProvider.SetScopedInstance(handle.EntityType, entity);
+                        Give(handle.EntityType, entity);
                     break;
                 case Task task:
                     if (task.IsCompletedSuccessfully
                         && TryGetTaskResult(task, out var resultType, out var result)
                         && typesToClone.Contains(resultType))
-                        serviceProvider.SetScopedInstance(resultType, result);
+                        Give(resultType, result);
                     break;
                 default:
                     var serviceType = value.GetType();
-                    if (typesToClone.Contains(serviceType))
-                    {
-                        Remember(serviceType);
-                        serviceProvider.SetScopedInstance(serviceType, value);
-                    }
-
+                    if (typesToClone.Contains(serviceType)) Give(serviceType, value);
                     break;
             }
         }
 
         return () =>
         {
-            foreach (var (type, held) in before)
-            {
-                if (held is null) instances.Remove(type);
-                else instances[type] = held;
-            }
+            foreach (var (type, held) in before) Put(type, held);
+            fromRoute.Clear();
+            foreach (var (type, given) in fromRouteBefore) fromRoute.Add(type, given);
         };
     }
 

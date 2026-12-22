@@ -293,6 +293,46 @@ public class DataGatingTests
     }
 
     [TestMethod]
+    [DataRow(false, DisplayName = "the scope had no building before")]
+    [DataRow(true, DisplayName = "the application gave the scope a building before")]
+    public void A_route_without_an_entity_must_leave_the_scope_as_it_was_before_the_routes(bool hasOwn)
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());
+        var provider = host.RootScope.ServiceProvider;
+        var own = hasOwn ? new Building("own", "Office") : null;
+        if (own is not null) provider.SetScopedInstance(own);
+        var first = new Building("b1", "Hall");
+        var second = new Building("b2", "Tower");
+        new Routing.Route(NavigationData.Empty.SetItem(BuildingInfo, first)).ApplyScopedInstanceServices(provider);
+        new Routing.Route(NavigationData.Empty.SetItem(BuildingInfo, second)).ApplyScopedInstanceServices(provider);
+        Assert.AreSame(second, provider.GetInstance<Building>(), "Expected the building of the route.");
+
+        var undo = Routing.Route.Empty.ApplyScopedInstanceServices(provider);
+        var left = provider.GetInstance<Building>();
+        undo();
+        var putBack = provider.GetInstance<Building>();
+        Routing.Route.Empty.ApplyScopedInstanceServices(provider);
+
+        Assert.AreSame(own, left, "Expected the page without a building not to get the building of the page before it.");
+        Assert.AreSame(second, putBack, "Expected the page that stays to keep its building.");
+        Assert.AreSame(own, provider.GetInstance<Building>(), "Expected the next page without a building not to get it either.");
+    }
+
+    [TestMethod]
+    public void A_route_without_an_entity_must_keep_what_the_application_set_after_the_route_before_it()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer(), services => services.AddInheritedScopedInstance<Building>());
+        var provider = host.RootScope.ServiceProvider;
+        new Routing.Route(NavigationData.Empty.SetItem(BuildingInfo, new Building("b1", "Hall"))).ApplyScopedInstanceServices(provider);
+        var own = new Building("own", "Office");
+        provider.SetScopedInstance(own);
+
+        Routing.Route.Empty.ApplyScopedInstanceServices(provider);
+
+        Assert.AreSame(own, provider.GetInstance<Building>(), "Expected only what a route has given to be taken away.");
+    }
+
+    [TestMethod]
     [DataRow(false, DisplayName = "the page is refused by its navigator")]
     [DataRow(true, DisplayName = "the page throws")]
     public async Task A_navigation_that_did_not_happen_must_keep_the_entity_of_the_scope(bool throws)
