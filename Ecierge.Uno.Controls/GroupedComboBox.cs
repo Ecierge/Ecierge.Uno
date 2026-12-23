@@ -26,7 +26,12 @@ using Windows.UI.Core;
 /// A combo box whose drop-down shows grouped items in several columns.
 /// </summary>
 /// <remarks>
+/// <para>
 /// The open drop-down has the focus on an item. The Up and Down keys move the focus through a column and the Left and Right keys to the nearest item of the neighbor column, whatever group it belongs to. The selection changes only when the focused item is accepted with Enter or Tab, or with Space when the box is not editable, or an item is clicked.
+/// </para>
+/// <para>
+/// The text of an item is followed when the item, or a step of <see cref="ItemsControl.DisplayMemberPath"/>, reports its change through <see cref="INotifyPropertyChanged"/>. The text of a <see cref="TextBlock"/> and the content of a <see cref="GroupedComboBoxItem"/> are followed too, other dependency properties are not. A change that is not reported can be missed by the search for a typed text until the box gets the focus again, and the closed box shows the former text until the item is selected again.
+/// </para>
 /// </remarks>
 [TemplatePart(Name = EditableText, Type = typeof(TextBox))]
 [TemplatePart(Name = Popup, Type = typeof(Popup))]

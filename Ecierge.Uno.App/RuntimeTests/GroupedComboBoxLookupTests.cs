@@ -146,8 +146,29 @@ public sealed class GroupedComboBoxLookupTests
         await EnterAsync(page, "Hall");
         Assert.IsNull(page.Box.SelectedItem, "The box found the item by its former text.");
 
-        // An item that reports nothing is found by its new text only when the box gets the focus again
-        if (!notifies) return;
+        // The search by the former text noticed that it is out of date and read the texts again, so the new one is found even when the item reported nothing
+        await EnterAsync(page, "Lobby");
+        Assert.AreSame(room, page.Box.SelectedItem);
+    }
+
+    [TestMethod]
+    public async Task Item_that_is_renamed_without_a_notification_must_be_found_when_the_box_gets_the_focus_again()
+    {
+        var room = new Room("Hall", notifies: false);
+        List<Room> rooms = [room, new("Attic", notifies: false)];
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable: true, configure: box => box.ItemsSource = rooms);
+        await page.FocusBoxAsync();
+        await EnterAsync(page, "Attic");
+        Assert.AreSame(rooms[1], page.Box.SelectedItem);
+
+        room.Name = "Lobby";
+        await EnterAsync(page, "Lobby");
+        Assert.IsNull(page.Box.SelectedItem, "The box read the texts of all items again for a text that it does not know.");
+
+        page.Before.Focus(FocusState.Keyboard);
+        await UIHelper.WaitForIdle();
+        await page.FocusBoxAsync();
+        await EnterAsync(page, string.Empty);
         await EnterAsync(page, "Lobby");
         Assert.AreSame(room, page.Box.SelectedItem);
     }
@@ -303,6 +324,7 @@ public sealed class GroupedComboBoxLookupTests
         });
         await page.FocusBoxAsync();
         await EnterAsync(page, "hALL");
+        Assert.AreSame(room, page.Box.SelectedItem);
 
         room.Name = "Lobby";
         await UIHelper.WaitForIdle();
