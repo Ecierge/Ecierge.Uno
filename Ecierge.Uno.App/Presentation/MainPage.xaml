@@ -97,22 +97,18 @@
                    FontSize="16"
                    Text="{Binding ElementName=NumberBox, Path=Value}" />
 
-        <ctrl:GroupedComboBox Width="200" ItemsSource="{Binding GropedItemsSource.View}" PlaceholderText="Placeholder">
-          <ctrl:GroupedComboBox.ItemTemplate>
-            <DataTemplate>
-              <TextBlock Text="{Binding}" />
-            </DataTemplate>
-          </ctrl:GroupedComboBox.ItemTemplate>
-          <ctrl:GroupedComboBox.GroupStyle>
-            <GroupStyle>
-              <GroupStyle.HeaderTemplate>
-                <DataTemplate>
-                  <TextBlock Style="{ThemeResource SubtitleTextBlockStyle}" Text="{Binding Key}" />
-                </DataTemplate>
-              </GroupStyle.HeaderTemplate>
-            </GroupStyle>
-          </ctrl:GroupedComboBox.GroupStyle>
-        </ctrl:GroupedComboBox>
+        <ComboBox ItemsSource="{Binding ItemsSource}" PlaceholderText="Select Floor"
+                  IsEditable="{Binding IsChecked, ElementName=EditCheckBox}"
+                  PlaceholderForeground="Red" />
+
+        <CheckBox x:Name="EditCheckBox" AutomationProperties.AutomationId="IsGroupedComboBoxEditableCheckBox" Content="Allow editing GroupedComboBox" IsChecked="True"/>
+
+        <ctrl:GroupedComboBox AutomationProperties.AutomationId="GroupedComboBox"
+                              Width="200" ItemsSource="{Binding GropedItemsSource.View}"
+                              PlaceholderText="Select Floor"
+                              IsEditable="{Binding IsChecked, ElementName=EditCheckBox}"
+                              Header="GroupedComboBox" Description=""
+                              PlaceholderForeground="Red" />
 
         <StackPanel Spacing="8">
           <TextBlock Style="{ThemeResource SubtitleTextBlockStyle}" Text="AlwaysShowPasswordRevealButtonBehavior" />

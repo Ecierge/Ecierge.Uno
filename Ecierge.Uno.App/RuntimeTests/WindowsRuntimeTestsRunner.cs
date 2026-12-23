@@ -25,7 +25,7 @@ using global::Uno.UI.RuntimeTests;
 /// </summary>
 /// <remarks>
 /// The embedded runner of Uno.UI.RuntimeTests.Engine needs <c>Window.Current</c>, and its <c>UnitTestsControl</c> reads <c>ApplicationData</c>, which an unpackaged app cannot.
-/// This runner hosts the test content itself and runs every <c>[TestMethod]</c> of the <c>[TestClass]</c> types once.
+/// This runner hosts the test content itself and runs every <c>[TestMethod]</c> of the <c>[TestClass]</c> types once, or once for each of its <c>[DataRow]</c> attributes.
 /// Set <c>ECIERGE_RUNTIME_TESTS</c> to any value to run the tests after start-up; the results go to the file named by <c>ECIERGE_RUNTIME_TESTS_OUTPUT_PATH</c> and the app exits.
 /// The file is an NUnit 3 test result in the layout of the Uno runner: <c>test-run</c> holds the <c>test-suite</c> of the assembly, which holds one <c>test-suite</c> per test class, which holds its <c>test-case</c> elements.
 /// </remarks>
@@ -51,8 +51,11 @@ internal static class WindowsRuntimeTestsRunner
             var classOutcomes = new List<Outcome>();
             foreach (var test in testClass.GetMethods().Where(method => method.GetCustomAttribute<TestMethodAttribute>() is not null))
             {
-                classOutcomes.Add(await RunAsync(testClass, test));
-                host.Content = null;
+                foreach (var arguments in ArgumentsOf(test))
+                {
+                    classOutcomes.Add(await RunAsync(testClass, test, arguments));
+                    host.Content = null;
+                }
             }
 
             outcomes.AddRange(classOutcomes);
@@ -75,14 +78,20 @@ internal static class WindowsRuntimeTestsRunner
         public bool Skipped => Result == "Skipped";
     }
 
-    private static async Task<Outcome> RunAsync(Type testClass, MethodInfo test)
+    /// <summary>
+    /// The arguments of each run of the test: one run without arguments for a test without data.
+    /// </summary>
+    private static IEnumerable<object?[]?> ArgumentsOf(MethodInfo test) =>
+        test.GetCustomAttributes<DataRowAttribute>().Select(row => row.Data).DefaultIfEmpty(null);
+
+    private static async Task<Outcome> RunAsync(Type testClass, MethodInfo test, object?[]? arguments)
     {
         var started = DateTimeOffset.UtcNow;
         var stopwatch = Stopwatch.StartNew();
         Exception? failure = null;
         try
         {
-            if (test.Invoke(Activator.CreateInstance(testClass), null) is Task running) await running;
+            if (test.Invoke(Activator.CreateInstance(testClass), arguments) is Task running) await running;
         }
         catch (Exception exception)
         {
@@ -97,10 +106,11 @@ internal static class WindowsRuntimeTestsRunner
             _ => "Failed",
         };
         var className = testClass.FullName ?? testClass.Name;
+        var name = arguments is null ? test.Name : $"{test.Name} ({string.Join(",", arguments)})";
         var testCase = new XElement("test-case",
             new XAttribute("id", NextId()),
-            new XAttribute("name", test.Name),
-            new XAttribute("fullname", $"{className}.{test.Name}"),
+            new XAttribute("name", name),
+            new XAttribute("fullname", $"{className}.{name}"),
             new XAttribute("methodname", test.Name),
             new XAttribute("classname", className),
             new XAttribute("runstate", "Runnable"),

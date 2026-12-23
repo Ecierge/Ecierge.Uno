@@ -1,13 +1,111 @@
 namespace Ecierge.Uno.Controls;
 
+using System;
+using System.Linq;
+using Microsoft.UI.Input;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+#if HAS_UNO
+using Microsoft.UI.Xaml.Data;
+#endif
 using Microsoft.UI.Xaml.Input;
+using Windows.Foundation;
+#if HAS_UNO
+using Windows.Foundation.Collections;
+#endif
+using Windows.System;
+using Windows.UI.Core;
 
-public partial class GroupedComboBox : ListView
+/// <summary>
+/// A combo box whose drop-down shows grouped items in several columns.
+/// </summary>
+/// <remarks>
+/// The open drop-down has the focus on an item. The Up and Down keys move the focus through a column and the Left and Right keys to the nearest item of the neighbor column, whatever group it belongs to. The selection changes only when the focused item is accepted with Enter or Tab, or with Space when the box is not editable, or an item is clicked.
+/// </remarks>
+[TemplatePart(Name = EditableText, Type = typeof(TextBox))]
+[TemplatePart(Name = Popup, Type = typeof(Popup))]
+[TemplatePart(Name = DropDownButton, Type = typeof(Button))]
+[TemplatePart(Name = ContentPresenter, Type = typeof(ContentPresenter))]
+[TemplateVisualState(GroupName = PlaceholderStates, Name = PlaceholderVisible)]
+[TemplateVisualState(GroupName = PlaceholderStates, Name = PlaceholderCollapsed)]
+public partial class GroupedComboBox : ListViewBase
 {
+    #region TemplatePartNames
+
+    private const string EditableText = "EditableText";
+    private const string Popup = "Popup";
+    private const string DropDownButton = "DropDownButton";
+    private const string ContentPresenter = "ContentPresenter";
+
+    #endregion TemplatePartNames
+
+    #region VisualStateNames
+
+    private const string PlaceholderStates = "PlaceholderStates";
+    private const string PlaceholderVisible = "PlaceholderVisible";
+    private const string PlaceholderCollapsed = "PlaceholderCollapsed";
+
+    #endregion VisualStateNames
+
+    /// <summary>
+    /// The group style of a box that has none, one for every box, so that a change of it in one box stays there. It comes from the dictionary of the library, so that the app does not have to merge that dictionary.
+    /// </summary>
+    private static GroupStyle CreateDefaultGroupStyle()
+    {
+        var resources = new ResourceDictionary { Source = new Uri("ms-appx:///Ecierge.Uno.Controls/DefaultGroupedComboBoxGroupStyle.xaml") };
+        var shared = (GroupStyle)resources["DefaultGroupedComboBoxGroupStyle"];
+
+        // Uno can hand the same instance to every dictionary of one source
+        return new GroupStyle { HeaderTemplate = shared.HeaderTemplate, HidesIfEmpty = shared.HidesIfEmpty };
+    }
+
     private Popup? popup;
+    private UIElement? dropDown;
+    private Button? dropDownButton;
     private TextBox? textBox;
-    private bool isDropDownOpenedOnce = false;
+    private ContentPresenter? contentPresenter;
+
+    /// <summary>
+    /// What <see cref="Control.IsTabStop"/> was before the box became editable, which hands the tab stop over to the text box.
+    /// </summary>
+    private bool? isTabStopWhenNotEditable;
+
+    /// <summary>
+    /// The header whose text the names of the fields follow, when the header is a <see cref="TextBlock"/>.
+    /// </summary>
+    private TextBlock? headerBlock;
+
+    private long headerTextToken;
+
+    /// <summary>
+    /// Whether the selection changes because of the text that the user types, which must stay as it is typed.
+    /// </summary>
+    private bool isSelectingTypedText;
+
+    /// <summary>
+    /// The text that the box wrote into the text box, until another text arrives there.
+    /// </summary>
+    private string? writtenText;
+
+    /// <summary>
+    /// Whether the box used the key that is down.
+    /// </summary>
+    private bool isKeyUsed;
+
+#if HAS_UNO
+    /// <summary>
+    /// Whether the containers of the items are going to be built anew.
+    /// </summary>
+    private bool isRebuildPending;
+
+    /// <summary>
+    /// Stops observing the groups of the source, or <see langword="null"/> when the box observes none.
+    /// </summary>
+    private Action? stopObservingGroups;
+#endif
 
     #region IsDropDownOpen
 
@@ -16,7 +114,7 @@ public partial class GroupedComboBox : ListView
     /// </summary>
     public static readonly DependencyProperty IsDropDownOpenProperty =
         DependencyProperty.Register(nameof(IsDropDownOpen), typeof(bool), typeof(GroupedComboBox),
-            new (false, new PropertyChangedCallback(OnIsDropDownOpenChanged)));
+            new(false, new PropertyChangedCallback(OnIsDropDownOpenChanged)));
 
     /// <summary>
     /// Gets or sets a value that indicates whether the drop-down portion of the GroupedComboBox
@@ -44,10 +142,12 @@ public partial class GroupedComboBox : ListView
     /// </summary>
     protected virtual void OnIsDropDownOpenChanged(bool oldIsDropDownOpen, bool newIsDropDownOpen)
     {
-        if (newIsDropDownOpen)
-            isDropDownOpenedOnce = true;
-        if (popup is not null)
-            popup.IsOpen = newIsDropDownOpen;
+        if (popup is null) return;
+
+        // The focus goes back before the popup closes, while it is still known that the drop-down has it
+        if (!newIsDropDownOpen && IsFocusWithin(dropDown)) FocusTarget?.Focus(FocusState.Programmatic);
+        popup.IsOpen = newIsDropDownOpen;
+        UpdateFocusState();
     }
 
     #endregion IsDropDownOpen
@@ -91,121 +191,779 @@ public partial class GroupedComboBox : ListView
 
     #endregion TextBoxStyle
 
-    #region SelectedValue
+    #region IsEditable
 
     /// <summary>
-    /// Identifies the  SelectedValue dependency property.
+    /// Identifies the IsEditable dependency property.
     /// </summary>
-    public static readonly DependencyProperty SelectedValueProperty =
-        DependencyProperty.Register(nameof(SelectedValue), typeof(object), typeof(GroupedComboBox), new(null));
+    public static readonly DependencyProperty IsEditableProperty =
+     DependencyProperty.Register(
+         nameof(IsEditable),
+         typeof(bool),
+         typeof(GroupedComboBox),
+         new PropertyMetadata(true, OnIsEditableChanged));
 
-    /// <summary>
-    /// Gets or sets the value of the selected item, obtained by using the SelectedValuePath.
-    /// </summary>
-    public object? SelectedValue
+    private static void OnIsEditableChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
-        get => (object?)GetValue(SelectedValueProperty);
-        set => SetValue(SelectedValueProperty, value);
+        var control = (GroupedComboBox)d;
+        control.OnIsEditableChanged((bool)e.OldValue, (bool)e.NewValue);
     }
 
-    #endregion SelectedValue
+    /// <summary>
+    /// Gets or sets a value that indicates whether the ComboBox is editable.
+    /// </summary>
+    public bool IsEditable
+    {
+        get => (bool)GetValue(IsEditableProperty);
+        set => SetValue(IsEditableProperty, value);
+    }
+
+    protected virtual void OnIsEditableChanged(bool oldValue, bool newValue)
+    {
+        UpdateTabStop();
+        UpdatePlaceholder();
+    }
+
+    #endregion IsEditable
+
+    #region Description
+
+    /// <summary>
+    /// Identifies the Description dependency property.
+    /// </summary>
+    public static readonly DependencyProperty DescriptionProperty =
+        DependencyProperty.Register(nameof(Description), typeof(object), typeof(GroupedComboBox), new(null));
+
+    /// <summary>
+    /// Gets or sets the text that is displayed in the control until the value is changed
+    /// by a user action or some other operation.
+    /// </summary>
+    public object? Description
+    {
+        get => (object?)GetValue(DescriptionProperty);
+        set => SetValue(DescriptionProperty, value);
+    }
+
+    #endregion Description
+
+    #region LightDismissOverlayMode
+
+    /// <summary>
+    /// Gets or sets a value that specifies whether the area outside of a light-dismiss UI is darkened.
+    /// </summary>
+    public LightDismissOverlayMode LightDismissOverlayMode
+    {
+        get => (LightDismissOverlayMode)GetValue(LightDismissOverlayModeProperty);
+        set => SetValue(LightDismissOverlayModeProperty, value);
+    }
+
+    /// <summary>
+    /// Identifies the LightDismissOverlayMode dependency property.
+    /// </summary>
+    public static DependencyProperty LightDismissOverlayModeProperty { get; } =
+        DependencyProperty.Register(
+            nameof(LightDismissOverlayMode), typeof(LightDismissOverlayMode), typeof(GroupedComboBox), new(LightDismissOverlayMode.Auto));
+
+    #endregion LightDismissOverlayMode
+
+    #region PlaceholderForeground
+
+    /// <summary>
+    /// Identifies the PlaceholderForeground dependency property.
+    /// </summary>
+    public static DependencyProperty PlaceholderForegroundProperty =
+         DependencyProperty.Register(nameof(PlaceholderForeground), typeof(Brush), typeof(GroupedComboBox), new(null));
+
+    /// <summary>
+    /// Gets or sets a brush that describes the color of placeholder text.
+    /// </summary>
+    public Brush? PlaceholderForeground
+    {
+        get => (Brush?)GetValue(PlaceholderForegroundProperty);
+        set => SetValue(PlaceholderForegroundProperty, value);
+    }
+
+    #endregion
 
     public GroupedComboBox()
     {
         DefaultStyleKey = typeof(GroupedComboBox);
+
+        // A combo box starts empty, so it does not follow the current item of a collection view, which is the first one
+        IsSynchronizedWithCurrentItem = false;
+        // The click on an item is what closes the drop-down, because a click on the selected item changes no selection
+        IsItemClickEnabled = true;
+        SingleSelectionFollowsFocus = false;
+
+        // An event instead of the override, because Uno does not call the override of this method in a class of another assembly
+        PreviewKeyDown += OnPreviewKeyDown;
+        SelectionChanged += (_, _) => UpdateDisplay(keepText: isSelectingTypedText);
+        RegisterPropertyChangedCallback(HeaderProperty, (_, _) => ObserveHeader());
+        RegisterPropertyChangedCallback(AutomationProperties.NameProperty, (_, _) => UpdateFieldNames());
+        RegisterPropertyChangedCallback(ItemTemplateSelectorProperty, (_, _) => UpdateDisplay(keepText: true));
+        ItemClick += OnItemClick;
+        IsEnabledChanged += (_, _) =>
+        {
+            if (!IsEnabled) IsDropDownOpen = false;
+        };
+        Unloaded += (_, _) => IsDropDownOpen = false;
+#if HAS_UNO
+        // Uno reports no change of Items when the items of a group change, so the box observes the groups itself
+        RegisterPropertyChangedCallback(ItemsSourceProperty, (_, _) => ObserveGroups());
+        Loaded += (_, _) => ObserveGroups();
+        Unloaded += (_, _) => StopObservingGroups();
+#endif
     }
+
+    /// <inheritdoc/>
+    protected override AutomationPeer OnCreateAutomationPeer() => new GroupedComboBoxAutomationPeer(this);
+
+    /// <summary>
+    /// The part that has the focus while the drop-down is closed.
+    /// </summary>
+    private Control? FocusTarget => IsEditable ? textBox : this;
 
     /// <inheritdoc/>
     protected override void OnApplyTemplate()
     {
+#pragma warning disable Uno0001 // Uno has no GroupStyleSelector, so it is null there, which is right
+        if (GroupStyle.Count == 0 && GroupStyleSelector is null) GroupStyle.Add(CreateDefaultGroupStyle());
+#pragma warning restore Uno0001
+
+        DetachTemplateParts();
+
         base.OnApplyTemplate();
 
-        popup = GetTemplateChild("Popup") as Popup;
-        textBox = GetTemplateChild("EditableText") as TextBox;
-        var mainGrid = GetTemplateChild("MainGrid") as Grid;
-        var contentPresenter = GetTemplateChild("ContentPresenter") as ContentPresenter;
+        popup = GetTemplateChild(Popup) as Popup;
+        dropDown = popup?.Child;
+        textBox = GetTemplateChild(EditableText) as TextBox;
+        dropDownButton = GetTemplateChild(DropDownButton) as Button;
+        contentPresenter = GetTemplateChild(ContentPresenter) as ContentPresenter;
+        AttachTemplateParts();
 
-        if (popup is null || textBox is null || mainGrid is null || contentPresenter is null)
+        UpdateTabStop();
+        UpdateDisplay(keepText: false);
+        UpdateFieldNames();
+        UpdateFocusState();
+        if (popup is not null) popup.IsOpen = IsDropDownOpen;
+    }
+
+    private void AttachTemplateParts()
+    {
+        if (popup is not null)
+        {
+            popup.Opened += OnPopupOpened;
+            popup.Closed += OnPopupClosed;
+        }
+        if (dropDown is not null)
+        {
+            dropDown.PreviewKeyDown += OnPreviewKeyDown;
+            dropDown.LostFocus += OnDropDownLostFocus;
+        }
+        if (textBox is not null) textBox.TextChanged += OnTextChanged;
+        if (dropDownButton is not null) dropDownButton.Click += OnDropDownButtonClick;
+        if (contentPresenter is not null) contentPresenter.Tapped += OnFieldTapped;
+    }
+
+    private void DetachTemplateParts()
+    {
+        if (popup is not null)
+        {
+            popup.Opened -= OnPopupOpened;
+            popup.Closed -= OnPopupClosed;
+            popup.IsOpen = false;
+        }
+        if (dropDown is not null)
+        {
+            dropDown.PreviewKeyDown -= OnPreviewKeyDown;
+            dropDown.LostFocus -= OnDropDownLostFocus;
+        }
+        if (textBox is not null) textBox.TextChanged -= OnTextChanged;
+        if (dropDownButton is not null) dropDownButton.Click -= OnDropDownButtonClick;
+        if (contentPresenter is not null) contentPresenter.Tapped -= OnFieldTapped;
+    }
+
+    #region Display
+
+    /// <summary>
+    /// Shows the selected item in both fields, whichever of them is visible.
+    /// </summary>
+    /// <param name="keepText">Whether to leave the text of the text box as it is.</param>
+    private void UpdateDisplay(bool keepText)
+    {
+        var content = ContentOf(SelectedItem);
+        var text = GetItemText(SelectedItem);
+        if (textBox is not null && !keepText && textBox.Text != text)
+        {
+            textBox.Text = text;
+
+            // The text box can change what it gets, a line break for one, and Uno reports the change later
+            writtenText = textBox.Text;
+            textBox.Select(writtenText.Length, 0);
+        }
+        if (contentPresenter is not null)
+        {
+            // Without content the template would show the data context that the box inherits from the page
+            // An item that is its own container can have a template of its own, which its row in the drop-down uses too
+            var row = SelectedItem as GroupedComboBoxItem;
+            // An element stays in its row of the drop-down, one element cannot be in two places, so the field shows its text. No template of the items fits a text
+            var showsText = content is UIElement;
+            contentPresenter.ContentTemplate = SelectedItem is null || showsText
+                ? null
+                : row?.ContentTemplate ?? row?.ContentTemplateSelector?.SelectTemplate(content, contentPresenter)
+                    ?? ItemTemplate ?? ItemTemplateSelector?.SelectTemplate(SelectedItem, contentPresenter);
+            contentPresenter.Content = showsText ? text : content;
+        }
+        UpdatePlaceholder();
+    }
+
+    /// <inheritdoc/>
+    protected override void OnItemTemplateChanged(DataTemplate oldItemTemplate, DataTemplate newItemTemplate)
+    {
+        base.OnItemTemplateChanged(oldItemTemplate, newItemTemplate);
+        UpdateDisplay(keepText: true);
+    }
+
+    /// <summary>
+    /// A <see cref="TextBlock"/> header can change its text without the header changing.
+    /// </summary>
+    private void ObserveHeader()
+    {
+        headerBlock?.UnregisterPropertyChangedCallback(TextBlock.TextProperty, headerTextToken);
+        headerBlock = Header as TextBlock;
+        headerTextToken = headerBlock?.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => UpdateFieldNames()) ?? 0;
+        UpdateFieldNames();
+    }
+
+    /// <summary>
+    /// The fields have no header of their own, so they are named after the header of the box unless the app names the box.
+    /// </summary>
+    private void UpdateFieldNames()
+    {
+        var name = AutomationProperties.GetName(this);
+        if (string.IsNullOrEmpty(name)) name = HeaderText;
+
+        if (textBox is not null) AutomationProperties.SetName(textBox, name);
+        if (contentPresenter is not null) AutomationProperties.SetName(contentPresenter, name);
+    }
+
+    /// <summary>
+    /// The text of the header, which names the box when the app does not.
+    /// </summary>
+    internal string HeaderText => Header switch
+    {
+        string text => text,
+        TextBlock block => block.Text,
+        _ => string.Empty,
+    };
+
+    private void UpdatePlaceholder()
+    {
+        var isEmpty = IsEditable ? string.IsNullOrEmpty(textBox?.Text) : SelectedItem is null;
+        VisualStateManager.GoToState(this, isEmpty ? PlaceholderVisible : PlaceholderCollapsed, false);
+    }
+
+    /// <summary>
+    /// What the fields show for an item: the content of an item that is its own container.
+    /// </summary>
+    private static object? ContentOf(object? item) => item is GroupedComboBoxItem row ? row.Content : item;
+
+    private static string GetItemText(object? item) => ContentOf(item) switch
+    {
+        TextBlock block => block.Text,
+        var content => content?.ToString() ?? string.Empty,
+    };
+
+    private void OnTextChanged(object sender, TextChangedEventArgs e)
+    {
+        UpdatePlaceholder();
+
+        // The text of the selected item needs no search, which could find another item with the same text
+        var text = textBox!.Text;
+
+        // The text that the box wrote itself needs no search either
+        if (text == writtenText) return;
+        writtenText = null;
+
+        if (IsSameText(text, GetItemText(SelectedItem))) return;
+
+        isSelectingTypedText = true;
+        try
+        {
+            SelectedItem = FindItem(text);
+        }
+        finally
+        {
+            isSelectingTypedText = false;
+        }
+    }
+
+    // TODO: Use DisplaymemberPath
+    private object? FindItem(string text) => Items.Where((item, index) => IsSameText(GetItemText(item), text) && CanSelectItem(index)).FirstOrDefault();
+
+    private static bool IsSameText(string one, string other) => string.Equals(one, other, StringComparison.InvariantCultureIgnoreCase);
+
+    #endregion Display
+
+    #region Focus
+
+    /// <inheritdoc/>
+    protected override void OnGotFocus(RoutedEventArgs e)
+    {
+        base.OnGotFocus(e);
+        UpdateFocusState();
+    }
+
+    /// <inheritdoc/>
+    protected override void OnLostFocus(RoutedEventArgs e)
+    {
+        base.OnLostFocus(e);
+        CloseDropDownWithoutFocus();
+        UpdateFocusState();
+    }
+
+    private void OnDropDownLostFocus(object sender, RoutedEventArgs e) => CloseDropDownWithoutFocus();
+
+    private void CloseDropDownWithoutFocus()
+    {
+        if (!IsDropDownOpen || GetFocusedElement() is not UIElement focused || IsFocusWithin(this) || IsFocusWithin(dropDown)) return;
+
+        var focusState = focused.FocusState;
+        IsDropDownOpen = false;
+
+        // The popup of Uno gives the focus back to the element that had it when the popup opened, even if the focus is somewhere else by now
+        if (!ReferenceEquals(GetFocusedElement(), focused)) focused.Focus(focusState);
+    }
+
+    /// <summary>
+    /// The box looks focused while its drop-down is open too, although the focus is in the drop-down then.
+    /// </summary>
+    private void UpdateFocusState() =>
+        VisualStateManager.GoToState(this, IsDropDownOpen || IsFocusWithin(this) ? "Focused" : "Unfocused", true);
+
+    /// <summary>
+    /// An editable box is no tab stop itself, because its text box is one.
+    /// </summary>
+    private void UpdateTabStop()
+    {
+        if (IsEditable)
+        {
+            isTabStopWhenNotEditable ??= IsTabStop;
+            IsTabStop = false;
+        }
+        else if (isTabStopWhenNotEditable is { } isTabStop)
+        {
+            IsTabStop = isTabStop;
+            isTabStopWhenNotEditable = null;
+        }
+    }
+
+    private DependencyObject? GetFocusedElement() =>
+        XamlRoot is null ? null : FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
+
+    private bool IsFocusWithin(UIElement? ancestor)
+    {
+        if (ancestor is null) return false;
+
+        for (var element = GetFocusedElement(); element is not null; element = VisualTreeHelper.GetParent(element))
+        {
+            if (ReferenceEquals(element, ancestor)) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The index of the item whose container has the focus, or -1.
+    /// </summary>
+    private int GetFocusedIndex()
+    {
+        for (var element = GetFocusedElement(); element is not null; element = VisualTreeHelper.GetParent(element))
+        {
+            if (element is SelectorItem container) return IndexFromContainer(container);
+        }
+
+        return -1;
+    }
+
+    private void FocusItem(int index, FocusState focusState) => (ContainerFromIndex(index) as Control)?.Focus(focusState);
+
+    private bool CanFocusItem(int index) => ContainerFromIndex(index) is Control { IsEnabled: true, IsTabStop: true, Visibility: Visibility.Visible };
+
+    /// <summary>
+    /// The first item from the index on in the direction of the step whose container can take the focus, or -1.
+    /// </summary>
+    private int FindFocusableItem(int start, int step)
+    {
+        for (var index = start; index >= 0 && index < Items.Count; index += step)
+        {
+            if (CanFocusItem(index)) return index;
+        }
+
+        return -1;
+    }
+
+    /// <summary>
+    /// The item that takes the focus when the drop-down gets it: the selected item, or the first one, or the nearest one after it that can take the focus, or else the nearest one before it.
+    /// </summary>
+    private int FindStartItem()
+    {
+        var start = Math.Max(SelectedIndex, 0);
+        var next = FindFocusableItem(start, 1);
+        return next >= 0 ? next : FindFocusableItem(start - 1, -1);
+    }
+
+    #endregion Focus
+
+    #region Drop-down
+
+    private void OnDropDownButtonClick(object sender, RoutedEventArgs e) => IsDropDownOpen = !IsDropDownOpen;
+
+    private void OnFieldTapped(object sender, TappedRoutedEventArgs e) => IsDropDownOpen = !IsDropDownOpen;
+
+    private void OnPopupOpened(object? sender, object e)
+    {
+        // The containers appear with the first layout of the drop-down
+        dropDown?.UpdateLayout();
+        var start = FindStartItem();
+        if (start >= 0) FocusItem(start, FocusState.Programmatic);
+        else FocusTarget?.Focus(FocusState.Programmatic);
+    }
+
+    private void OnPopupClosed(object? sender, object e)
+    {
+        // WinUI raises the event later, when the drop-down can be open again
+        if (popup is { IsOpen: false }) IsDropDownOpen = false;
+    }
+
+    /// <summary>
+    /// Selects the item, unless the index is -1, and closes the drop-down. The order matters: an item that gets selected while the box has the focus takes the focus away from the box.
+    /// </summary>
+    private void AcceptItem(int index)
+    {
+        if (index >= 0) SelectedIndex = index;
+        IsDropDownOpen = false;
+
+        // Without an item to accept the typed text stays
+        if (index >= 0) UpdateDisplay(keepText: false);
+    }
+
+    private void OnItemClick(object sender, ItemClickEventArgs e)
+    {
+        var index = IndexOfClickedItem(e.ClickedItem);
+
+        if (!IsKeyDown(VirtualKey.Control))
+        {
+            AcceptItem(index);
             return;
-
-        popup.IsOpen = IsDropDownOpen;
-
-        textBox.Tapped -= OnTextBoxTapped;
-        textBox.Tapped += OnTextBoxTapped;
-
-        mainGrid.RemoveHandler(UIElement.PointerPressedEvent, new PointerEventHandler(TextBox_PointerPressed));
-        mainGrid.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(TextBox_PointerPressed), true);
-
-        contentPresenter.RemoveHandler(UIElement.PointerPressedEvent, new PointerEventHandler(TextBox_PointerPressed));
-        contentPresenter.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(TextBox_PointerPressed), true);
-
-        contentPresenter.Tapped -= OnTextBoxTapped;
-        contentPresenter.Tapped += OnTextBoxTapped;
-
-        textBox.GotFocus -= TextBox_GotFocus;
-        textBox.GotFocus += TextBox_GotFocus;
-
-        var xamlRootContent = popup.XamlRoot?.Content;
-        if (xamlRootContent is not null)
-        {
-            xamlRootContent.PointerPressed -= Content_PointerPressed;
-            xamlRootContent.PointerPressed += Content_PointerPressed;
         }
 
-        FocusManager.GotFocus -= FocusManager_GotFocus;
-        FocusManager.GotFocus += FocusManager_GotFocus;
-
-        this.SelectionChanged -= GropedComboBox_SelectionChanged;
-        this.SelectionChanged += GropedComboBox_SelectionChanged;
-
-        this.Unloaded -= OnUnloaded;
-        this.Unloaded += OnUnloaded;
+        // The base class selects the clicked item after this event, and with Ctrl down it clears the selection of an item that is selected already, so the box accepts the item after that
+        var item = e.ClickedItem;
+        DispatcherQueue.TryEnqueue(() => AcceptItem(CurrentIndexOf(item, index)));
     }
 
-    private void OnUnloaded(object sender, RoutedEventArgs e) => FocusManager.GotFocus -= FocusManager_GotFocus;
+    /// <summary>
+    /// The index of an item that had the given index: another one when the items changed since then, and -1 when the item is gone. An item that is only equal to it is another item.
+    /// </summary>
+    private int CurrentIndexOf(object item, int index) =>
+        index >= 0 && index < Items.Count && IsSameItem(Items[index], item) ? index : IndexOfSameItem(Items.ToList(), item);
 
-    protected override void OnItemsChanged(object e)
+    /// <summary>
+    /// Whether two references mean one item. Equal objects of a source are different rows, a value has no identity of its own.
+    /// </summary>
+    private static bool IsSameItem(object? one, object other) => one is ValueType ? one.Equals(other) : ReferenceEquals(one, other);
+
+    private static int IndexOfSameItem(List<object> items, object item) => items.FindIndex(candidate => IsSameItem(candidate, item));
+
+    /// <summary>
+    /// The index of the item itself, or of an equal one when the source has other objects by now, and -1 when there is none.
+    /// </summary>
+    private int IndexOfItem(object item)
     {
-        if (isDropDownOpenedOnce)
-            base.OnItemsChanged(e);
+        // Items of Uno does not find a row of a grouped source that is its own container
+        var items = Items.ToList();
+        var index = IndexOfSameItem(items, item);
+        return index >= 0 ? index : items.IndexOf(item);
     }
 
-    private void TextBox_PointerPressed(object sender, PointerRoutedEventArgs e) => IsDropDownOpen = true;
-
-    private void TextBox_GotFocus(object sender, RoutedEventArgs e) => IsDropDownOpen = true;
-
-    private void GropedComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    /// <summary>
+    /// The index of the clicked item. A click focuses the item first, which tells it apart from an equal item of another group.
+    /// </summary>
+    private int IndexOfClickedItem(object item)
     {
-        if (!isDropDownOpenedOnce)
+        var focusedIndex = GetFocusedIndex();
+        return focusedIndex >= 0 && IsSameItem(Items[focusedIndex], item) ? focusedIndex : IndexOfItem(item);
+    }
+
+#if HAS_UNO
+    /// <summary>
+    /// Observes the groups of a grouped source while the box is loaded, so that a source that lives longer does not keep the box alive.
+    /// </summary>
+    private void ObserveGroups()
+    {
+        StopObservingGroups();
+        if (!IsLoaded || ItemsSource is not ICollectionView { CollectionGroups: { } groups }) return;
+
+        var observed = groups.OfType<ICollectionViewGroup>().Select(group => group.GroupItems).ToList();
+        groups.VectorChanged += OnGroupsChanged;
+        foreach (var items in observed) items.VectorChanged += OnGroupItemsChanged;
+        stopObservingGroups = () =>
         {
-            if (this.SelectedItem != SelectedValue)
-            {
-                this.SelectedItem = SelectedValue;
-            }
+            groups.VectorChanged -= OnGroupsChanged;
+            foreach (var items in observed) items.VectorChanged -= OnGroupItemsChanged;
+        };
+
+        // Uno applied the changes made while nothing observed the groups in the same wrong way
+        RebuildGroupedContainers();
+    }
+
+    private void StopObservingGroups()
+    {
+        stopObservingGroups?.Invoke();
+        stopObservingGroups = null;
+    }
+
+    private void OnGroupsChanged(IObservableVector<object> sender, IVectorChangedEventArgs e) => ObserveGroups();
+
+    private void OnGroupItemsChanged(IObservableVector<object> sender, IVectorChangedEventArgs e) => RebuildGroupedContainers();
+
+    /// <summary>
+    /// Builds the containers of the items anew after a change of a grouped source.
+    /// </summary>
+    /// <remarks>
+    /// In a panel that does not virtualize, Uno applies a change of a group at its index within that group instead of its index among all the items, so a change of any group but the first one shows wrong items.
+    /// A new <see cref="ItemsControl.ItemTemplateSelector"/> makes Uno build all the containers again, and so does the return of the old one.
+    /// </remarks>
+    private void RebuildGroupedContainers()
+    {
+        if (isRebuildPending) return;
+
+        // One rebuild is enough for all the changes of one turn of the UI thread
+        isRebuildPending = DispatcherQueue.TryEnqueue(() =>
+        {
+            isRebuildPending = false;
+
+            var focused = IsDropDownOpen ? GetFocusedElement() as SelectorItem : null;
+            var focusedItem = focused is null ? null : ItemFromContainer(focused);
+            // Uno clears the focus state of a container that the rebuild unloads
+            var focusState = focused?.FocusState ?? FocusState.Programmatic;
+
+            var selector = ReadLocalValue(ItemTemplateSelectorProperty);
+            ItemTemplateSelector = new DataTemplateSelector();
+            if (selector == DependencyProperty.UnsetValue) ClearValue(ItemTemplateSelectorProperty);
+            else SetValue(ItemTemplateSelectorProperty, selector);
+
+            // An open drop-down has the focus on an item. The containers that were rebuilt leave it on the popup, which is in the box,
+            // so only a focus that was not on an item before can stay where it is in the box
+            if (!IsDropDownOpen || focused is null && IsFocusWithin(this)) return;
+
+            dropDown?.UpdateLayout();
+            var index = focusedItem is null ? -1 : IndexOfItem(focusedItem);
+            FocusItem(index >= 0 ? index : FindStartItem(), focusState);
+        });
+    }
+
+#endif
+    #endregion Drop-down
+
+    #region Keyboard
+
+    /// <summary>
+    /// Handles the keys of the box and of its drop-down, whose popup is not inside the box in the visual tree, before the text box, the scroll viewer or an item can use them.
+    /// </summary>
+    private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Handled) return;
+
+        isKeyUsed = HandleKey(e.Key);
+        e.Handled = isKeyUsed;
+    }
+
+    /// <summary>
+    /// Keeps the keys from the base class, which moves through the items in their order and selects each of them, and from the parents of the box.
+    /// </summary>
+    protected override void OnKeyDown(KeyRoutedEventArgs e)
+    {
+        // The text box of Uno gets a handled key all the same, and reports it as not handled when the caret has nowhere to go
+        if (isKeyUsed) e.Handled = true;
+    }
+
+    private bool HandleKey(VirtualKey key)
+    {
+        var isAltDown = IsKeyDown(VirtualKey.Menu);
+        var isControlDown = IsKeyDown(VirtualKey.Control);
+        var isShiftDown = IsKeyDown(VirtualKey.Shift);
+        if (!isControlDown && !isShiftDown && (isAltDown ? key is VirtualKey.Up or VirtualKey.Down : key is VirtualKey.F4))
+        {
+            IsDropDownOpen = !IsDropDownOpen;
+            return true;
         }
-        else
-        {
-            IsDropDownOpen = false;
-            SelectedValue = this.SelectedItem;
-        }
+
+        // The other keys with a modifier belong to the text box or to the app, except for Shift+Tab, which leaves the box like Tab
+        var isModified = isAltDown || isControlDown || (isShiftDown && key is not VirtualKey.Tab);
+        if (isModified) return false;
+
+        return IsDropDownOpen ? HandleDropDownKey(key) : HandleFieldKey(key);
     }
 
-    private void FocusManager_GotFocus(object? sender, FocusManagerGotFocusEventArgs e)
+    private bool HandleDropDownKey(VirtualKey key)
     {
-        if (e.NewFocusedElement is FrameworkElement element)
+        switch (key)
         {
-            if (!(this == element || element is ListViewItem || element == textBox) && this != element)
-            {
+            case VirtualKey.Up or VirtualKey.Down or VirtualKey.Left or VirtualKey.Right:
+                FocusNeighbor(key);
+                return true;
+            case VirtualKey.Home:
+                FocusItem(FindFocusableItem(0, 1), FocusState.Keyboard);
+                return true;
+            case VirtualKey.End:
+                FocusItem(FindFocusableItem(Items.Count - 1, -1), FocusState.Keyboard);
+                return true;
+            case VirtualKey.Enter:
+            case VirtualKey.Space when !IsEditable:
+                AcceptItem(GetFocusedIndex());
+                return true;
+            case VirtualKey.Tab:
+                // Not handled, so that the focus goes on from the box to the next control
+                AcceptItem(GetFocusedIndex());
+                return false;
+            case VirtualKey.Escape:
                 IsDropDownOpen = false;
-            }
-        }
-        else
-        {
-            IsDropDownOpen = false;
+                return true;
+            default:
+                return false;
         }
     }
 
-    private void Content_PointerPressed(object sender, PointerRoutedEventArgs e) => IsDropDownOpen = false;
+    private bool HandleFieldKey(VirtualKey key)
+    {
+        switch (key)
+        {
+            case VirtualKey.Down:
+                SelectFrom(SelectedIndex + 1, 1);
+                return true;
+            case VirtualKey.Up:
+                // Without a selection both arrows start from the first item
+                if (SelectedIndex < 0) SelectFrom(0, 1);
+                else SelectFrom(SelectedIndex - 1, -1);
+                return true;
+            case VirtualKey.Home when !IsEditable:
+                SelectFrom(0, 1);
+                return true;
+            case VirtualKey.End when !IsEditable:
+                SelectFrom(Items.Count - 1, -1);
+                return true;
+            case VirtualKey.Enter or VirtualKey.Space when !IsEditable:
+                IsDropDownOpen = true;
+                return true;
+            default:
+                return false;
+        }
+    }
 
-    private void OnTextBoxTapped(object sender, TappedRoutedEventArgs e) => IsDropDownOpen = true;
+    /// <summary>
+    /// Selects the first item that can be selected from the given index on, in the direction of the step. The selection stays when there is none.
+    /// </summary>
+    private void SelectFrom(int start, int step)
+    {
+        for (var index = start; index >= 0 && index < Items.Count; index += step)
+        {
+            if (!CanSelectItem(index)) continue;
+
+            SelectedIndex = index;
+            return;
+        }
+    }
+
+    /// <summary>
+    /// Whether the item is enabled and visible. An item that has no container yet counts as such.
+    /// </summary>
+    private bool CanSelectItem(int index) =>
+        ((object?)ContainerFromIndex(index) ?? Items[index]) switch
+        {
+            Control { IsEnabled: false } => false,
+            UIElement { Visibility: Visibility.Collapsed } => false,
+            _ => true,
+        };
+
+    private static bool IsKeyDown(VirtualKey key) =>
+        InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
+
+    /// <summary>
+    /// Moves the focus from the focused item to the nearest one in the direction of the key, and leaves it where it is at the edge of the drop-down.
+    /// </summary>
+    private void FocusNeighbor(VirtualKey key)
+    {
+        var focusedIndex = GetFocusedIndex();
+        if (focusedIndex < 0)
+        {
+            FocusItem(FindStartItem(), FocusState.Keyboard);
+            return;
+        }
+
+        if (GetItemBounds(focusedIndex) is not { } from) return;
+
+        var neighbor = Enumerable.Range(0, Items.Count)
+            .Where(index => index != focusedIndex)
+            .Select(index => (Index: index, Bounds: GetItemBounds(index)))
+            .Where(item => item.Bounds is not null)
+            .Select(item => (item.Index, Distance: GetDistance(from, item.Bounds!.Value, key)))
+            .Where(item => item.Distance is not null)
+            .OrderBy(item => item.Distance)
+            .Select(item => (int?)item.Index)
+            .FirstOrDefault();
+        if (neighbor is { } nearest) FocusItem(nearest, FocusState.Keyboard);
+    }
+
+    /// <summary>
+    /// The place of an item in the drop-down, or <see langword="null"/> when the item has no container that can take the focus.
+    /// </summary>
+    private Rect? GetItemBounds(int index) =>
+        CanFocusItem(index) && ContainerFromIndex(index) is Control container
+            // The cast is for Android, where Uno converts Rect from native types too, and so null does not give the expression the type Rect?
+            ? (Rect?)container.TransformToVisual(dropDown).TransformBounds(new Rect(0, 0, container.ActualWidth, container.ActualHeight))
+            : null;
+
+    /// <summary>
+    /// How far an item is from the focused one in the direction of the key, or <see langword="null"/> when the key does not lead to it. The distance along the direction is compared first.
+    /// </summary>
+    /// <remarks>
+    /// Up and Down stay in the column. Left and Right go to the neighbor column, to the item at the closest height, so that every item can be reached.
+    /// </remarks>
+    private static (double Along, double Across)? GetDistance(Rect from, Rect to, VirtualKey key)
+    {
+        // The sizes of the items are rounded to the pixels of the screen, so the neighbors can overlap by a fraction of a pixel
+        const double tolerance = 1;
+
+        var along = key switch
+        {
+            VirtualKey.Up => from.Top - to.Bottom,
+            VirtualKey.Down => to.Top - from.Bottom,
+            VirtualKey.Left => from.Left - to.Right,
+            _ => to.Left - from.Right,
+        };
+        if (along < -tolerance) return null;
+
+        if (key is VirtualKey.Left or VirtualKey.Right) return (Math.Round(along), Math.Abs(MiddleOf(to) - MiddleOf(from)));
+
+        var isSameColumn = to.Left < from.Right - tolerance && to.Right > from.Left + tolerance;
+        return isSameColumn ? (along, 0) : null;
+    }
+
+    private static double MiddleOf(Rect bounds) => bounds.Top + (bounds.Height / 2);
+
+    #endregion Keyboard
+
+    /// <inheritdoc/>
+    protected override bool IsItemItsOwnContainerOverride(object item)
+    {
+        return item is GroupedComboBoxItem;
+    }
+
+    /// <inheritdoc/>
+    protected override DependencyObject GetContainerForItemOverride()
+    {
+        return new GroupedComboBoxItem();
+    }
 }
