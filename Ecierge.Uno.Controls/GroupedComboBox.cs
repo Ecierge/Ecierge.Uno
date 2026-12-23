@@ -721,12 +721,15 @@ public partial class GroupedComboBox : ListViewBase
     }
 
     /// <summary>
-    /// The box looks focused while its drop-down is open too, although the focus is in the drop-down then.
+    /// The box looks focused while its drop-down is open too, although the focus is in the drop-down then. The text box of an editable box shows the focus only while it has it itself.
     /// </summary>
     private void UpdateFocusState()
     {
-        var isFocused = IsDropDownOpen || IsFocusWithin(this);
-        VisualStateManager.GoToState(this, !isFocused ? "Unfocused" : IsEditable ? "FocusedEditable" : "FocusedNotEditable", true);
+        var state = !IsDropDownOpen && !IsFocusWithin(this) ? "Unfocused"
+            : !IsEditable ? "FocusedNotEditable"
+            : IsDropDownOpen && !IsFocusWithin(textBox) ? "FocusedEditableDropDown"
+            : "FocusedEditable";
+        VisualStateManager.GoToState(this, state, true);
     }
 
     /// <summary>
