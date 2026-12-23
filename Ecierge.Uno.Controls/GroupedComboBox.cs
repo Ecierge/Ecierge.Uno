@@ -73,6 +73,13 @@ public partial class GroupedComboBox : ListViewBase
     private bool? isTabStopWhenNotEditable;
 
     /// <summary>
+    /// The header whose text the names of the fields follow, when the header is a <see cref="TextBlock"/>.
+    /// </summary>
+    private TextBlock? headerBlock;
+
+    private long headerTextToken;
+
+    /// <summary>
     /// Whether the selection changes because of the text that the user types, which must stay as it is typed.
     /// </summary>
     private bool isSelectingTypedText;
@@ -290,7 +297,7 @@ public partial class GroupedComboBox : ListViewBase
         // An event instead of the override, because Uno does not call the override of this method in a class of another assembly
         PreviewKeyDown += OnPreviewKeyDown;
         SelectionChanged += (_, _) => UpdateDisplay(keepText: isSelectingTypedText);
-        RegisterPropertyChangedCallback(HeaderProperty, (_, _) => UpdateFieldNames());
+        RegisterPropertyChangedCallback(HeaderProperty, (_, _) => ObserveHeader());
         RegisterPropertyChangedCallback(AutomationProperties.NameProperty, (_, _) => UpdateFieldNames());
         RegisterPropertyChangedCallback(ItemTemplateSelectorProperty, (_, _) => UpdateDisplay(keepText: true));
         ItemClick += OnItemClick;
@@ -409,6 +416,17 @@ public partial class GroupedComboBox : ListViewBase
     {
         base.OnItemTemplateChanged(oldItemTemplate, newItemTemplate);
         UpdateDisplay(keepText: true);
+    }
+
+    /// <summary>
+    /// A <see cref="TextBlock"/> header can change its text without the header changing.
+    /// </summary>
+    private void ObserveHeader()
+    {
+        headerBlock?.UnregisterPropertyChangedCallback(TextBlock.TextProperty, headerTextToken);
+        headerBlock = Header as TextBlock;
+        headerTextToken = headerBlock?.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => UpdateFieldNames()) ?? 0;
+        UpdateFieldNames();
     }
 
     /// <summary>

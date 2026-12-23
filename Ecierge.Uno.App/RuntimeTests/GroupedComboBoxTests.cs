@@ -800,6 +800,22 @@ public sealed class GroupedComboBoxTests
     }
 
     [TestMethod]
+    public async Task Text_box_must_follow_the_text_of_a_TextBlock_header()
+    {
+        var header = new TextBlock { Text = "Floor" };
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable: true, configure: box => box.Header = header);
+        var peer = FrameworkElementAutomationPeer.CreatePeerForElement(page.TextBox)!;
+
+        header.Text = "Room";
+        Assert.AreEqual("Room", peer.GetName());
+
+        var replacement = new TextBlock { Text = "Hall" };
+        page.Box.Header = replacement;
+        replacement.Text = "Desk";
+        Assert.AreEqual("Desk", peer.GetName());
+    }
+
+    [TestMethod]
     public async Task Ctrl_click_must_select_the_clicked_one_of_equal_items_after_the_items_before_it_changed()
     {
         ObservableCollection<Floor> items = [new("North", "N1"), new("North", "N1"), new("North", "N1")];
