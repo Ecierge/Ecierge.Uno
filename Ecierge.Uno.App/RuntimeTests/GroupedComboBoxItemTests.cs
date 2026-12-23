@@ -8,6 +8,7 @@ using Ecierge.Uno.Controls;
 
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -224,6 +225,32 @@ public sealed class GroupedComboBoxItemTests
 
         Assert.AreEqual("Two", page.DisplayedText());
     }
+
+    [TestMethod]
+    public async Task Row_that_is_reused_for_another_item_must_not_keep_the_look_of_the_selected_one()
+    {
+#if WINDOWS
+        Assert.Inconclusive("WinUI does not accept an ItemsStackPanel as the items panel of this control.");
+#endif
+        var names = Enumerable.Range(1, 200).Select(number => $"Item {number}").ToArray();
+        var page = await GroupedComboBoxPage.LoadAsync(configure: box =>
+        {
+            box.ItemsPanel = VirtualizingPanelTemplate();
+            box.ItemsSource = names;
+        });
+        page.Box.SelectedIndex = 1;
+        await page.SetDropDownOpenAsync(true);
+
+        page.Box.ScrollIntoView(names[^1]);
+        await UIHelper.WaitForIdle();
+
+        var rows = UIHelper.GetChildren<GroupedComboBoxItem>(page.DropDown).ToList();
+        Assert.IsLessThan(names.Length, rows.Count, "The panel did not reuse its rows.");
+        Assert.IsEmpty(rows.Where(row => !row.IsSelected && CommonStateOf(row)?.Contains("Selected") == true).Select(GroupedComboBoxPage.TextOf));
+    }
+
+    private static ItemsPanelTemplate VirtualizingPanelTemplate() =>
+        (ItemsPanelTemplate)XamlReader.Load("""<ItemsPanelTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><ItemsStackPanel /></ItemsPanelTemplate>""");
 
     private static string? CommonStateOf(DependencyObject container) =>
         VisualTreeHelper.GetChildrenCount(container) == 0
