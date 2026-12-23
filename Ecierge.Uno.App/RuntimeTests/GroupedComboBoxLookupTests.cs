@@ -402,6 +402,26 @@ public sealed class GroupedComboBoxLookupTests
         Assert.AreSame(wing, page.Box.SelectedItem);
     }
 
+    [TestMethod]
+    public async Task Text_box_must_follow_an_attached_property_on_the_DisplayMemberPath()
+    {
+        var room = new Room("Hall", notifies: true);
+        Border[] items = [new() { Tag = room }];
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable: true, configure: box =>
+        {
+            box.ItemsSource = items;
+            box.DisplayMemberPath = "(FrameworkElement.Tag).Name";
+        });
+        page.Box.SelectedItem = items[0];
+        await UIHelper.WaitForIdle();
+        Assert.AreEqual("Hall", page.TextBox.Text);
+
+        room.Name = "Lobby";
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual("Lobby", page.TextBox.Text);
+    }
+
     private static Task<GroupedComboBoxPage> LoadWingAsync(Wing wing, bool isEditable = false) =>
         GroupedComboBoxPage.LoadAsync(isEditable, configure: box =>
         {

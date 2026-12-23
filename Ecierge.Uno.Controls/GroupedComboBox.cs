@@ -121,9 +121,9 @@ public partial class GroupedComboBox : ListViewBase
     private readonly BindingEvaluator bindingEvaluator = new();
 
     /// <summary>
-    /// A step of a property path, a property or an indexer: "Rooms[0].Name" reads Rooms, then its item at 0, then Name.
+    /// A step of a property path, a property, an attached property in parentheses or an indexer: "Rooms[0].Name" reads Rooms, then its item at 0, then Name.
     /// </summary>
-    private static readonly Regex PathStep = new(@"\[[^\]]*\]|[^.\[]+", RegexOptions.CultureInvariant);
+    private static readonly Regex PathStep = new(@"\([^)]*\)|\[[^\]]*\]|[^.\[]+", RegexOptions.CultureInvariant);
 
 #if HAS_UNO
     /// <summary>
