@@ -656,15 +656,17 @@ public partial class GroupedComboBox : ListViewBase
     }
 
     /// <summary>
-    /// The index of an item that had the given index: another one when the items changed since then, and -1 when the item is gone.
+    /// The index of an item that had the given index: another one when the items changed since then, and -1 when the item is gone. An item that is only equal to it is another item.
     /// </summary>
     private int CurrentIndexOf(object item, int index) =>
-        index >= 0 && index < Items.Count && IsSameItem(Items[index], item) ? index : IndexOfItem(item);
+        index >= 0 && index < Items.Count && IsSameItem(Items[index], item) ? index : IndexOfSameItem(Items.ToList(), item);
 
     /// <summary>
     /// Whether two references mean one item. Equal objects of a source are different rows, a value has no identity of its own.
     /// </summary>
     private static bool IsSameItem(object? one, object other) => one is ValueType ? one.Equals(other) : ReferenceEquals(one, other);
+
+    private static int IndexOfSameItem(List<object> items, object item) => items.FindIndex(candidate => IsSameItem(candidate, item));
 
     /// <summary>
     /// The index of the item itself, or of an equal one when the source has other objects by now, and -1 when there is none.
@@ -673,7 +675,7 @@ public partial class GroupedComboBox : ListViewBase
     {
         // Items of Uno does not find a row of a grouped source that is its own container
         var items = Items.ToList();
-        var index = items.FindIndex(candidate => IsSameItem(candidate, item));
+        var index = IndexOfSameItem(items, item);
         return index >= 0 ? index : items.IndexOf(item);
     }
 

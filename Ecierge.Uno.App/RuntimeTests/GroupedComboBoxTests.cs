@@ -838,6 +838,28 @@ public sealed class GroupedComboBoxTests
     }
 
     [TestMethod]
+    public async Task Ctrl_click_on_an_item_that_is_gone_must_not_select_an_equal_one()
+    {
+        ObservableCollection<Floor> items = [new("North", "N1"), new("North", "N1"), new("East", "E1")];
+        var page = await GroupedComboBoxPage.LoadAsync(configure: box => box.ItemsSource = items);
+        await page.SetDropDownOpenAsync(true);
+        // A click focuses the container of the item before it reports it
+        ((Control)page.Box.ContainerFromIndex(1)).Focus(FocusState.Pointer);
+        await UIHelper.WaitForIdle();
+
+        await TestInput.HoldAsync(page.Root, VirtualKey.Control, VirtualKeyModifiers.Control, async () =>
+        {
+            TestInput.Click(page.Box, 1, VirtualKeyModifiers.Control);
+            // The clicked item is gone before the box accepts it, and the app selects another one
+            items.RemoveAt(1);
+            page.Box.SelectedItem = items[1];
+            await UIHelper.WaitForIdle();
+        });
+
+        Assert.AreSame(items[1], page.Box.SelectedItem);
+    }
+
+    [TestMethod]
     public async Task Drop_down_button_must_have_a_name_for_screen_readers()
     {
         var page = await GroupedComboBoxPage.LoadAsync();
