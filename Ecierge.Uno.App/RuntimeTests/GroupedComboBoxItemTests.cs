@@ -97,7 +97,7 @@ public sealed class GroupedComboBoxItemTests
 
         var page = await GroupedComboBoxPage.LoadAsync(configure: box => box.GroupStyle.Clear());
 
-        var header = (FrameworkElement)Assert.ContainsSingle(page.Box.GroupStyle).HeaderTemplate.LoadContent();
+        var header = (FrameworkElement)Assert.ContainsSingle(page.Box.GroupStyle).HeaderTemplate.LoadContent()!;
         header.DataContext = page.Groups[1];
         Assert.AreEqual("East", Assert.IsInstanceOfType<TextBlock>(header).Text);
     }

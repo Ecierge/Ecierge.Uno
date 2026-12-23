@@ -326,7 +326,9 @@ public partial class GroupedComboBox : ListViewBase
     /// <inheritdoc/>
     protected override void OnApplyTemplate()
     {
+#pragma warning disable Uno0001 // Uno has no GroupStyleSelector, so it is null there, which is right
         if (GroupStyle.Count == 0 && GroupStyleSelector is null) GroupStyle.Add(CreateDefaultGroupStyle());
+#pragma warning restore Uno0001
 
         DetachTemplateParts();
 
