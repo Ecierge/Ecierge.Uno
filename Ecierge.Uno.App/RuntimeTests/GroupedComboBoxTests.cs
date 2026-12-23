@@ -193,6 +193,21 @@ public sealed class GroupedComboBoxTests
     }
 
     [TestMethod]
+    public async Task Box_that_is_not_editable_must_be_named_after_its_header_unless_the_app_names_it()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(configure: box => box.Header = "Floor");
+        var peer = FrameworkElementAutomationPeer.CreatePeerForElement(page.Box);
+
+        Assert.AreEqual("Floor", peer.GetName());
+
+        page.Box.Header = "Level";
+        Assert.AreEqual("Level", peer.GetName());
+
+        AutomationProperties.SetName(page.Box, "Storey");
+        Assert.AreEqual("Storey", peer.GetName());
+    }
+
+    [TestMethod]
     public async Task Switching_IsEditable_must_keep_the_selection_and_show_it_in_the_other_field()
     {
         var page = await GroupedComboBoxPage.LoadAsync(isEditable: true);
