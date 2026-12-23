@@ -25,12 +25,23 @@ public static class BrowserHost
         {
             if (browser is null)
             {
-                playwright = await Playwright.CreateAsync();
-                browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions
+                var created = await Playwright.CreateAsync();
+                try
                 {
-                    Channel = Constants.BrowserChannel,
-                    Headless = !Constants.IsHeaded,
-                });
+                    browser = await created.Chromium.LaunchAsync(new BrowserTypeLaunchOptions
+                    {
+                        Channel = Constants.BrowserChannel,
+                        Headless = !Constants.IsHeaded,
+                    });
+                }
+                catch
+                {
+                    // Every test would start another instance while the browser cannot be launched
+                    created.Dispose();
+                    throw;
+                }
+
+                playwright = created;
             }
 
             return browser;
