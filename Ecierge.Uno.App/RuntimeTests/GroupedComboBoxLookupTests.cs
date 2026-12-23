@@ -174,6 +174,23 @@ public sealed class GroupedComboBoxLookupTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Typed_text_must_not_select_a_disabled_item_that_is_equal_to_an_enabled_one(bool isDisabledFirst)
+    {
+        List<Desk> desks = [new(1, "Window"), new(1, "Door")];
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable: true, configure: box => box.ItemsSource = desks);
+        await page.SetDropDownOpenAsync(true);
+        var disabled = isDisabledFirst ? 0 : 1;
+        ((Control)page.Box.ContainerFromIndex(disabled)).IsEnabled = false;
+        await page.SetDropDownOpenAsync(false);
+
+        await EnterAsync(page, desks[disabled].Name);
+
+        Assert.IsNull(page.Box.SelectedItem);
+    }
+
+    [TestMethod]
     public async Task DisplayMemberPath_must_give_the_text_of_an_item_that_is_its_own_container()
     {
         GroupedComboBoxItem[] rows = [new() { Content = new Floor("East", "E1") }, new() { Content = new Floor("West", "W1") }];
@@ -508,6 +525,22 @@ internal sealed partial class Room(string name, bool notifies) : INotifyProperty
     }
 
     public override string ToString() => name;
+}
+
+/// <summary>
+/// An item that is equal to every other one with its number, whatever its name is.
+/// </summary>
+internal sealed class Desk(int number, string name)
+{
+    public string Name { get; } = name;
+
+    private int Number { get; } = number;
+
+    public override bool Equals(object? obj) => obj is Desk other && other.Number == Number;
+
+    public override int GetHashCode() => Number;
+
+    public override string ToString() => Name;
 }
 
 /// <summary>

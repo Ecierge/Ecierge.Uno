@@ -104,9 +104,9 @@ public partial class GroupedComboBox : ListViewBase
     private bool isKeyUsed;
 
     /// <summary>
-    /// The first item of every text, ignoring case, for the search by the typed text. It is built by the first search and dropped when the items or their texts change.
+    /// The first item of every text, ignoring case, and its index, for the search by the typed text. It is built by the first search and dropped when the items or their texts change.
     /// </summary>
-    private Dictionary<string, object>? itemsByText;
+    private Dictionary<string, (object Item, int Index)>? itemsByText;
 
     /// <summary>
     /// The number of the changes that the items of that search reported.
@@ -607,19 +607,23 @@ public partial class GroupedComboBox : ListViewBase
 
     private object? FindItem(string text)
     {
-        var found = ItemsByText().GetValueOrDefault(text);
-        if (found is not null && !IsSameText(GetItemText(found), text))
+        var isFound = ItemsByText().TryGetValue(text, out var found);
+        if (isFound && !IsSameText(GetItemText(found.Item), text))
         {
             // The text of the item changed without a notification
             ForgetTexts();
-            found = ItemsByText().GetValueOrDefault(text);
+            isFound = ItemsByText().TryGetValue(text, out found);
         }
 
-        // The lookup holds the first item with a text, which may be one that cannot be selected
-        return found is null || CanSelect(found) ? found : FindSelectableItem(text);
+        if (!isFound) return null;
+
+        // The lookup holds the first item with a text, which may be one that cannot be selected.
+        // The container is found by the index, because an equal item can have another text and another container
+        var (item, index) = found;
+        return IsSelectable((object?)ContainerFromIndex(index) ?? item) ? item : FindSelectableItem(text);
     }
 
-    private Dictionary<string, object> ItemsByText()
+    private Dictionary<string, (object Item, int Index)> ItemsByText()
     {
         if (itemsByText is { } known) return known;
 
@@ -636,15 +640,17 @@ public partial class GroupedComboBox : ListViewBase
         }
     }
 
-    private Dictionary<string, object> ReadTexts()
+    private Dictionary<string, (object Item, int Index)> ReadTexts()
     {
         ForgetTexts();
-        Dictionary<string, object> found = new(StringComparer.InvariantCultureIgnoreCase);
-        foreach (var item in Items.Where(item => item is not null))
+        Dictionary<string, (object Item, int Index)> found = new(StringComparer.InvariantCultureIgnoreCase);
+        foreach (var (index, item) in Items.Index())
         {
+            if (item is null) continue;
+
             // Watched before it is read, so that no change of it is lost
             WatchTextSources(item, OnItemTextChanged, stopWatchingItems);
-            found.TryAdd(GetItemText(item), item);
+            found.TryAdd(GetItemText(item), (item, index));
         }
 
         return found;
@@ -664,8 +670,6 @@ public partial class GroupedComboBox : ListViewBase
     }
 
     private object? FindSelectableItem(string text) => Items.Where((item, index) => IsSameText(GetItemText(item), text) && CanSelectItem(index)).FirstOrDefault();
-
-    private bool CanSelect(object item) => IsSelectable((object?)ContainerFromItem(item) ?? item);
 
     private static bool IsSameText(string one, string other) => string.Equals(one, other, StringComparison.InvariantCultureIgnoreCase);
 
