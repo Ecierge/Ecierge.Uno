@@ -25,6 +25,7 @@
     <!-- The placeholder lies where the text of the fields does: the same padding over the same columns -->
     <Setter Property="HorizontalContentAlignment" Value="Left" />
     <Setter Property="Padding" Value="{ThemeResource ComboBoxEditableTextPadding}" />
+    <Setter Property="PlaceholderForeground" Value="{ThemeResource TextControlPlaceholderForeground}" />
     <Setter Property="ItemContainerStyle" Value="{StaticResource GroupedComboBoxItemStyle}" />
 
     <win:Setter Property="ItemContainerTransitions">
@@ -192,6 +193,9 @@
                                     Foreground="{TemplateBinding PlaceholderForeground}"
                                     IsHitTestVisible="False">
                     <TextBlock x:Name="PlaceholderTextBlock"
+                               FontFamily="{TemplateBinding FontFamily}"
+                               FontSize="{TemplateBinding FontSize}"
+                               FontWeight="{TemplateBinding FontWeight}"
                                Foreground="{TemplateBinding PlaceholderForeground}"
                                Text="{TemplateBinding PlaceholderText}" />
                   </ContentPresenter>

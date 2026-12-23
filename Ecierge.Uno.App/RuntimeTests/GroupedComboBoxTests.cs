@@ -177,6 +177,22 @@ public sealed class GroupedComboBoxTests
     }
 
     [TestMethod]
+    public async Task Placeholder_must_have_a_color_of_the_theme_and_the_font_of_the_box()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(configure: box =>
+        {
+            box.FontSize = 20;
+            box.FontWeight = Microsoft.UI.Text.FontWeights.Bold;
+            box.FontFamily = new FontFamily("Consolas");
+        });
+
+        Assert.IsNotNull(page.Placeholder.Foreground, "The placeholder has no color.");
+        Assert.AreEqual(page.Box.FontSize, page.Placeholder.FontSize);
+        Assert.AreEqual(page.Box.FontWeight.Weight, page.Placeholder.FontWeight.Weight);
+        Assert.AreEqual(page.Box.FontFamily.Source, page.Placeholder.FontFamily.Source);
+    }
+
+    [TestMethod]
     public async Task Switching_IsEditable_must_keep_the_selection_and_show_it_in_the_other_field()
     {
         var page = await GroupedComboBoxPage.LoadAsync(isEditable: true);
