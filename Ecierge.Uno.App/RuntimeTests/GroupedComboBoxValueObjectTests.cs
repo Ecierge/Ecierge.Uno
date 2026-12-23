@@ -211,6 +211,8 @@ public sealed class GroupedComboBoxValueObjectTests
                 await page.SetDropDownOpenAsync(true);
                 pointer.Tap(RowOf(page, clicked));
                 await UIHelper.WaitForIdle();
+                // Without it the injector loses one of the next taps: no element gets it
+                pointer.CleanupPointers();
                 Assert.IsFalse(page.Box.IsDropDownOpen);
                 Assert.AreEqual(clicked, page.Box.SelectedIndex);
 
