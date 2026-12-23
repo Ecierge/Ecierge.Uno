@@ -30,7 +30,10 @@ using Windows.UI.Core;
 /// The open drop-down has the focus on an item. The Up and Down keys move the focus through a column and the Left and Right keys to the nearest item of the neighbor column, whatever group it belongs to. The selection changes only when the focused item is accepted with Enter or Tab, or with Space when the box is not editable, or an item is clicked.
 /// </para>
 /// <para>
-/// The text of an item is followed when the item, or a step of <see cref="ItemsControl.DisplayMemberPath"/>, reports its change through <see cref="INotifyPropertyChanged"/>. The text of a <see cref="TextBlock"/> and the content of a <see cref="GroupedComboBoxItem"/> are followed too, other dependency properties are not. A change that is not reported can be missed by the search for a typed text until the box gets the focus again, and the closed box shows the former text until the item is selected again.
+/// A text that is typed into a box that is not editable opens the drop-down and moves the focus to the item with that text, or else to the next item that starts with it. The selection does not change on the way, because the app can react to every selection, for example by moving the focus to another control. A pause ends the text.
+/// </para>
+/// <para>
+/// The text of an item is followed when the item, or a step of <see cref="TextMemberPath"/> or <see cref="ItemsControl.DisplayMemberPath"/>, reports its change through <see cref="INotifyPropertyChanged"/>. The text of a <see cref="TextBlock"/> and the content of a <see cref="GroupedComboBoxItem"/> are followed too, other dependency properties are not. A change that is not reported can be missed by the search for a typed text until the box gets the focus again, and the closed box shows the former text until the item is selected again.
 /// </para>
 /// <para>
 /// A value object selects the item that is equal to it. On Windows it does so only as <see cref="Selector.SelectedItem"/>, and in a grouped source only when the groups are observable, for example an <see cref="System.Collections.ObjectModel.ObservableCollection{T}"/>; otherwise WinUI finds only the very object that the source holds.
@@ -126,6 +129,23 @@ public partial class GroupedComboBox : ListViewBase
     /// </summary>
     private readonly List<Action> stopWatchingSelection = [];
 
+    /// <summary>
+    /// How long the next character can take and still belong to the text that is being typed into a box that is not editable.
+    /// </summary>
+    private static readonly TimeSpan TypingPause = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// The text that is being typed into a box that is not editable.
+    /// </summary>
+    private string typedText = string.Empty;
+
+    private long typedAt;
+
+    /// <summary>
+    /// The index of the item that the typed text leads to, which gets the focus as soon as the drop-down is open, or -1.
+    /// </summary>
+    private int typedIndex = -1;
+
     private readonly BindingEvaluator bindingEvaluator = new();
 
     /// <summary>
@@ -191,6 +211,7 @@ public partial class GroupedComboBox : ListViewBase
     /// </summary>
     protected virtual void OnIsDropDownOpenChanged(bool oldIsDropDownOpen, bool newIsDropDownOpen)
     {
+        if (!newIsDropDownOpen) ForgetTypedText();
         if (popup is null) return;
 
         // The focus goes back before the popup closes, while it is still known that the drop-down has it
@@ -276,6 +297,25 @@ public partial class GroupedComboBox : ListViewBase
 
     #endregion IsEditable
 
+    #region TextMemberPath
+
+    /// <summary>
+    /// Identifies the TextMemberPath dependency property.
+    /// </summary>
+    public static readonly DependencyProperty TextMemberPathProperty =
+        DependencyProperty.Register(nameof(TextMemberPath), typeof(string), typeof(GroupedComboBox), new(string.Empty));
+
+    /// <summary>
+    /// Gets or sets the path of the text of an item. It is for items with an <see cref="ItemsControl.ItemTemplate"/>, which cannot be used together with <see cref="ItemsControl.DisplayMemberPath"/>: the typed text is compared with it, and an editable box shows it.
+    /// </summary>
+    public string TextMemberPath
+    {
+        get => (string)GetValue(TextMemberPathProperty);
+        set => SetValue(TextMemberPathProperty, value);
+    }
+
+    #endregion TextMemberPath
+
     #region Description
 
     /// <summary>
@@ -347,6 +387,7 @@ public partial class GroupedComboBox : ListViewBase
 
         // An event instead of the override, because Uno does not call the override of this method in a class of another assembly
         PreviewKeyDown += OnPreviewKeyDown;
+        CharacterReceived += OnTyped;
         SelectionChanged += (_, _) => UpdateDisplay(keepText: isSelectingTypedText);
         RegisterPropertyChangedCallback(HeaderProperty, (_, _) => ObserveHeader());
         RegisterPropertyChangedCallback(AutomationProperties.NameProperty, (_, _) => UpdateFieldNames());
@@ -373,7 +414,8 @@ public partial class GroupedComboBox : ListViewBase
         Loaded += (_, _) => ObserveGroups();
         Unloaded += (_, _) => StopObservingGroups();
 #endif
-        RegisterPropertyChangedCallback(DisplayMemberPathProperty, (_, _) => OnDisplayMemberPathChanged());
+        RegisterPropertyChangedCallback(DisplayMemberPathProperty, (_, _) => OnTextPathChanged());
+        RegisterPropertyChangedCallback(TextMemberPathProperty, (_, _) => OnTextPathChanged());
     }
 
     /// <inheritdoc/>
@@ -420,6 +462,7 @@ public partial class GroupedComboBox : ListViewBase
         if (dropDown is not null)
         {
             dropDown.PreviewKeyDown += OnPreviewKeyDown;
+            dropDown.CharacterReceived += OnTyped;
             dropDown.LostFocus += OnDropDownLostFocus;
 #if HAS_UNO
             dropDown.GotFocus += OnDropDownGotFocus;
@@ -441,6 +484,7 @@ public partial class GroupedComboBox : ListViewBase
         if (dropDown is not null)
         {
             dropDown.PreviewKeyDown -= OnPreviewKeyDown;
+            dropDown.CharacterReceived -= OnTyped;
             dropDown.LostFocus -= OnDropDownLostFocus;
 #if HAS_UNO
             dropDown.GotFocus -= OnDropDownGotFocus;
@@ -554,7 +598,7 @@ public partial class GroupedComboBox : ListViewBase
     }
 
     /// <summary>
-    /// Watches everything that the text of an item is read from: the content of its row when it is its own container, that content and the steps of <see cref="ItemsControl.DisplayMemberPath"/> before the value.
+    /// Watches everything that the text of an item is read from: the content of its row when it is its own container, that content and the steps of the path of its text before the value.
     /// </summary>
     private void WatchTextSources(object item, Action onChange, List<Action> stopWatching)
     {
@@ -566,7 +610,7 @@ public partial class GroupedComboBox : ListViewBase
 
         PropertyChangedEventHandler handler = (_, _) => onChange();
         var source = ContentOf(item);
-        var steps = PathStep.Matches(DisplayMemberPath ?? string.Empty);
+        var steps = PathStep.Matches(TextPath);
         for (var read = 0; source is not null; read++)
         {
             if (source is INotifyPropertyChanged observable)
@@ -703,22 +747,27 @@ public partial class GroupedComboBox : ListViewBase
 
     private static bool IsSameText(string one, string other) => string.Equals(one, other, StringComparison.InvariantCultureIgnoreCase);
 
-    private void OnDisplayMemberPathChanged()
+    /// <summary>
+    /// The path of the text of an item, or an empty string when the item itself gives it.
+    /// </summary>
+    private string TextPath => string.IsNullOrEmpty(TextMemberPath) ? DisplayMemberPath ?? string.Empty : TextMemberPath;
+
+    private void OnTextPathChanged()
     {
         ForgetTexts();
         UpdateDisplay(keepText: SelectedItem is null);
     }
 
     /// <summary>
-    /// The text of an item: the value of its <see cref="ItemsControl.DisplayMemberPath"/> when the box has one.
+    /// The text of an item: the value of its <see cref="TextMemberPath"/> or its <see cref="ItemsControl.DisplayMemberPath"/> when the box has one.
     /// </summary>
     public string? GetDisplayMemberValue(object item)
     {
         if (item is null)
             return null;
-        if (!string.IsNullOrEmpty(DisplayMemberPath))
+        if (TextPath is { Length: > 0 } path)
         {
-            var value = bindingEvaluator.Evaluate(item, DisplayMemberPath);
+            var value = bindingEvaluator.Evaluate(item, path);
             if (value is not null)
                 return value.ToString();
         }
@@ -862,6 +911,12 @@ public partial class GroupedComboBox : ListViewBase
     {
         // The containers appear with the first layout of the drop-down
         dropDown?.UpdateLayout();
+        if (typedIndex >= 0 && CanFocusItem(typedIndex))
+        {
+            FocusItem(typedIndex, FocusState.Keyboard);
+            return;
+        }
+
         var start = FindStartItem();
         if (start >= 0) FocusItem(start, FocusState.Programmatic);
         else FocusTarget?.Focus(FocusState.Programmatic);
@@ -1075,6 +1130,9 @@ public partial class GroupedComboBox : ListViewBase
 
         isKeyUsed = HandleKey(e.Key);
         e.Handled = isKeyUsed;
+
+        // The next text starts from the item that the key led to
+        if (isKeyUsed && e.Key is not VirtualKey.Space) ForgetTypedText();
     }
 
     /// <summary>
@@ -1100,6 +1158,12 @@ public partial class GroupedComboBox : ListViewBase
         // The other keys with a modifier belong to the text box or to the app, except for Shift+Tab, which leaves the box like Tab
         var isModified = isAltDown || isControlDown || (isShiftDown && key is not VirtualKey.Tab);
         if (isModified) return false;
+
+        if (key is VirtualKey.Space && !IsEditable && IsTyping)
+        {
+            SearchFor(' ');
+            return true;
+        }
 
         return IsDropDownOpen ? HandleDropDownKey(key) : HandleFieldKey(key);
     }
@@ -1157,6 +1221,62 @@ public partial class GroupedComboBox : ListViewBase
             default:
                 return false;
         }
+    }
+
+    private bool IsTyping => typedText.Length > 0 && Environment.TickCount64 - typedAt < TypingPause.TotalMilliseconds;
+
+    private void ForgetTypedText()
+    {
+        typedText = string.Empty;
+        typedIndex = -1;
+    }
+
+    private void OnTyped(UIElement sender, CharacterReceivedRoutedEventArgs e)
+    {
+        // The key of the space has already done what the space does. AltGr, which types characters, is Ctrl and Alt together
+        var isShortcut = IsKeyDown(VirtualKey.Control) != IsKeyDown(VirtualKey.Menu);
+        if (e.Handled || IsEditable || isShortcut || e.Character == ' ' || char.IsControl(e.Character)) return;
+
+        SearchFor(e.Character);
+        e.Handled = true;
+    }
+
+    /// <summary>
+    /// Adds a character to the typed text and moves the focus of the drop-down, which opens for it, to the item of that text. Without such an item nothing changes.
+    /// </summary>
+    private void SearchFor(char character)
+    {
+        typedText = IsTyping ? typedText + character : character.ToString();
+        typedAt = Environment.TickCount64;
+
+        var index = FindTypedItem();
+        if (index < 0) return;
+
+        typedIndex = index;
+        if (IsDropDownOpen) FocusItem(index, FocusState.Keyboard);
+        else IsDropDownOpen = true;
+    }
+
+    /// <summary>
+    /// The index of the item whose text is the typed one, or else of one that starts with it, or -1. A new text is searched for after the current item and around, so that the same letter leads to one item after another, and a longer text can stay on the current item.
+    /// </summary>
+    private int FindTypedItem()
+    {
+        var focusedIndex = IsDropDownOpen ? GetFocusedIndex() : SelectedIndex;
+        var start = Math.Max(typedText.Length > 1 ? focusedIndex : focusedIndex + 1, 0);
+
+        var startsWithText = -1;
+        for (var offset = 0; offset < Items.Count; offset++)
+        {
+            var index = (start + offset) % Items.Count;
+            var text = GetItemText(Items[index]);
+            if (!text.StartsWith(typedText, StringComparison.InvariantCultureIgnoreCase) || !CanSelectItem(index)) continue;
+
+            if (IsSameText(text, typedText)) return index;
+            if (startsWithText < 0) startsWithText = index;
+        }
+
+        return startsWithText;
     }
 
     /// <summary>
