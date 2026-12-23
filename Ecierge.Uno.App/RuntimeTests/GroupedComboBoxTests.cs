@@ -876,6 +876,22 @@ public sealed class GroupedComboBoxTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Open_drop_down_must_leave_a_gap_below_the_field(bool isEditable)
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable);
+        await page.FocusBoxAsync();
+
+        await page.SetDropDownOpenAsync(true);
+
+        var field = UIHelper.GetChild<Grid>("MainGrid", page.Box);
+        var fieldBottom = field.TransformToVisual(null).TransformPoint(new Point(0, field.ActualHeight)).Y;
+        var dropDownTop = page.DropDown.TransformToVisual(null).TransformPoint(new Point(0, 0)).Y;
+        Assert.AreEqual(2, dropDownTop - fieldBottom, 0.6, "The gap between the field and the drop-down is wrong.");
+    }
+
+    [TestMethod]
     [DataRow(200, 5)]
     [DataRow(200, 30)]
     [DataRow(700, 30)]

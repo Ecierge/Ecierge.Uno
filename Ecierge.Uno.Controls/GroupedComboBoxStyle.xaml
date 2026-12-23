@@ -75,7 +75,6 @@
                 <VisualState x:Name="FocusedNotEditable">
                   <VisualState.Setters>
                     <Setter Target="FocusedLine.Visibility" Value="Visible" />
-                    <Setter Target="PopupBorder.Margin" Value="0,-2,0,0" />
                   </VisualState.Setters>
                 </VisualState>
                 <VisualState x:Name="FocusedEditable">
@@ -86,7 +85,6 @@
                 <VisualState x:Name="FocusedEditableDropDown">
                   <VisualState.Setters>
                     <Setter Target="FocusedLine.Visibility" Value="Visible" />
-                    <Setter Target="PopupBorder.Margin" Value="0,-2,0,0" />
                   </VisualState.Setters>
                 </VisualState>
                 <VisualState x:Name="Unfocused">
@@ -154,7 +152,7 @@
                                     VerticalContentAlignment="Center"
                                     Background="Transparent"
                                     BorderBrush="{StaticResource CircleElevationBorderBrush}"
-                                    BorderThickness="0"
+                                    BorderThickness="1"
                                     CornerRadius="4"
                                     win:FlowDirection="{TemplateBinding FlowDirection}"
                                     FontFamily="{TemplateBinding FontFamily}"
