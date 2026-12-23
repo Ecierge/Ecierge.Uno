@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Ecierge.Uno.Controls;
 
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using global::Uno.UI.RuntimeTests;
@@ -218,6 +219,25 @@ public sealed class GroupedComboBoxLookupTests
         await EnterAsync(page, "Lobby");
 
         Assert.AreSame(rows[0], page.Box.SelectedItem);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Typed_text_must_follow_a_TextBlock_item_that_is_renamed(bool isRow)
+    {
+        var block = new TextBlock { Text = "Two" };
+        object[] items = isRow
+            ? [new GroupedComboBoxItem { Content = new TextBlock { Text = "One" } }, new GroupedComboBoxItem { Content = block }]
+            : [new TextBlock { Text = "One" }, block];
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable: true, configure: box => box.ItemsSource = items);
+        await page.FocusBoxAsync();
+        await EnterAsync(page, "Nothing");
+
+        block.Text = "Three";
+        await EnterAsync(page, "Three");
+
+        Assert.AreSame(items[1], page.Box.SelectedItem);
     }
 
     [TestMethod]

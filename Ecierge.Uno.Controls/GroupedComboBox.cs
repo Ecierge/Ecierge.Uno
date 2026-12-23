@@ -539,6 +539,12 @@ public partial class GroupedComboBox : ListViewBase
                 observable.PropertyChanged += handler;
                 stopWatching.Add(() => observable.PropertyChanged -= handler);
             }
+            // A TextBlock reports no change through INotifyPropertyChanged
+            if (source is TextBlock block)
+            {
+                var token = block.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => onChange());
+                stopWatching.Add(() => block.UnregisterPropertyChangedCallback(TextBlock.TextProperty, token));
+            }
             // What the last step gives is the text itself
             if (read >= steps.Count - 1) return;
 
