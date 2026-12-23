@@ -275,12 +275,13 @@
                                   VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
                                   VerticalScrollMode="{TemplateBinding ScrollViewer.VerticalScrollMode}"
                                   ZoomMode="{TemplateBinding ScrollViewer.ZoomMode}">
-                      <ItemsPresenter Footer="{TemplateBinding Footer}"
+                      <!-- Room for the focus rectangle around the items, and at the right for the scroll bar too. As a Padding it would push a panel with a MaxWidth over the edge -->
+                      <ItemsPresenter Margin="4,4,12,4"
+                                      Footer="{TemplateBinding Footer}"
                                       FooterTemplate="{TemplateBinding FooterTemplate}"
                                       FooterTransitions="{TemplateBinding FooterTransitions}"
                                       HeaderTemplate="{TemplateBinding HeaderTemplate}"
-                                      HeaderTransitions="{TemplateBinding HeaderTransitions}"
-                                      Padding="4" />
+                                      HeaderTransitions="{TemplateBinding HeaderTransitions}" />
 
                     </ScrollViewer>
                   </Border>
