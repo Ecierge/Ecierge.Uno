@@ -1,7 +1,10 @@
 namespace Ecierge.Uno.Controls;
 
 using System;
+using System.ComponentModel;
 using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -23,7 +26,12 @@ using Windows.UI.Core;
 /// A combo box whose drop-down shows grouped items in several columns.
 /// </summary>
 /// <remarks>
+/// <para>
 /// The open drop-down has the focus on an item. The Up and Down keys move the focus through a column and the Left and Right keys to the nearest item of the neighbor column, whatever group it belongs to. The selection changes only when the focused item is accepted with Enter or Tab, or with Space when the box is not editable, or an item is clicked.
+/// </para>
+/// <para>
+/// The text of an item is followed when the item, or a step of <see cref="ItemsControl.DisplayMemberPath"/>, reports its change through <see cref="INotifyPropertyChanged"/>. The text of a <see cref="TextBlock"/> and the content of a <see cref="GroupedComboBoxItem"/> are followed too, other dependency properties are not. A change that is not reported can be missed by the search for a typed text until the box gets the focus again, and the closed box shows the former text until the item is selected again.
+/// </para>
 /// </remarks>
 [TemplatePart(Name = EditableText, Type = typeof(TextBox))]
 [TemplatePart(Name = Popup, Type = typeof(Popup))]
@@ -94,6 +102,33 @@ public partial class GroupedComboBox : ListViewBase
     /// Whether the box used the key that is down.
     /// </summary>
     private bool isKeyUsed;
+
+    /// <summary>
+    /// The first item of every text, ignoring case, and its index, for the search by the typed text. It is built by the first search and dropped when the items or their texts change.
+    /// </summary>
+    private Dictionary<string, (object Item, int Index)>? itemsByText;
+
+    /// <summary>
+    /// The number of the changes that the items of that search reported.
+    /// </summary>
+    private int textChanges;
+
+    /// <summary>
+    /// What stops watching the changes of the texts of that search.
+    /// </summary>
+    private readonly List<Action> stopWatchingItems = [];
+
+    /// <summary>
+    /// What stops watching the changes of the text of the selected item.
+    /// </summary>
+    private readonly List<Action> stopWatchingSelection = [];
+
+    private readonly BindingEvaluator bindingEvaluator = new();
+
+    /// <summary>
+    /// A step of a property path, a property, an attached property in parentheses or an indexer: "Rooms[0].Name" reads Rooms, then its item at 0, then Name.
+    /// </summary>
+    private static readonly Regex PathStep = new(@"\([^)]*\)|\[[^\]]*\]|[^.\[]+", RegexOptions.CultureInvariant);
 
 #if HAS_UNO
     /// <summary>
@@ -222,6 +257,7 @@ public partial class GroupedComboBox : ListViewBase
     {
         UpdateTabStop();
         UpdatePlaceholder();
+        UpdateFocusState();
     }
 
     #endregion IsEditable
@@ -306,13 +342,23 @@ public partial class GroupedComboBox : ListViewBase
         {
             if (!IsEnabled) IsDropDownOpen = false;
         };
-        Unloaded += (_, _) => IsDropDownOpen = false;
+        Unloaded += (_, _) =>
+        {
+            IsDropDownOpen = false;
+            // The items can live longer than the box
+            ForgetTexts();
+            StopWatching(stopWatchingSelection);
+        };
+        // The box does not watch its selection while it is unloaded, so the selection can have been renamed meanwhile
+        Loaded += (_, _) => RefreshDisplay();
+        Items.VectorChanged += (_, _) => ForgetTexts();
 #if HAS_UNO
         // Uno reports no change of Items when the items of a group change, so the box observes the groups itself
         RegisterPropertyChangedCallback(ItemsSourceProperty, (_, _) => ObserveGroups());
         Loaded += (_, _) => ObserveGroups();
         Unloaded += (_, _) => StopObservingGroups();
 #endif
+        RegisterPropertyChangedCallback(DisplayMemberPathProperty, (_, _) => OnDisplayMemberPathChanged());
     }
 
     /// <inheritdoc/>
@@ -392,14 +438,19 @@ public partial class GroupedComboBox : ListViewBase
     private void UpdateDisplay(bool keepText)
     {
         var content = ContentOf(SelectedItem);
+        WatchSelection(IsLoaded ? SelectedItem : null);
         var text = GetItemText(SelectedItem);
-        if (textBox is not null && !keepText && textBox.Text != text)
+        if (textBox is not null && !keepText)
         {
-            textBox.Text = text;
+            if (textBox.Text != text)
+            {
+                textBox.Text = text;
+                textBox.Select(textBox.Text.Length, 0);
+            }
 
-            // The text box can change what it gets, a line break for one, and Uno reports the change later
+            // The text box can change what it gets, a line break for one, and Uno reports the change later.
+            // A text that is there already counts as written too, so that it follows its item
             writtenText = textBox.Text;
-            textBox.Select(writtenText.Length, 0);
         }
         if (contentPresenter is not null)
         {
@@ -407,11 +458,13 @@ public partial class GroupedComboBox : ListViewBase
             // An item that is its own container can have a template of its own, which its row in the drop-down uses too
             var row = SelectedItem as GroupedComboBoxItem;
             // An element stays in its row of the drop-down, one element cannot be in two places, so the field shows its text. No template of the items fits a text
-            var showsText = content is UIElement;
-            contentPresenter.ContentTemplate = SelectedItem is null || showsText
+            var isElement = content is UIElement;
+            contentPresenter.ContentTemplate = SelectedItem is null || isElement
                 ? null
                 : row?.ContentTemplate ?? row?.ContentTemplateSelector?.SelectTemplate(content, contentPresenter)
                     ?? ItemTemplate ?? ItemTemplateSelector?.SelectTemplate(SelectedItem, contentPresenter);
+            // Without a template the presenter cannot follow DisplayMemberPath, and it reads the text of its content only once
+            var showsText = isElement || SelectedItem is not null && contentPresenter.ContentTemplate is null;
             contentPresenter.Content = showsText ? text : content;
         }
         UpdatePlaceholder();
@@ -463,15 +516,69 @@ public partial class GroupedComboBox : ListViewBase
         VisualStateManager.GoToState(this, isEmpty ? PlaceholderVisible : PlaceholderCollapsed, false);
     }
 
+    private void WatchSelection(object? selection)
+    {
+        // A step of the path can be another object by now
+        StopWatching(stopWatchingSelection);
+        if (selection is not null) WatchTextSources(selection, OnSelectionTextChanged, stopWatchingSelection);
+    }
+
+    /// <summary>
+    /// Watches everything that the text of an item is read from: the content of its row when it is its own container, that content and the steps of <see cref="ItemsControl.DisplayMemberPath"/> before the value.
+    /// </summary>
+    private void WatchTextSources(object item, Action onChange, List<Action> stopWatching)
+    {
+        if (item is GroupedComboBoxItem row)
+        {
+            var token = row.RegisterPropertyChangedCallback(ContentControl.ContentProperty, (_, _) => onChange());
+            stopWatching.Add(() => row.UnregisterPropertyChangedCallback(ContentControl.ContentProperty, token));
+        }
+
+        PropertyChangedEventHandler handler = (_, _) => onChange();
+        var source = ContentOf(item);
+        var steps = PathStep.Matches(DisplayMemberPath ?? string.Empty);
+        for (var read = 0; source is not null; read++)
+        {
+            if (source is INotifyPropertyChanged observable)
+            {
+                observable.PropertyChanged += handler;
+                stopWatching.Add(() => observable.PropertyChanged -= handler);
+            }
+            // A TextBlock reports no change through INotifyPropertyChanged
+            if (source is TextBlock block)
+            {
+                var token = block.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => onChange());
+                stopWatching.Add(() => block.UnregisterPropertyChangedCallback(TextBlock.TextProperty, token));
+            }
+            // What the last step gives is the text itself
+            if (read >= steps.Count - 1) return;
+
+            source = bindingEvaluator.GetValue(source, steps[read].Value);
+        }
+    }
+
+    private static void StopWatching(List<Action> stopWatching)
+    {
+        foreach (var stop in stopWatching) stop();
+        stopWatching.Clear();
+    }
+
+    // A text that the user typed stays, the one that the box wrote follows its item
+    private void RefreshDisplay() => UpdateDisplay(keepText: textBox?.Text != writtenText);
+
+    // An item can report a change on any thread
+    private void OnSelectionTextChanged() => DispatcherQueue.TryEnqueue(RefreshDisplay);
+
     /// <summary>
     /// What the fields show for an item: the content of an item that is its own container.
     /// </summary>
     private static object? ContentOf(object? item) => item is GroupedComboBoxItem row ? row.Content : item;
 
-    private static string GetItemText(object? item) => ContentOf(item) switch
+    private string GetItemText(object? item) => ContentOf(item) switch
     {
+        null => string.Empty,
         TextBlock block => block.Text,
-        var content => content?.ToString() ?? string.Empty,
+        var content => GetDisplayMemberValue(content) ?? string.Empty,
     };
 
     private void OnTextChanged(object sender, TextChangedEventArgs e)
@@ -498,10 +605,95 @@ public partial class GroupedComboBox : ListViewBase
         }
     }
 
-    // TODO: Use DisplaymemberPath
-    private object? FindItem(string text) => Items.Where((item, index) => IsSameText(GetItemText(item), text) && CanSelectItem(index)).FirstOrDefault();
+    private object? FindItem(string text)
+    {
+        var isFound = ItemsByText().TryGetValue(text, out var found);
+        if (isFound && !IsSameText(GetItemText(found.Item), text))
+        {
+            // The text of the item changed without a notification
+            ForgetTexts();
+            isFound = ItemsByText().TryGetValue(text, out found);
+        }
+
+        if (!isFound) return null;
+
+        // The lookup holds the first item with a text, which may be one that cannot be selected.
+        // The container is found by the index, because an equal item can have another text and another container
+        var (item, index) = found;
+        return IsSelectable((object?)ContainerFromIndex(index) ?? item) ? item : FindSelectableItem(text);
+    }
+
+    private Dictionary<string, (object Item, int Index)> ItemsByText()
+    {
+        if (itemsByText is { } known) return known;
+
+        for (var isSecondRead = false; ; isSecondRead = true)
+        {
+            var changes = Volatile.Read(ref textChanges);
+            var found = ReadTexts();
+            Interlocked.Exchange(ref itemsByText, found);
+            if (changes == Volatile.Read(ref textChanges)) return found;
+
+            // A change that was reported during the read can be missing from it, so it is read again and is not kept after a second such change
+            itemsByText = null;
+            if (isSecondRead) return found;
+        }
+    }
+
+    private Dictionary<string, (object Item, int Index)> ReadTexts()
+    {
+        ForgetTexts();
+        Dictionary<string, (object Item, int Index)> found = new(StringComparer.InvariantCultureIgnoreCase);
+        foreach (var (index, item) in Items.Index())
+        {
+            if (item is null) continue;
+
+            // Watched before it is read, so that no change of it is lost
+            WatchTextSources(item, OnItemTextChanged, stopWatchingItems);
+            found.TryAdd(GetItemText(item), (item, index));
+        }
+
+        return found;
+    }
+
+    // Only drops the search, because an item can report a change on any thread
+    private void OnItemTextChanged()
+    {
+        Interlocked.Increment(ref textChanges);
+        itemsByText = null;
+    }
+
+    private void ForgetTexts()
+    {
+        itemsByText = null;
+        StopWatching(stopWatchingItems);
+    }
+
+    private object? FindSelectableItem(string text) => Items.Where((item, index) => IsSameText(GetItemText(item), text) && CanSelectItem(index)).FirstOrDefault();
 
     private static bool IsSameText(string one, string other) => string.Equals(one, other, StringComparison.InvariantCultureIgnoreCase);
+
+    private void OnDisplayMemberPathChanged()
+    {
+        ForgetTexts();
+        UpdateDisplay(keepText: SelectedItem is null);
+    }
+
+    /// <summary>
+    /// The text of an item: the value of its <see cref="ItemsControl.DisplayMemberPath"/> when the box has one.
+    /// </summary>
+    public string? GetDisplayMemberValue(object item)
+    {
+        if (item is null)
+            return null;
+        if (!string.IsNullOrEmpty(DisplayMemberPath))
+        {
+            var value = bindingEvaluator.Evaluate(item, DisplayMemberPath);
+            if (value is not null)
+                return value.ToString();
+        }
+        return item.ToString();
+    }
 
     #endregion Display
 
@@ -511,6 +703,8 @@ public partial class GroupedComboBox : ListViewBase
     protected override void OnGotFocus(RoutedEventArgs e)
     {
         base.OnGotFocus(e);
+        // A property of an item can change its text without a change of the items
+        ForgetTexts();
         UpdateFocusState();
     }
 
@@ -536,10 +730,16 @@ public partial class GroupedComboBox : ListViewBase
     }
 
     /// <summary>
-    /// The box looks focused while its drop-down is open too, although the focus is in the drop-down then.
+    /// The box looks focused while its drop-down is open too, although the focus is in the drop-down then. The text box of an editable box shows the focus only while it has it itself.
     /// </summary>
-    private void UpdateFocusState() =>
-        VisualStateManager.GoToState(this, IsDropDownOpen || IsFocusWithin(this) ? "Focused" : "Unfocused", true);
+    private void UpdateFocusState()
+    {
+        var state = !IsDropDownOpen && !IsFocusWithin(this) ? "Unfocused"
+            : !IsEditable ? "FocusedNotEditable"
+            : IsDropDownOpen && !IsFocusWithin(textBox) ? "FocusedEditableDropDown"
+            : "FocusedEditable";
+        VisualStateManager.GoToState(this, state, true);
+    }
 
     /// <summary>
     /// An editable box is no tab stop itself, because its text box is one.
@@ -724,9 +924,17 @@ public partial class GroupedComboBox : ListViewBase
         stopObservingGroups = null;
     }
 
-    private void OnGroupsChanged(IObservableVector<object> sender, IVectorChangedEventArgs e) => ObserveGroups();
+    private void OnGroupsChanged(IObservableVector<object> sender, IVectorChangedEventArgs e)
+    {
+        ForgetTexts();
+        ObserveGroups();
+    }
 
-    private void OnGroupItemsChanged(IObservableVector<object> sender, IVectorChangedEventArgs e) => RebuildGroupedContainers();
+    private void OnGroupItemsChanged(IObservableVector<object> sender, IVectorChangedEventArgs e)
+    {
+        ForgetTexts();
+        RebuildGroupedContainers();
+    }
 
     /// <summary>
     /// Builds the containers of the items anew after a change of a grouped source.
@@ -879,13 +1087,14 @@ public partial class GroupedComboBox : ListViewBase
     /// <summary>
     /// Whether the item is enabled and visible. An item that has no container yet counts as such.
     /// </summary>
-    private bool CanSelectItem(int index) =>
-        ((object?)ContainerFromIndex(index) ?? Items[index]) switch
-        {
-            Control { IsEnabled: false } => false,
-            UIElement { Visibility: Visibility.Collapsed } => false,
-            _ => true,
-        };
+    private bool CanSelectItem(int index) => IsSelectable((object?)ContainerFromIndex(index) ?? Items[index]);
+
+    private static bool IsSelectable(object element) => element switch
+    {
+        Control { IsEnabled: false } => false,
+        UIElement { Visibility: Visibility.Collapsed } => false,
+        _ => true,
+    };
 
     private static bool IsKeyDown(VirtualKey key) =>
         InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);

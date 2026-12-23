@@ -14,6 +14,7 @@ using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using Windows.Foundation;
@@ -96,7 +97,7 @@ public sealed class GroupedComboBoxTests
         {
             if (hasOwnPadding) box.Padding = new Thickness(30, 5, 0, 7);
         });
-        var placeholderLeft = LeftOf(page.Placeholder, page.Box);
+        var placeholderLeft = LeftOf(page.Placeholder, page.Box) + page.Placeholder.Padding.Left;
 
         page.Box.SelectedItem = page.Floors[0];
         await UIHelper.WaitForIdle();
@@ -129,6 +130,9 @@ public sealed class GroupedComboBoxTests
         await UIHelper.WaitForIdle();
         Assert.AreEqual(string.Empty, page.DisplayedText(), "The template got the data context of the page.");
     }
+
+    [TestMethod]
+    public void Box_must_have_no_PlaceholderText_of_its_own() => Assert.AreEqual(string.Empty, new GroupedComboBox().PlaceholderText);
 
     [TestMethod]
     [DataRow(true)]
@@ -448,6 +452,27 @@ public sealed class GroupedComboBoxTests
     }
 
     [TestMethod]
+    public async Task Clicking_the_focus_mark_of_a_box_that_is_not_editable_must_open_the_drop_down()
+    {
+        var pointer = TestInput.RequirePointer();
+        var page = await GroupedComboBoxPage.LoadAsync();
+        await page.FocusBoxAsync();
+        var mark = UIHelper.GetChild<Rectangle>("FocusedLine", page.Box);
+        Assert.AreEqual(Visibility.Visible, mark.Visibility, "The focused box shows no mark.");
+        try
+        {
+            pointer.Tap(mark);
+            await UIHelper.WaitForIdle();
+
+            Assert.IsTrue(page.Box.IsDropDownOpen);
+        }
+        finally
+        {
+            pointer.CleanupPointers();
+        }
+    }
+
+    [TestMethod]
     public async Task Clicking_the_drop_down_button_must_open_and_close_the_drop_down()
     {
         var pointer = TestInput.RequirePointer();
@@ -467,6 +492,34 @@ public sealed class GroupedComboBoxTests
         {
             pointer.CleanupPointers();
         }
+    }
+
+    [TestMethod]
+    public async Task Drop_down_button_must_be_clickable_outside_its_glyph()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable: true);
+        var button = page.DropDownButton;
+        var corner = button.TransformToVisual(null).TransformPoint(new Point(2, 2));
+#if WINDOWS
+        // The Windows head cannot inject pointer input, but its hit test says where a click would go
+        DependencyObject? element = VisualTreeHelper.FindElementsInHostCoordinates(corner, page.Panel).FirstOrDefault();
+        while (element is not null && !ReferenceEquals(element, button)) element = VisualTreeHelper.GetParent(element);
+
+        Assert.IsNotNull(element, "A click at the corner of the button does not reach it.");
+#else
+        var pointer = TestInput.RequirePointer();
+        try
+        {
+            pointer.TapCoordinates(corner);
+            await UIHelper.WaitForIdle();
+
+            Assert.IsTrue(page.Box.IsDropDownOpen, "A click at the corner of the button did not reach it.");
+        }
+        finally
+        {
+            pointer.CleanupPointers();
+        }
+#endif
     }
 
     [TestMethod]

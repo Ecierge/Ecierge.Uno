@@ -2,7 +2,10 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:ctc="using:CommunityToolkit.WinUI.Controls"
                     xmlns:i="using:Microsoft.Xaml.Interactivity"
+                    xmlns:animatedvisuals="using:Microsoft.UI.Xaml.Controls.AnimatedVisuals"
                     xmlns:comp="using:Ecierge.Uno.Controls"
+                    xmlns:controls="using:Microsoft.UI.Xaml.Controls"
+                    xmlns:converters="using:CommunityToolkit.WinUI.Converters"
                     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
                     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
                     xmlns:win="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -69,17 +72,26 @@
             </Grid.RowDefinitions>
             <VisualStateManager.VisualStateGroups>
               <VisualStateGroup x:Name="FocusStates">
-                <VisualState x:Name="Focused">
+                <VisualState x:Name="FocusedNotEditable">
                   <VisualState.Setters>
-                    <Setter Target="RootBorder.BorderThickness" Value="0,0,0,3" />
-                    <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource TextControlBorderBrushFocused}" />
-                    <Setter Target="EditableText.Margin" Value="0,0,0,-3" />
-                    <Setter Target="ContentPresenter.Margin" Value="0,0,0,-3" />
+                    <Setter Target="FocusedLine.Visibility" Value="Visible" />
+                    <Setter Target="PopupBorder.Margin" Value="0,-2,0,0" />
+                  </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="FocusedEditable">
+                  <VisualState.Setters>
+                    <Setter Target="FocusedLine.Visibility" Value="Collapsed" />
+                  </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="FocusedEditableDropDown">
+                  <VisualState.Setters>
+                    <Setter Target="FocusedLine.Visibility" Value="Visible" />
+                    <Setter Target="PopupBorder.Margin" Value="0,-2,0,0" />
                   </VisualState.Setters>
                 </VisualState>
                 <VisualState x:Name="Unfocused">
                   <VisualState.Setters>
-                    <Setter Target="RootBorder.BorderThickness" Value="0" />
+                    <Setter Target="FocusedLine.Visibility" Value="Collapsed" />
                   </VisualState.Setters>
                 </VisualState>
               </VisualStateGroup>
@@ -92,9 +104,7 @@
                 </VisualState>
               </VisualStateGroup>
             </VisualStateManager.VisualStateGroups>
-            <Border x:Name="RootBorder"
-                    BorderBrush="{ThemeResource TextControlBorderBrushFocused}"
-                    CornerRadius="4">
+            <Border x:Name="RootBorder">
               <Grid>
                 <Grid.RowDefinitions>
                   <RowDefinition Height="Auto" />
@@ -113,7 +123,9 @@
                                   Visibility="{Binding Header, RelativeSource={RelativeSource TemplatedParent},
                                                        Converter={StaticResource NullToVisibilityConverter}}" />
 
-                <Grid x:Name="MainGrid" Grid.Row="1">
+                <Grid x:Name="MainGrid" Grid.Row="1" UseLayoutRounding="True"
+                      CornerRadius="4"
+                      Background="{ThemeResource ControlFillColorDefaultBrush}">
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="38" />
@@ -123,6 +135,7 @@
                            Grid.Column="0"
                            Grid.ColumnSpan="2"
                            Width="{TemplateBinding Width}"
+                           Background="Transparent"
                            HorizontalAlignment="{TemplateBinding HorizontalAlignment}"
                            VerticalAlignment="Stretch"
                            CornerRadius="4"
@@ -139,9 +152,9 @@
                                     Width="{TemplateBinding Width}"
                                     MinHeight="32"
                                     VerticalContentAlignment="Center"
-                                    BorderBrush="{StaticResource TextControlElevationBorderBrush}"
-                                    BorderThickness="0.5"
                                     Background="Transparent"
+                                    BorderBrush="{StaticResource CircleElevationBorderBrush}"
+                                    BorderThickness="1"
                                     CornerRadius="4"
                                     win:FlowDirection="{TemplateBinding FlowDirection}"
                                     FontFamily="{TemplateBinding FontFamily}"
@@ -159,22 +172,47 @@
                           MinWidth="20"
                           MinHeight="20"
                           Margin="4"
+                          FocusVisualPrimaryBrush="Transparent"
+                          FocusVisualSecondaryBrush="Transparent"
                           HorizontalAlignment="Right"
                           VerticalAlignment="Center"
-                          BorderBrush="Transparent"
-                          BorderThickness="0"
                           AllowFocusOnInteraction="False"
                           CornerRadius="0"
                           IsEnabled="True"
                           IsTabStop="False"
                           Padding="0">
+                    <Button.Style>
+                      <Style TargetType="Button">
+                        <Setter Property="Background" Value="Transparent"/>
+                        <Setter Property="BorderBrush" Value="Transparent"/>
+                        <Setter Property="BorderThickness" Value="0"/>
 
-                    <StackPanel>
-                      <FontIcon FontSize="14"
-                                Foreground="{ThemeResource ComboBoxArrowForegroundThemeBrush}"
+                        <Setter Property="Template">
+                          <Setter.Value>
+                            <ControlTemplate TargetType="Button">
+                              <!-- Without a background only the glyph takes the pointer -->
+                              <ContentPresenter Background="{TemplateBinding Background}"/>
+                            </ControlTemplate>
+                          </Setter.Value>
+                        </Setter>
+                      </Style>
+                    </Button.Style>
+
+                    <StackPanel VerticalAlignment="Center">
+                      <FontIcon x:Name="DropDownIcon"
+                                FontSize="10"
+                                FontWeight="Bold"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                 Glyph="&#xE70D;" />
                     </StackPanel>
                   </Button>
+                  <Rectangle x:Name="FocusedLine"
+                             Margin="1"
+                             VerticalAlignment="Center"
+                             Style="{StaticResource ComboBoxItemPill}"
+                             HorizontalAlignment="Left"
+                             IsHitTestVisible="False"
+                             Visibility="Collapsed"/>
 
                   <Border x:Name="DropDownOverlay"
                           Grid.Column="1"
@@ -187,6 +225,7 @@
                                     Grid.Row="1"
                                     Grid.Column="0"
                                     Grid.ColumnSpan="2"
+                                    Background="Transparent"
                                     Margin="{TemplateBinding Padding}"
                                     HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                     VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
@@ -205,6 +244,7 @@
                 <!-- The popup opens where it lies: in a row of its own, below the field -->
                 <Popup x:Name="Popup"
                        Grid.Row="2"
+                       ShouldConstrainToRootBounds="True"
                        IsLightDismissEnabled="True"
                        LightDismissOverlayMode="{TemplateBinding LightDismissOverlayMode}">
                   <Border x:Name="PopupBorder"
@@ -215,11 +255,12 @@
                           VerticalAlignment="Top"
                           Background="{ThemeResource ComboBoxDropDownBackground}"
                           BackgroundSizing="InnerBorderEdge"
-                          BorderBrush="{StaticResource TextControlElevationBorderBrush}"
+                          BorderBrush="{ThemeResource ControlElevationBorderBrush}"
                           BorderThickness="1"
                           CornerRadius="0,0,4,4"
                           Padding="{ThemeResource ComboBoxDropdownBorderPadding}">
                     <ScrollViewer x:Name="ScrollViewer"
+                                  Background="{ThemeResource ControlFillColorDefaultBrush}"
                                   AutomationProperties.AccessibilityView="Raw"
                                   BringIntoViewOnFocusChange="{TemplateBinding ScrollViewer.BringIntoViewOnFocusChange}"
                                   HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
