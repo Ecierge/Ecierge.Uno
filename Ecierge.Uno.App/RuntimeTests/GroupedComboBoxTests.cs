@@ -132,6 +132,9 @@ public sealed class GroupedComboBoxTests
     }
 
     [TestMethod]
+    public void Box_must_have_no_PlaceholderText_of_its_own() => Assert.AreEqual(string.Empty, new GroupedComboBox().PlaceholderText);
+
+    [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public async Task Box_must_leave_the_PlaceholderText_of_the_app_alone(bool isEditable)
