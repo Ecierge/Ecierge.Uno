@@ -165,8 +165,15 @@ public class Given_GroupedComboBox : TestBase
         await Expect(Box.Locator("[xamlautomationid='PlaceholderTextBlock']"), message).ToBeVisibleAsync();
 
     /// <summary>
-    /// The box of the drop-down style keeps the text of its selected item in the field that it focuses.
+    /// A box that is not editable shows its selection with the template of the items, in the field that shares the place of the placeholder.
     /// </summary>
-    private async Task ExpectSelectionAsync(string text) =>
-        await Expect(Box.Locator("textarea"), $"'{text}' is not selected.").ToHaveValueAsync(text);
+    /// <remarks>
+    /// The collapsed text box keeps the text of the selection too, so it cannot tell what a user sees.
+    /// </remarks>
+    private async Task ExpectSelectionAsync(string text)
+    {
+        var field = Box.Locator("[xamlautomationid='MainGrid'] > [xamlautomationid='ContentPresenter']");
+        await Expect(field, "The field of the selection is not shown.").ToBeVisibleAsync();
+        await Expect(field, $"'{text}' is not selected.").ToHaveTextAsync(new Regex($@"^\s*{Regex.Escape(text)}"));
+    }
 }
