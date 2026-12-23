@@ -128,7 +128,7 @@
                            FontFamily="{TemplateBinding FontFamily}"
                            FontSize="{TemplateBinding FontSize}"
                            FontWeight="{TemplateBinding FontWeight}"
-                           Padding="{ThemeResource ComboBoxEditableTextPadding}"
+                           Padding="{TemplateBinding Padding}"
                            Style="{TemplateBinding TextBoxStyle}"
                            Visibility="{Binding IsEditable, RelativeSource={RelativeSource TemplatedParent},
                                                 Converter={StaticResource BoolToVisibilityConverter}}" />
@@ -147,7 +147,7 @@
                                     FontSize="{TemplateBinding FontSize}"
                                     FontWeight="{TemplateBinding FontWeight}"
                                     Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                    Padding="{ThemeResource ComboBoxEditableTextPadding}"
+                                    Padding="{TemplateBinding Padding}"
                                     Visibility="{Binding IsEditable, RelativeSource={RelativeSource TemplatedParent},
                                                          Converter={StaticResource InverseBoolToVisibilityConverter}}" />
 

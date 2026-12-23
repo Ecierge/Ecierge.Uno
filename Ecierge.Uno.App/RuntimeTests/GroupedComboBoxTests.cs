@@ -88,9 +88,14 @@ public sealed class GroupedComboBoxTests
     }
 
     [TestMethod]
-    public async Task Placeholder_must_start_where_the_text_of_the_selection_starts()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Placeholder_must_start_where_the_text_of_the_selection_starts(bool hasOwnPadding)
     {
-        var page = await GroupedComboBoxPage.LoadAsync();
+        var page = await GroupedComboBoxPage.LoadAsync(configure: box =>
+        {
+            if (hasOwnPadding) box.Padding = new Thickness(30, 5, 0, 7);
+        });
         var placeholderLeft = LeftOf(page.Placeholder, page.Box);
 
         page.Box.SelectedItem = page.Floors[0];
@@ -99,6 +104,7 @@ public sealed class GroupedComboBoxTests
         var textLeft = LeftOf(UIHelper.GetChildren<TextBlock>(page.Field).Single(), page.Box);
 
         Assert.AreEqual(textLeft, placeholderLeft, delta: 1.5);
+        Assert.AreEqual(page.Box.Padding, page.TextBox.Padding, "The text box has a padding of its own.");
     }
 
     [TestMethod]
