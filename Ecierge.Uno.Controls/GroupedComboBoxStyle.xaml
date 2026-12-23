@@ -244,7 +244,7 @@
                 <!-- The popup opens where it lies: in a row of its own, below the field -->
                 <Popup x:Name="Popup"
                        Grid.Row="2"
-                       Margin="0,2,0,0"
+                       VerticalOffset="2"
                        ShouldConstrainToRootBounds="True"
                        IsLightDismissEnabled="True"
                        LightDismissOverlayMode="{TemplateBinding LightDismissOverlayMode}">
