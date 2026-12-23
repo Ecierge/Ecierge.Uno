@@ -15,6 +15,8 @@ dotnet run --project Ecierge.Uno.App -f net10.0-browserwasm --no-launch-profile
 dotnet test Ecierge.Uno.App.UITests
 ```
 
+Serve a `Debug` build, which `dotnet run` makes by default, or add `-p:IsUiAutomationMappingEnabled=True` to a `Release` one. Without the mapping Uno writes no `xamlautomationid` attributes, and the tests find no element.
+
 ## Settings
 
 Environment variables override the defaults of [Constants.cs](Constants.cs).
