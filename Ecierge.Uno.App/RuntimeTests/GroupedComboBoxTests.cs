@@ -492,6 +492,34 @@ public sealed class GroupedComboBoxTests
     }
 
     [TestMethod]
+    public async Task Drop_down_button_must_be_clickable_outside_its_glyph()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable: true);
+        var button = page.DropDownButton;
+        var corner = button.TransformToVisual(null).TransformPoint(new Point(2, 2));
+#if WINDOWS
+        // The Windows head cannot inject pointer input, but its hit test says where a click would go
+        DependencyObject? element = VisualTreeHelper.FindElementsInHostCoordinates(corner, page.Panel).FirstOrDefault();
+        while (element is not null && !ReferenceEquals(element, button)) element = VisualTreeHelper.GetParent(element);
+
+        Assert.IsNotNull(element, "A click at the corner of the button does not reach it.");
+#else
+        var pointer = TestInput.RequirePointer();
+        try
+        {
+            pointer.TapCoordinates(corner);
+            await UIHelper.WaitForIdle();
+
+            Assert.IsTrue(page.Box.IsDropDownOpen, "A click at the corner of the button did not reach it.");
+        }
+        finally
+        {
+            pointer.CleanupPointers();
+        }
+#endif
+    }
+
+    [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public async Task Clicking_outside_must_close_the_drop_down_and_keep_the_selection(bool isEditable)

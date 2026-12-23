@@ -190,7 +190,8 @@
                         <Setter Property="Template">
                           <Setter.Value>
                             <ControlTemplate TargetType="Button">
-                              <ContentPresenter/>
+                              <!-- Without a background only the glyph takes the pointer -->
+                              <ContentPresenter Background="{TemplateBinding Background}"/>
                             </ControlTemplate>
                           </Setter.Value>
                         </Setter>
