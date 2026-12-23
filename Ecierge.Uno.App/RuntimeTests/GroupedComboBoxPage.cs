@@ -53,7 +53,7 @@ internal sealed class GroupedComboBoxPage
     /// <summary>
     /// All items in the order of the groups.
     /// </summary>
-    public IReadOnlyList<Floor> Floors => [.. Groups.SelectMany(group => group)];
+    public List<Floor> Floors => [.. Groups.SelectMany(group => group)];
 
     public TextBox TextBox => UIHelper.GetChild<TextBox>("EditableText", Box);
 
@@ -91,7 +91,7 @@ internal sealed class GroupedComboBoxPage
     /// <param name="isEditable">Whether the box is editable.</param>
     /// <param name="configure">Changes the box before it loads.</param>
     /// <param name="groups">The groups to show instead of the default ones.</param>
-    public static async Task<GroupedComboBoxPage> LoadAsync(bool isEditable = false, Action<GroupedComboBox>? configure = null, IEnumerable<FloorGroup>? groups = null)
+    public static async Task<GroupedComboBoxPage> LoadAsync(bool isEditable = false, Action<GroupedComboBox>? configure = null, FloorGroup[]? groups = null)
     {
         ObservableCollection<FloorGroup> source =
             [.. groups ?? [new FloorGroup("North", "N1", "N2", "N3", "N4", "N5"), new FloorGroup("East", "E1"), new FloorGroup("South", "S1", "S2", "S3", "S4")]];
@@ -177,7 +177,7 @@ internal sealed class GroupedComboBoxPage
     /// The items of the open drop-down by columns, from left to right, and from top to bottom in each column, whatever group they belong to.
     /// </summary>
     public IReadOnlyList<IReadOnlyList<Floor>> Columns() =>
-        [.. Floors.GroupBy(floor => Math.Round(BoundsOf(floor).Left)).OrderBy(column => column.Key).Select(column => (IReadOnlyList<Floor>)[.. column.OrderBy(floor => BoundsOf(floor).Top)])];
+        Floors.GroupBy(floor => Math.Round(BoundsOf(floor).Left)).OrderBy(column => column.Key).Select(column => column.OrderBy(floor => BoundsOf(floor).Top).ToList()).ToList();
 
     /// <summary>
     /// The text that the box shows for its selection.
@@ -232,7 +232,7 @@ internal sealed class GroupedComboBoxPage
 /// </summary>
 internal sealed class FloorGroup : ObservableCollection<Floor>
 {
-    public FloorGroup(string key, params IEnumerable<string> names)
+    public FloorGroup(string key, params string[] names)
         : base(names.Select(name => new Floor(key, name)))
     {
         Key = key;

@@ -297,7 +297,7 @@ public sealed class GroupedComboBoxKeyboardTests
     public async Task Item_that_gets_the_focus_must_be_scrolled_into_view()
     {
         var names = Enumerable.Range(1, 60).Select(number => $"N{number}");
-        var page = await GroupedComboBoxPage.LoadAsync(groups: [new FloorGroup("North", names)]);
+        var page = await GroupedComboBoxPage.LoadAsync(groups: [new FloorGroup("North", [.. names])]);
         await page.OpenWithKeyboardAsync();
         var scroller = UIHelper.GetChild<ScrollViewer>("ScrollViewer", page.DropDown);
         Assert.IsGreaterThan(0, scroller.ScrollableHeight, "The drop-down shows every item without scrolling, so this test checks nothing.");
