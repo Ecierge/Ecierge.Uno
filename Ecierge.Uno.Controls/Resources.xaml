@@ -29,9 +29,29 @@
     </ctc:EmptyObjectToObjectConverter.NotEmptyValue>
   </ctc:EmptyObjectToObjectConverter>
 
-  <media:AcrylicBrush x:Key="PageAppBarAcrylicBrush"
-                      FallbackColor="#66FFFFFF"
-                      TintColor="#CCFFFFFF"
-                      TintOpacity="0.1" />
+  <ResourceDictionary.ThemeDictionaries>
+    <!--
+      The bars of a page blur the content that scrolls under them and keep its colors. The tint is the background of a page in the theme
+      (SolidBackgroundFillColorBase), and TintLuminosityOpacity alone sets how dense the bar is: at 0.65 the text of the bar keeps a contrast
+      of 5:1 even over content of its own color.
+    -->
+    <ResourceDictionary x:Key="Default">
+      <media:AcrylicBrush x:Key="PageAppBarAcrylicBrush"
+                          FallbackColor="#202020"
+                          TintColor="#202020"
+                          TintLuminosityOpacity="0.65"
+                          TintOpacity="0" />
+    </ResourceDictionary>
+    <ResourceDictionary x:Key="Light">
+      <media:AcrylicBrush x:Key="PageAppBarAcrylicBrush"
+                          FallbackColor="#F3F3F3"
+                          TintColor="#F3F3F3"
+                          TintLuminosityOpacity="0.65"
+                          TintOpacity="0" />
+    </ResourceDictionary>
+    <ResourceDictionary x:Key="HighContrast">
+      <SolidColorBrush x:Key="PageAppBarAcrylicBrush" Color="{ThemeResource SystemColorWindowColor}" />
+    </ResourceDictionary>
+  </ResourceDictionary.ThemeDictionaries>
 
 </ResourceDictionary>

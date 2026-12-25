@@ -170,7 +170,7 @@ public sealed partial class PageContentControl : HeaderedContentControl
             new PropertyMetadata(null));
 
     /// <summary>
-    /// Gets or sets the brush behind the header and the <see cref="TopBorderHeight"/> band above it. The default style uses the themed in-app acrylic (<c>AcrylicInAppFillColorDefaultBrush</c>), which falls back to an opaque color where acrylic is not rendered.
+    /// Gets or sets the brush behind the header and the <see cref="TopBorderHeight"/> band above it. The default style uses <c>PageAppBarAcrylicBrush</c>, a themed acrylic that blurs the content under it and falls back to the opaque background color of a page where acrylic is not rendered.
     /// </summary>
     public Brush? HeaderBackground
     {
@@ -190,7 +190,7 @@ public sealed partial class PageContentControl : HeaderedContentControl
             new PropertyMetadata(null));
 
     /// <summary>
-    /// Gets or sets the brush behind the footer. The default style uses the themed in-app acrylic (<c>AcrylicInAppFillColorDefaultBrush</c>), which falls back to an opaque color where acrylic is not rendered.
+    /// Gets or sets the brush behind the footer. The default style uses <c>PageAppBarAcrylicBrush</c>, a themed acrylic that blurs the content under it and falls back to the opaque background color of a page where acrylic is not rendered.
     /// </summary>
     public Brush? FooterBackground
     {
