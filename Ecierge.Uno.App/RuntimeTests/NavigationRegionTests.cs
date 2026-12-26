@@ -4,11 +4,8 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 
-using Ecierge.Uno.App.Models;
-using Ecierge.Uno.App.Presentation;
 using Ecierge.Uno.Navigation;
 
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
@@ -651,18 +648,12 @@ public sealed class NavigationRegionTests
     /// <summary>
     /// Creates the tree with the routes of the sample app.
     /// </summary>
-    private static Task<TestTree> CreateTreeAsync()
-    {
-        var services = ((App)Application.Current).Host?.Services ?? throw new InvalidOperationException("The host of the app is not built.");
-        var rootSegment = new NameSegment(
-            Qualifiers.Root,
-            services.GetRequiredService<IViewRegistry>()[typeof(Shell)],
-            isDefault: true,
-            nested: services.GetRequiredService<IRouteRegistry>().RootSegment.Nested);
-        return CreateTreeAsync(services, rootSegment);
-    }
+    private static Task<TestTree> CreateTreeAsync() => CreateTreeAsync(TestRootRegion.Attach);
 
-    private static async Task<TestTree> CreateTreeAsync(IServiceProvider services, NameSegment rootSegment)
+    private static Task<TestTree> CreateTreeAsync(IServiceProvider services, NameSegment rootSegment)
+     => CreateTreeAsync(root => TestRootRegion.Attach(root, services, rootSegment));
+
+    private static async Task<TestTree> CreateTreeAsync(Func<ContentControl, Region> attachRoot)
     {
         var host = new ContentControl();
         var panel = new StackPanel();
@@ -670,10 +661,7 @@ public sealed class NavigationRegionTests
         var root = new ContentControl { Content = panel };
         await UIHelper.Load(root);
 
-        // The root region the way WindowExtensions.NavigateAsync attaches it
-        var window = ((App)Application.Current).MainWindow ?? throw new InvalidOperationException("The app has no window.");
-        root.AttachRootNavigationRegion(new NavigationScope(services.CreateScope(), window, rootSegment, root));
-        return new TestTree(root, RegionOf(root) ?? throw new InvalidOperationException("The root region is not attached."), panel, host);
+        return new TestTree(root, attachRoot(root), panel, host);
     }
 
     /// <summary>

@@ -32,12 +32,19 @@ internal sealed class FakeRegionPlan
 
     /// <summary>
     /// Gets or sets which navigators can empty their regions. By default none can, as the navigators of the library
-    /// that do not override <see cref="Navigator.TryClearContent"/>.
+    /// that do not override <see cref="Navigator.TryClearContent"/>. A test that needs a view taken out, as a content
+    /// control does, lets them.
     /// </summary>
     public Func<FakeNavigator, bool> CanClear { get; set; } = _ => false;
 
     /// <summary>
-    /// Gets or sets a function that may give the task that the load of a view takes.
+    /// Gets or sets which views are never loaded, as a view that the platform could not show.
+    /// </summary>
+    public Func<NameSegment, bool> NeverLoads { get; set; } = _ => false;
+
+    /// <summary>
+    /// Gets or sets a function that may give the task that the load of a view takes; a task that fails with a
+    /// <see cref="TimeoutException"/> is a view that was not loaded in time.
     /// </summary>
     public Func<NameSegment, Task?>? Loading { get; set; }
 
@@ -119,6 +126,7 @@ internal class FakeNavigator : Navigator
         {
             // A view that was replaced before it was loaded never loads: the wait ends with the navigation
             if (Plan.Loading?.Invoke(shown) is { } loading) await loading.WaitAsync(cancellationToken);
+            if (Plan.NeverLoads(shown)) throw new TimeoutException($"The view of '{shown.Name}' was not loaded.");
         }
 
         if (!lastResultWasSkipped
@@ -227,6 +235,8 @@ internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
     protected override ValueTask WaitForVisualTree(CancellationToken cancellationToken)
     {
         if (!Dispatcher.HasThreadAccess) throw new InvalidOperationException("The view is read off the thread of the user interface.");
+
+        if (plan.NeverLoads(Region.Segment)) throw new TimeoutException($"The view of '{Region.Segment.Name}' was not loaded.");
 
         if (plan.ChildNavigatorType(Region.Segment) is { } navigatorType)
         {

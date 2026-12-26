@@ -351,8 +351,8 @@ public class NavigationViewContentNavigator : ContentControlNavigatorBase<Naviga
         {
             navigationStatus.NavigationFinished -= NavigationFinished;
 
-            // Any navigation of the window can be the one that ends, also after a newer page has replaced the view or the
-            // region was emptied: the item of a page that is not shown is not selected
+            // Any navigation of the window can be the one that ends, also after a newer page has replaced the view, or it was
+            // taken out because it was not loaded in time: the item of a page that is not shown is not selected
             if (ReferenceEquals(Target.Content, view)) itemSelector.SelectItem(Target, this, request);
         }
         navigationStatus.NavigationFinished += NavigationFinished;
