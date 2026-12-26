@@ -188,8 +188,13 @@ internal sealed class GroupedComboBoxPage
         Box.UpdateLayout();
         return Box.IsEditable
             ? TextBox.Text
-            : string.Concat(UIHelper.GetChildren<TextBlock>(Field).Select(block => block.Text));
+            : TextOf(Field);
     }
+
+    /// <summary>
+    /// The text of all text blocks in the element, for example in the container of an item.
+    /// </summary>
+    public static string TextOf(DependencyObject element) => string.Concat(UIHelper.GetChildren<TextBlock>(element).Select(block => block.Text));
 
     /// <summary>
     /// Whether the placeholder is shown: an element counts as shown only when no element above it is collapsed.

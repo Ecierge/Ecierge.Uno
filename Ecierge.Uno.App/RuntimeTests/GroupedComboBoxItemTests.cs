@@ -8,6 +8,7 @@ using Ecierge.Uno.Controls;
 
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -32,7 +33,7 @@ public sealed class GroupedComboBoxItemTests
         foreach (var floor in page.Floors)
         {
             var container = Assert.IsInstanceOfType<GroupedComboBoxItem>(page.ContainerOf(floor));
-            Assert.AreEqual(floor.Name, TextOf(container));
+            Assert.AreEqual(floor.Name, GroupedComboBoxPage.TextOf(container));
         }
     }
 
@@ -58,7 +59,7 @@ public sealed class GroupedComboBoxItemTests
         var container = page.ContainerOf(page.Floors[0]);
         Assert.AreEqual("App", container.Tag);
         Assert.IsNotNull(CommonStateOf(container), "The item lost its template.");
-        Assert.AreEqual("N1", TextOf(container));
+        Assert.AreEqual("N1", GroupedComboBoxPage.TextOf(container));
     }
 
     [TestMethod]
@@ -173,7 +174,7 @@ public sealed class GroupedComboBoxItemTests
 
         await page.SetDropDownOpenAsync(true);
 
-        Assert.AreEqual("North", TextOf(page.ContainerOf(page.Floors[0])));
+        Assert.AreEqual("North", GroupedComboBoxPage.TextOf(page.ContainerOf(page.Floors[0])));
         Assert.AreEqual("North", page.DisplayedText());
     }
 
@@ -206,7 +207,7 @@ public sealed class GroupedComboBoxItemTests
         Assert.AreEqual("Two", page.DisplayedText());
         await page.SetDropDownOpenAsync(true);
 
-        Assert.AreEqual("Two", TextOf(page.ContainerOf(items[1])));
+        Assert.AreEqual("Two", GroupedComboBoxPage.TextOf(page.ContainerOf(items[1])));
     }
 
     [TestMethod]
@@ -225,7 +226,31 @@ public sealed class GroupedComboBoxItemTests
         Assert.AreEqual("Two", page.DisplayedText());
     }
 
-    private static string TextOf(DependencyObject container) => string.Concat(UIHelper.GetChildren<TextBlock>(container).Select(block => block.Text));
+    [TestMethod]
+    public async Task Row_that_is_reused_for_another_item_must_not_keep_the_look_of_the_selected_one()
+    {
+#if WINDOWS
+        Assert.Inconclusive("WinUI does not accept an ItemsStackPanel as the items panel of this control.");
+#endif
+        var names = Enumerable.Range(1, 200).Select(number => $"Item {number}").ToArray();
+        var page = await GroupedComboBoxPage.LoadAsync(configure: box =>
+        {
+            box.ItemsPanel = VirtualizingPanelTemplate();
+            box.ItemsSource = names;
+        });
+        page.Box.SelectedIndex = 1;
+        await page.SetDropDownOpenAsync(true);
+
+        page.Box.ScrollIntoView(names[^1]);
+        await UIHelper.WaitForIdle();
+
+        var rows = UIHelper.GetChildren<GroupedComboBoxItem>(page.DropDown).ToList();
+        Assert.IsLessThan(names.Length, rows.Count, "The panel did not reuse its rows.");
+        Assert.IsEmpty(rows.Where(row => !row.IsSelected && CommonStateOf(row)?.Contains("Selected") == true).Select(GroupedComboBoxPage.TextOf));
+    }
+
+    private static ItemsPanelTemplate VirtualizingPanelTemplate() =>
+        (ItemsPanelTemplate)XamlReader.Load("""<ItemsPanelTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><ItemsStackPanel /></ItemsPanelTemplate>""");
 
     private static string? CommonStateOf(DependencyObject container) =>
         VisualTreeHelper.GetChildrenCount(container) == 0

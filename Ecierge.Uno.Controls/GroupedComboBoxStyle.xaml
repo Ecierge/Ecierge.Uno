@@ -154,7 +154,7 @@
                                     VerticalContentAlignment="Center"
                                     Background="Transparent"
                                     BorderBrush="{StaticResource CircleElevationBorderBrush}"
-                                    BorderThickness="1"
+                                    BorderThickness="0"
                                     CornerRadius="4"
                                     win:FlowDirection="{TemplateBinding FlowDirection}"
                                     FontFamily="{TemplateBinding FontFamily}"
@@ -244,11 +244,12 @@
                 <!-- The popup opens where it lies: in a row of its own, below the field -->
                 <Popup x:Name="Popup"
                        Grid.Row="2"
+                       VerticalOffset="2"
                        ShouldConstrainToRootBounds="True"
                        IsLightDismissEnabled="True"
                        LightDismissOverlayMode="{TemplateBinding LightDismissOverlayMode}">
+                  <!-- The box makes it at least as wide as itself -->
                   <Border x:Name="PopupBorder"
-                          MinWidth="{TemplateBinding Width}"
                           MaxHeight="500"
                           Margin="0"
                           HorizontalAlignment="Stretch"

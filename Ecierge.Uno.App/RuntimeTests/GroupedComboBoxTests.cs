@@ -856,6 +856,28 @@ public sealed class GroupedComboBoxTests
     [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
+    public async Task Drop_down_of_a_box_without_a_Width_must_be_as_wide_as_the_box(bool isEditable)
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable, configure: box =>
+        {
+            box.Width = double.NaN;
+            box.MinWidth = 640;
+        });
+
+        await page.SetDropDownOpenAsync(true);
+        Assert.AreEqual(640, page.Box.ActualWidth, 1);
+        Assert.AreEqual(640, page.DropDown.ActualWidth, 1);
+
+        page.Box.MinWidth = 700;
+        page.Box.UpdateLayout();
+        await UIHelper.WaitForIdle();
+        Assert.AreEqual(700, page.Box.ActualWidth, 1);
+        Assert.AreEqual(700, page.DropDown.ActualWidth, 1);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
     public async Task Drop_down_must_open_at_the_bottom_of_the_field_of_a_tall_box(bool isEditable)
     {
         var page = await GroupedComboBoxPage.LoadAsync(isEditable, configure: box =>

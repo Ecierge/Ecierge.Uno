@@ -6,6 +6,8 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Input;
 
+using CommunityToolkit.Mvvm.Collections;
+
 using Ecierge.Uno.Controls;
 using Ecierge.Uno.Navigation;
 using Microsoft.UI.Xaml.Data;
@@ -26,6 +28,12 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private CollectionViewSource gropedItemsSource2;
+
+    /// <summary>
+    /// The selected one of <see cref="GroupedPrices"/>. It starts as a value that is equal to an item, but is not taken from the items.
+    /// </summary>
+    [ObservableProperty]
+    private Money? selectedPrice = new(20, "EUR");
 
     [ObservableProperty]
     private SensitiveDataAccess dataAccess;
@@ -111,8 +119,29 @@ public partial class MainViewModel : ObservableObject
             }.GroupBy(p => p.Age < 30 ? "Under 30" : "30 and Over")
              .ToList()
         };
+        GroupedPrices = new CollectionViewSource()
+        {
+            IsSourceGrouped = true,
+            // On Windows an equal value selects its item only when the groups are observable
+            Source = new ObservableGroupedCollection<string, Money>(new List<Money>()
+            {
+                new(10, "EUR"),
+                new(20, "EUR"),
+                new(50, "EUR"),
+                new(10, "USD"),
+                new(20, "USD"),
+                new(50, "USD"),
+                new(10, "GBP"),
+                new(20, "GBP")
+            }.GroupBy(price => price.Currency))
+        };
     }
     public string? Title { get; }
+
+    /// <summary>
+    /// Prices by currency, for a box whose items are value objects.
+    /// </summary>
+    public CollectionViewSource GroupedPrices { get; }
 
     public ICommand GoToSecond { get; }
     public ICommand GoToPageContentControl { get; }
