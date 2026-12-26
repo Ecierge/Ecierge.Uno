@@ -2,6 +2,10 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:controls="using:Ecierge.Uno.Navigation.Controls">
 
+  <ResourceDictionary.MergedDictionaries>
+    <ResourceDictionary Source="ms-appx:///Ecierge.Uno.Navigation/Controls/NavigationBreadcrumbBarItemStyle.xaml" />
+  </ResourceDictionary.MergedDictionaries>
+
   <Style TargetType="controls:NavigationBreadcrumbBar">
     <Setter Property="IsTabStop" Value="False" />
     <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -26,7 +30,11 @@
               </VisualStateGroup>
             </VisualStateManager.VisualStateGroups>
             <!-- A breadcrumb shows its title through ToString, so the bar needs no item template -->
-            <BreadcrumbBar x:Name="PART_BreadcrumbBar" />
+            <BreadcrumbBar x:Name="PART_BreadcrumbBar">
+              <BreadcrumbBar.Resources>
+                <Style TargetType="BreadcrumbBarItem" BasedOn="{StaticResource NavigationBreadcrumbBarItemStyle}" />
+              </BreadcrumbBar.Resources>
+            </BreadcrumbBar>
           </Grid>
         </ControlTemplate>
       </Setter.Value>
