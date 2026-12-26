@@ -36,7 +36,10 @@ jobs:
 
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 10.0.x
+          # The .NET 11 SDK builds everything, the tests target net10.0 and run on the .NET 10 runtime.
+          dotnet-version: |
+            10.0.x
+            11.0.x
 
       - name: Compute the version
         id: nbgv
@@ -44,8 +47,9 @@ jobs:
         with:
           setAllVars: true
 
+      # In the .NET 11 SDK `wasm-tools` holds the tools for net11.0, a net10.0-browserwasm app needs `wasm-tools-net10` (UNOWA0001).
       - name: Install the .NET workloads
-        run: dotnet workload install android ios maccatalyst wasm-tools
+        run: dotnet workload install android ios maccatalyst wasm-tools-net10
 
       # In Release the Android head of the sample app needs the runtime pack Microsoft.NETCore.App.Runtime.Mono.win-x64,
       # which nuget.org does not have for .NET 10 (NU1102). The app is restored for the platforms that this job builds.
@@ -71,8 +75,9 @@ jobs:
       - name: Build the tests
         run: dotnet build Ecierge.Uno.App.Tests/Ecierge.Uno.App.Tests.csproj -c Release --no-restore "-p:Version=$env:NBGV_NuGetPackageVersion" "-p:OverrideTargetFramework=$env:APP_TARGET_FRAMEWORKS" -bl:artifacts/logs/tests.binlog
 
+      # The .NET 11 SDK looks for devices in every project of the filter, also in the sample app, so it needs the platforms that the app was restored for (NETSDK1005).
       - name: Test
-        run: dotnet test --solution Ecierge.Uno.CI.slnf -c Release --no-build --report-trx --results-directory artifacts/test-results
+        run: dotnet test --solution Ecierge.Uno.CI.slnf -c Release --no-build "-p:OverrideTargetFramework=$env:APP_TARGET_FRAMEWORKS" --report-trx --results-directory artifacts/test-results
 
       - name: Pack
         run: dotnet pack Ecierge.Uno.Packages.slnf -c Release --no-build "-p:Version=$env:NBGV_NuGetPackageVersion" -o artifacts/packages

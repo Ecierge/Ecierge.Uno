@@ -37,7 +37,7 @@ dotnet build Ecierge.Uno.Packages.slnf -c Release -p:OverrideTargetFramework=net
 dotnet test --solution Ecierge.Uno.CI.slnf -c Release
 ```
 
-The `Android`, `iOS`, `Mac Catalyst` and `WebAssembly` heads need the matching .NET workloads (`dotnet workload install android ios maccatalyst wasm-tools`).
+The `Android`, `iOS`, `Mac Catalyst` and `WebAssembly` heads need the matching .NET workloads (`dotnet workload install android ios maccatalyst wasm-tools-net10`). `wasm-tools-net10` is the name in the .NET 11 SDK, in the .NET 10 SDK the same tools are `wasm-tools`.
 
 ## Versions and releases
 
