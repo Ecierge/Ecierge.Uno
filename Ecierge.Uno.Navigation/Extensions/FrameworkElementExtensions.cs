@@ -43,12 +43,17 @@ public static class FrameworkElementExtensions
     /// Finds the navigation region of the nearest ancestor that has one.
     /// </summary>
     /// <param name="element">The element whose ancestors are searched; its own region is not considered.</param>
+    /// <param name="except">
+    /// A region that the search passes over, such as the region of the element, which marks some of its ancestors.
+    /// </param>
     /// <returns>The region of the nearest ancestor, or <see langword="null"/> when no ancestor has one.</returns>
-    internal static Regions.NavigationRegion? FindParentNavigationRegion([NotNull] this FrameworkElement element)
+    internal static Regions.NavigationRegion? FindParentNavigationRegion([NotNull] this FrameworkElement element, Regions.NavigationRegion? except = null)
     {
         for (var parent = element.GetNavigationParent(); parent is not null; parent = parent.GetNavigationParent())
         {
-            if (parent is FrameworkElement frameworkElement && frameworkElement.GetNavigationRegion() is Regions.NavigationRegion navigationRegion)
+            if (parent is FrameworkElement frameworkElement
+                && frameworkElement.GetNavigationRegion() is Regions.NavigationRegion navigationRegion
+                && !ReferenceEquals(navigationRegion, except))
             {
                 return navigationRegion;
             }

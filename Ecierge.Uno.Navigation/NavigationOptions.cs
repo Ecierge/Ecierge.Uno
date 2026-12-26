@@ -25,6 +25,10 @@ public record NavigationOptions
     /// <see langword="true"/> on Android and iOS and <see langword="false"/> elsewhere, where the application shows
     /// its own button and the browser has its own.
     /// </summary>
+    /// <remarks>
+    /// An open <see cref="ContentDialog"/> takes the button before the navigation does and closes, as it does with its
+    /// close button.
+    /// </remarks>
     public bool UseNativeBackButton { get; init; } = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS();
 
     /// <summary>

@@ -3,6 +3,7 @@ namespace Ecierge.Uno.Navigation.Navigators;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 
 using Ecierge.Uno.Navigation;
@@ -61,6 +62,101 @@ public class ByNameNavigationViewItemSelector : ItemSelector<NavigationView>
 }
 
 /// <summary>
+/// Connects the back button of a <see cref="NavigationView"/> with the history of the window.
+/// </summary>
+internal static class NavigationViewBackButton
+{
+    /// <summary>
+    /// The connection of every view. A view gets another navigator when its region is attached again, and the button
+    /// of a view that kept the connection of the old one would go back twice for one click.
+    /// </summary>
+    private static readonly ConditionalWeakTable<NavigationView, Connection> Connections = new();
+
+    /// <summary>
+    /// The button goes back in the history of the window and is enabled while there is a page to go back to. The
+    /// connection that the view had before is removed.
+    /// </summary>
+    /// <param name="navigator">The navigator of the region of the view.</param>
+    /// <param name="target">The view.</param>
+    public static void Attach(Navigator navigator, NavigationView target)
+    {
+        Detach(target);
+        Connections.Add(target, new Connection(navigator, target));
+    }
+
+    /// <summary>
+    /// Removes the connection of the view, whose region is detached.
+    /// </summary>
+    /// <param name="target">The view.</param>
+    public static void Detach(NavigationView target)
+    {
+        if (!Connections.TryGetValue(target, out var connection)) return;
+
+        Connections.Remove(target);
+        connection.Dispose();
+    }
+
+    /// <summary>
+    /// The handler of the button and what keeps the button enabled.
+    /// </summary>
+    private sealed class Connection : IDisposable
+    {
+        private readonly Navigator navigator;
+        private readonly NavigationView target;
+        private readonly JournalTracking tracking;
+        private bool isDisposed;
+
+        /// <summary>
+        /// Connects the view.
+        /// </summary>
+        /// <param name="navigator">The navigator of the region of the view.</param>
+        /// <param name="target">The view.</param>
+        public Connection(Navigator navigator, NavigationView target)
+        {
+            this.navigator = navigator;
+            this.target = target;
+            target.BackRequested += OnBackRequested;
+            // The journal lives as long as the window, and the view only as long as its shell, so the journal holds the
+            // connection, which keeps the view, only weakly
+            tracking = JournalTracking.WhileAlive(navigator.Journal, this, static connection => connection.Follow());
+        }
+
+        /// <summary>
+        /// Removes the handler and stops following the history.
+        /// </summary>
+        public void Dispose()
+        {
+            if (isDisposed) return;
+
+            isDisposed = true;
+            target.BackRequested -= OnBackRequested;
+            tracking.Dispose();
+        }
+
+        /// <summary>
+        /// Follows a change of the history on the thread of the view.
+        /// </summary>
+        private void Follow()
+        {
+            var dispatcher = navigator.Dispatcher;
+            if (dispatcher.HasThreadAccess) UpdateButton();
+            else dispatcher.TryEnqueue(DispatcherQueuePriority.Normal, UpdateButton);
+        }
+
+        private void UpdateButton()
+        {
+            if (!isDisposed) target.IsBackEnabled = navigator.Journal.CanGoBack;
+        }
+
+        private async void OnBackRequested(NavigationView sender, NavigationViewBackRequestedEventArgs args)
+         => await navigator.HandleEventAsync(nameof(NavigationView.BackRequested), async () =>
+            {
+                if (navigator.Journal.CanGoBack) await navigator.GoBackAsync(sender);
+            });
+    }
+}
+
+/// <summary>
 /// Navigates to the segment of the item that the user selects in a <see cref="NavigationView"/>, and selects the
 /// item of the segment that is navigated to.
 /// </summary>
@@ -94,9 +190,29 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
     {
         Type itemSelectorType = NavigationRegion.GetItemSelectorType(Target) ?? typeof(ByNameNavigationViewItemSelector);
         itemSelector = (ItemSelector<NavigationView>)ServiceProvider.GetRequiredService(itemSelectorType);
-        AttachBackButton();
-        Target.SelectionChanged += async (s, e) => await HandleEventAsync(nameof(Target.SelectionChanged), () => OpenSelectedItemAsync(s));
+        NavigationViewBackButton.Attach(this, Target);
+        Target.SelectionChanged += OnSelectionChanged;
     }
+
+    /// <inheritdoc/>
+    internal override void OnRegionDetached() => Target.SelectionChanged -= OnSelectionChanged;
+
+    /// <inheritdoc/>
+    internal override void RestoreShown(Routing.Route? shownBefore)
+    {
+        // A view that was loaded again can keep its selection, so the new navigator shows that item without navigating to it
+        if (Target.SelectedItem is not { } selectedItem
+            || GetSegmentName(selectedItem) is not { } segmentName
+            || FindSegment(segmentName) is not { } segment
+            || !TryRestoreShown(segment, shownBefore))
+            return;
+
+        navigatedName = segment.Name;
+        navigatedItem = selectedItem;
+    }
+
+    private async void OnSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+     => await HandleEventAsync(nameof(NavigationView.SelectionChanged), () => OpenSelectedItemAsync(sender));
 
     /// <summary>
     /// Navigates to the segment of the item that the user selected.
@@ -108,11 +224,9 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
 
         var selectedItem = Target.SelectedItem;
         if (selectedItem is null || selectedItem == navigatedItem) return;
-        if (Target.ContainerFromMenuItem(selectedItem) is not NavigationViewItem selectedContainer) return;
-        var segmentName = RouteProperties.GetSegmentName(selectedContainer);
-        if (segmentName is null) return;
+        if (GetSegmentName(selectedItem) is not { } segmentName) return;
 
-        var segment = Region.Segment.Nested.FirstOrDefault(s => s.Name == segmentName);
+        var segment = FindSegment(segmentName);
         if (segment is null)
         {
             Logger.LogWarning("No segment found with name '{SegmentName}'", segmentName);
@@ -122,6 +236,16 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
         // The selection is announced and recorded like any other navigation
         await this.NavigateSelectedAsync(sender, segment);
     }
+
+    /// <summary>
+    /// Gets the name that the container of the item gives to its segment.
+    /// </summary>
+    /// <param name="item">The item of the view.</param>
+    /// <returns>The name, or <see langword="null"/> if the item has no container or its container names no segment.</returns>
+    private string? GetSegmentName(object item)
+     => Target.ContainerFromMenuItem(item) is NavigationViewItem container ? RouteProperties.GetSegmentName(container) : null;
+
+    private NameSegment? FindSegment(string segmentName) => Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == segmentName);
 
     /// <inheritdoc/>
     internal override bool KeepsContent(NavigationRequest request)
@@ -160,44 +284,6 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
         Target.SelectedItem = null;
         return true;
     }
-
-    /// <summary>
-    /// Makes the back button of the view go back in the history of the window. It is enabled while there is a page to
-    /// go back to.
-    /// </summary>
-    private void AttachBackButton()
-    {
-        var journal = Journal;
-        var dispatcher = Dispatcher;
-        // The journal lives as long as the window, and the view only as long as its shell, so the journal must not keep it
-        var view = new WeakReference<NavigationView>(Target);
-        Target.IsBackEnabled = journal.CanGoBack;
-
-        void OnJournalChanged(object? sender, JournalChangedEventArgs e)
-        {
-            if (!view.TryGetTarget(out _))
-            {
-                journal.Changed -= OnJournalChanged;
-                return;
-            }
-
-            dispatcher.TryEnqueue(DispatcherQueuePriority.Normal, () =>
-            {
-                if (view.TryGetTarget(out var target)) target.IsBackEnabled = journal.CanGoBack;
-            });
-        }
-
-        journal.Changed += OnJournalChanged;
-        // A method and not a lambda: a lambda here would share its closure with OnJournalChanged and so let the journal
-        // keep the navigator, and with it the view
-        Target.BackRequested += OnBackRequested;
-    }
-
-    private async void OnBackRequested(NavigationView sender, NavigationViewBackRequestedEventArgs args)
-     => await HandleEventAsync(nameof(NavigationView.BackRequested), async () =>
-        {
-            if (Journal.CanGoBack) await this.GoBackAsync(sender);
-        });
 }
 
 /// <summary>
@@ -231,6 +317,7 @@ public class NavigationViewContentNavigator : ContentControlNavigatorBase<Naviga
     {
         Type itemSelectorType = NavigationRegion.GetItemSelectorType(Target) ?? typeof(ByNameNavigationViewItemSelector);
         itemSelector = (ItemSelector<NavigationView>)ServiceProvider.GetRequiredService(itemSelectorType);
+        NavigationViewBackButton.Attach(this, Target);
     }
 
     /// <inheritdoc/>

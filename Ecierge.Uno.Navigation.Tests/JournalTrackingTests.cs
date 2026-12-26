@@ -1,5 +1,7 @@
 namespace Ecierge.Uno.Navigation.Tests;
 
+using System.Runtime.CompilerServices;
+
 using Ecierge.Uno.Navigation;
 
 /// <summary>
@@ -35,5 +37,44 @@ public class JournalTrackingTests
         journal.Record(RouteOf("A"), HistoryMode.Push);
 
         Assert.AreEqual(1, updateCount, "Expected only the update at the start, so that a closed window is not kept alive by its history.");
+    }
+
+    [TestMethod]
+    public void A_target_that_lives_must_be_updated_after_every_change()
+    {
+        var journal = new NavigationJournal();
+        var updates = new List<int>();
+        using var tracking = JournalTracking.WhileAlive(journal, updates, static target => target.Add(target.Count));
+        Collect();
+
+        journal.Record(RouteOf("A"), HistoryMode.Push);
+
+        Assert.AreSequenceEqual(new[] { 0, 1 }, updates, "Expected the target, which is held elsewhere, to be updated at the start and after the change.");
+    }
+
+    [TestMethod]
+    public void The_history_must_let_go_of_the_tracking_of_a_target_that_is_collected()
+    {
+        var journal = new NavigationJournal();
+        var tracking = TrackTargetThatIsNotHeld(journal);
+        Collect();
+
+        journal.Record(RouteOf("A"), HistoryMode.Push);
+        Collect();
+
+        Assert.IsFalse(tracking.TryGetTarget(out _), "Expected the history to keep no listener for a target that is gone, like a view that was dropped without its region detached.");
+        // An optimizing JIT could collect the history together with its listeners, which would pass the test by itself
+        GC.KeepAlive(journal);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference<JournalTracking> TrackTargetThatIsNotHeld(NavigationJournal journal)
+     => new(JournalTracking.WhileAlive(journal, new object(), static _ => { }));
+
+    private static void Collect()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
     }
 }

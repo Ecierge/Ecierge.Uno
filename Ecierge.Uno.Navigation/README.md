@@ -47,12 +47,21 @@ Every window has one `NavigationJournal`, a list of the whole routes from the ro
 - The history keeps `NavigationOptions.JournalCapacity` entries.
 - An open dialog is an entry of the history by default, and the entry before it is the page below it. It makes no difference whether the dialog was opened over the page or one navigation opened both: `Second/!Edit` is recorded as `Second` and then `Second/!Edit`. Back closes the dialog, closing it with its own buttons moves the history back to the page, and Forward opens it again, with what the caller gave for it. `NavigationOptions.DialogsInHistory = false` keeps only the page below the dialog in the history. Closing a dialog with its buttons raises `RouteChanged` either way. A navigation that replaces the page below a dialog, also a route such as `/Login`, closes the dialog first; a selector that shows the selected item again keeps it. A navigation that closes a dialog waits until it is closed: a `ContentDialog` whose `Closing` is canceled, also after a deferral, stays open, the navigation fails and the position in the history stays. A handler that cancels the closing only while it decides, and takes that back before it completes its deferral, is waited for on Windows; Uno does not tell when a closing is decided, so on the other platforms the cancellation counts at once. A dialog navigator of your own says that in `TryCloseDialogAsync`.
 
+In XAML, `NavigateBackAction` and `NavigateForwardAction` go back and forward, and the attached properties `Navigation.CanGoBack` and `Navigation.CanGoForward` of the content of the window can enable a button. A `NavigationView` goes back from its own back button, whichever of `NavigationViewNavigator` and `NavigationViewContentNavigator` serves it; the button is enabled while the journal has an entry to go back to, and the view shows it when its `IsBackButtonVisible` says so.
+
+## Back button of the system
+
+On Android and iOS the back button of the system goes back in the journal while there is an entry to go back to, and leaves the application otherwise. `NavigationOptions.UseNativeBackButton` turns it on or off explicitly. It is never used on WebAssembly.
+
+An open `ContentDialog` takes the back button of the system before the navigation does: Uno closes it the way its close button does, as every Android application closes a dialog first. The history then moves as it does for a dialog that is closed with its own buttons: back to the page below the dialog, also from the second page inside the dialog. With `DialogsInHistory = false` the back button only closes the dialog and does not go to the page before it.
+
 ## Options
 
 |Option|Default|Meaning|
 |:--|:--|:--|
 |`DialogsInHistory`|`true`|An open dialog is an entry of the history|
 |`JournalCapacity`|`100`|The number of entries the history keeps|
+|`UseNativeBackButton`|`true` on Android and iOS|The back button of the system goes back in the journal|
 
 The options are bound from the `NavigationOptions` section of the configuration, and the callback of `AddNavigation` adjusts them after that.
 

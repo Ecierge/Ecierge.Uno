@@ -22,8 +22,27 @@ internal class SelectorBarNavigator : SelectorNavigator<SelectorBar>
 
     public SelectorBarNavigator(IServiceProvider serviceProvider) : base(serviceProvider)
     {
-        Target.SelectionChanged += async (s, e) => await HandleEventAsync(nameof(Target.SelectionChanged), () => OpenSelectedItemAsync(s));
+        Target.SelectionChanged += OnSelectionChanged;
     }
+
+    /// <inheritdoc/>
+    internal override void OnRegionDetached() => Target.SelectionChanged -= OnSelectionChanged;
+
+    /// <inheritdoc/>
+    internal override void RestoreShown(Routing.Route? shownBefore)
+    {
+        // A bar that was loaded again keeps its selection, so the new navigator shows that item without navigating to it
+        if (Target.SelectedItem is not { } selectedItem
+            || FindSegment(selectedItem) is not { } segment
+            || !TryRestoreShown(segment, shownBefore))
+            return;
+
+        navigatedName = segment.Name;
+        navigatedItem = selectedItem;
+    }
+
+    private async void OnSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+     => await HandleEventAsync(nameof(SelectorBar.SelectionChanged), () => OpenSelectedItemAsync(sender));
 
     /// <summary>
     /// Navigates to the segment of the item that the user selected.
@@ -33,21 +52,26 @@ internal class SelectorBarNavigator : SelectorNavigator<SelectorBar>
         var selectedItem = Target.SelectedItem;
         if (selectedItem is null || selectedItem == navigatedItem) return;
 
-        var segmentName = RouteProperties.GetSegmentName(selectedItem);
-        var segment = Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == segmentName);
-        if (segment is null)
+        if (FindSegment(selectedItem) is not { } segment)
         {
-            segmentName = selectedItem.Text;
-            segment = Region.Segment.Nested.FirstOrDefault(s => s.Name == segmentName);
-            if (segment is null)
-            {
-                Logger.LogWarning("No segment found with name '{SegmentName}'", segmentName);
-                return;
-            }
+            Logger.LogWarning("No segment found with name '{SegmentName}'", selectedItem.Text);
+            return;
         }
 
         // The selection is announced and recorded like any other navigation
         await this.NavigateSelectedAsync(sender, segment);
+    }
+
+    /// <summary>
+    /// Finds the segment of the item: the one that its segment name names, or else the one that its text names.
+    /// </summary>
+    /// <param name="item">The item.</param>
+    /// <returns>The segment, or <see langword="null"/> if the region has none for the item.</returns>
+    private NameSegment? FindSegment(SelectorBarItem item)
+    {
+        var segmentName = RouteProperties.GetSegmentName(item);
+        return Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == segmentName)
+            ?? Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == item.Text);
     }
 
     protected override NavigationResult SelectItem(NavigationRequest request)

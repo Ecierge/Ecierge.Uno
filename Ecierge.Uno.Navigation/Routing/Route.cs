@@ -334,6 +334,21 @@ public record Route
      => route.Segments.IsEmpty ? this : TrimHead(route.Segments[route.Segments.Length - 1]);
 
     /// <summary>
+    /// Gets the last page of the route as a route of its own, which can be shown again inside the pages that it is in: the
+    /// page and its value, the entity of the value and what the caller of the page gave. The pages before it are left out
+    /// with their data, as they give theirs anew.
+    /// </summary>
+    /// <returns>The route, which is empty if this one is.</returns>
+    internal Route LastPage()
+    {
+        if (Segments.IsEmpty) return this;
+
+        if (Segments[^1] is not DataSegmentInstance { DataSegment.Name: var name }) return Remade(Segments[^1..], Given);
+
+        return Remade(Segments[^2..], Data.TryGetValue(name, out var value) ? Given.SetItem(name, value) : Given);
+    }
+
+    /// <summary>
     /// Removes all steps after the given step, together with the data of the removed data segments.
     /// </summary>
     /// <param name="segment">The last step to keep.</param>
@@ -370,11 +385,22 @@ public record Route
     /// <exception cref="InvalidOperationException">The segment is not nested in the last segment of the route.</exception>
     public Route Add(NameSegment segment, INavigationData? navigationData = null)
     {
-        bool isNested = (segment is DialogSegment) || (Segments.LastOrDefault()?.Segment.Nested.Contains(segment) ?? true);
-        if (!isNested) throw new InvalidOperationException("Segment is not nested.");
+        // A second dialog is refused where the route is made
+        if (segment is not DialogSegment && !CanAdd(segment)) throw new InvalidOperationException("Segment is not nested.");
         var data = navigationData is null ? Data : Data.Union(navigationData);
         return Remade(Segments.Add(CreateInstance(segment)), data, supplied: navigationData);
     }
+
+    /// <summary>
+    /// Tells whether <see cref="Add(NameSegment, INavigationData?)"/> takes the segment: a dialog, which can be shown
+    /// over any page but not over another dialog, or a segment that is nested in the segment of the last step.
+    /// </summary>
+    /// <param name="segment">The segment.</param>
+    /// <returns><see langword="true"/> if the segment can follow the last step of the route.</returns>
+    internal bool CanAdd(NameSegment segment)
+     => segment is DialogSegment
+        ? !Segments.Any(step => step.IsDialog)
+        : Segments.LastOrDefault()?.Segment.Nested.Contains(segment) ?? true;
 
     /// <summary>
     /// Adds the step of a named segment that owns data, followed by the step of its data.
