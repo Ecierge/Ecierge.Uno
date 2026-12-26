@@ -8,6 +8,8 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 
+using Ecierge.Uno.Navigation.Routing;
+
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -111,48 +113,259 @@ public class NavigationData : INavigationData
 
 internal static class RouteExtensions
 {
-    private static readonly Type taskType = typeof(Task);
-    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)]
     private static readonly Type genericTaskType = typeof(Task<>);
 
     /// <summary>
     /// Applies scoped instance services from the route's navigation data to the service provider.
     /// </summary>
+    /// <remarks>
+    /// Only an entity that is already loaded is added. A pending or a failed load is never waited for, because a
+    /// wait on the thread of the user interface may never end, and a failed load has no entity. The instances of the
+    /// types of the entities of the route that the scope held before are removed first, so that a page never gets
+    /// the entity of an earlier route while its own one is loading. What an earlier route gave is taken away also when
+    /// the route has no entity of the type, and the scope gets back what it held before the routes.
+    /// </remarks>
     /// <param name="route">The route to apply scoped instance services from its navigation data.</param>
-    // Task<T>.MakeGenericType and Result property access are safe: Task<T> places no DAM constraints on T,
-    // and Result is a well-known property that is always preserved.
-    [UnconditionalSuppressMessage("Trimming", "IL2055",
-        Justification = "Task<T> imposes no DynamicallyAccessedMembers constraints on T.")]
-    [UnconditionalSuppressMessage("Trimming", "IL2070",
-        Justification = "Task<T>.Result is a well-known property that the trimmer preserves; genericTaskType field is annotated with PublicProperties.")]
-    public static void ApplyScopedInstanceServices(this Routing.Route route, IServiceProvider serviceProvider)
+    /// <param name="serviceProvider">The services of the scope to add the instances to.</param>
+    /// <returns>
+    /// Puts back what the scope held before, for a navigation that did not happen: the pages that stay keep their
+    /// entities.
+    /// </returns>
+    public static Action ApplyScopedInstanceServices(this Routing.Route route, IServiceProvider serviceProvider)
     {
-        var navigationData = route.Data;
         var scopedInstanceOptions = serviceProvider.GetService<IOptions<ScopedInstanceRepositoryOptions>>()?.Value;
         if (scopedInstanceOptions is null)
-            return;
+            return static () => { };
 
-        if (navigationData is not null)
+        var repository = serviceProvider.GetRequiredService<IScopedInstanceRepository>();
+        var instances = repository.Instances;
+        var fromRoute = repository.FromRoute;
+        var before = new Dictionary<Type, object?>();
+        object? Held(Type type) => instances.TryGetValue(type, out var held) ? held : null;
+        void Put(Type type, object? instance)
         {
-            var typesToClone = scopedInstanceOptions.TypesToClone;
-            foreach (var value in navigationData.Values)
+            if (instance is null) instances.Remove(type);
+            else instances[type] = instance;
+        }
+
+        void Give(Type type, object? instance)
+        {
+            before.TryAdd(type, Held(type));
+            var own = fromRoute.TryGetValue(type, out var given) ? given.Own : Held(type);
+            fromRoute[type] = new RouteInstance(own, instance);
+            Put(type, instance);
+        }
+
+        var fromRouteBefore = fromRoute.ToList();
+        foreach (var (type, (own, given)) in fromRouteBefore)
+        {
+            var held = Held(type);
+            before.Add(type, held);
+            // What the application has set since stays
+            if (ReferenceEquals(held, given)) Put(type, own);
+        }
+
+        fromRoute.Clear();
+
+        var typesToClone = scopedInstanceOptions.TypesToClone;
+        foreach (var value in route.Data.Values)
+        {
+            var entityType = value switch
             {
-                Type serviceType = value.GetType();
-                bool isTask = serviceType.IsGenericType && serviceType.IsAssignableTo(taskType);
-                if (isTask && serviceType.GetGenericArguments() is [var argument])
-                    serviceType = argument;
-                if (typesToClone.Contains(serviceType))
-                {
-                    if (isTask)
-                    {
-                        var taskType = genericTaskType.MakeGenericType(serviceType);
-                        var taskValue = taskType.GetProperty("Result")!.GetValue(value, null)!;
-                        serviceProvider.SetScopedInstance(serviceType, taskValue);
-                    }
-                    else
-                        serviceProvider.SetScopedInstance(serviceType, value);
-                }
+                INavigationEntity handle => handle.EntityType,
+                Task task => GetTaskResultType(task),
+                _ => null
+            };
+            if (entityType is not null && typesToClone.Contains(entityType)) Give(entityType, null);
+        }
+
+        foreach (var value in route.Data.Values)
+        {
+            switch (value)
+            {
+                case INavigationEntity handle:
+                    if (typesToClone.Contains(handle.EntityType) && handle.TryGetLoadedEntity(out var entity))
+                        Give(handle.EntityType, entity);
+                    break;
+                case Task task:
+                    if (task.IsCompletedSuccessfully
+                        && TryGetTaskResult(task, out var resultType, out var result)
+                        && typesToClone.Contains(resultType))
+                        Give(resultType, result);
+                    break;
+                default:
+                    var serviceType = value.GetType();
+                    if (typesToClone.Contains(serviceType)) Give(serviceType, value);
+                    break;
             }
         }
+
+        return () =>
+        {
+            foreach (var (type, held) in before) Put(type, held);
+            fromRoute.Clear();
+            foreach (var (type, given) in fromRouteBefore) fromRoute.Add(type, given);
+        };
+    }
+
+    /// <summary>
+    /// Makes sure that the data of the route holds the handle of the entity of every data segment of the route, shared
+    /// with the data that already holds one for the same value, or the value as text when the segment has no data map.
+    /// </summary>
+    /// <remarks>
+    /// A step that carries the task of its entity, as <see cref="Routing.Route.Add(DataSegment, string, Task, INavigationData)"/>
+    /// gives it, gets a handle that loads the entity with that task, unless the data holds a handle for the value already.
+    /// A task of another type is ignored.
+    /// </remarks>
+    /// <param name="route">The route.</param>
+    /// <param name="serviceProvider">The services that give the data maps.</param>
+    /// <returns>The route with the handles in its data.</returns>
+    public static Routing.Route WithEntityHandles(this Routing.Route route, IServiceProvider serviceProvider)
+    {
+        var data = route.Data;
+        foreach (var step in route.Segments.OfType<DataSegmentInstance>())
+        {
+            if (step.DataSegment.DataMap is not { } mapType)
+            {
+                data = data.WithPlainValue(step.DataSegment, step.Primitive);
+                continue;
+            }
+
+            var map = (INavigationDataMap)serviceProvider.GetRequiredService(mapType);
+            var name = step.DataSegment.Name;
+            // The data holds one value for a name that a page and a dialog can use for two. The handle of the other one
+            // is among the ones that the route came with, or the history kept it with the step
+            if (!HoldsHandleOf(data, name, step.Primitive)
+                && (HandleOf(route.Data, name, step.Primitive) ?? step.KeptHandle) is { } known)
+                data = data.SetItem(name, known);
+            var entity = step.Data is { } task && GetTaskResultType(task) == map.EntityType && !HoldsHandleOf(data, name, step.Primitive)
+                ? map.CreateEntity(task, step.Primitive)
+                : map.GetOrCreateEntity(data, name, step.Primitive);
+            data = data.SetItem(name, entity);
+        }
+
+        return ReferenceEquals(data, route.Data) ? route : route with { Data = data };
+    }
+
+    /// <summary>
+    /// Adds the value of a data segment that has no data map, so that the pages find it in the data of the route as
+    /// text. Something else that the caller gave under the name of the segment, such as an object or a task, stays.
+    /// </summary>
+    /// <param name="data">The data of the route.</param>
+    /// <param name="segment">The data segment, which has no data map.</param>
+    /// <param name="primitive">The value of the segment in the route.</param>
+    /// <returns>The data with the value.</returns>
+    internal static INavigationData WithPlainValue(this INavigationData data, DataSegment segment, string primitive)
+     => data.TryGetValue(segment.Name, out var held) && (held is not string || held.Equals(primitive))
+        ? data
+        : data.SetItem(segment.Name, primitive);
+
+    /// <summary>
+    /// Gives the pages that are shown below other pages the values of the data segments that those pages have, so that
+    /// all of them share one handle of an entity: a route that was read again has handles of its own.
+    /// </summary>
+    /// <param name="data">The data of the route that the pages belong to.</param>
+    /// <param name="shown">The route of the pages that stay, which the route starts with.</param>
+    /// <param name="rest">
+    /// The steps of the pages that are shown below. A dialog among them can use the name of the data of a page for
+    /// another value, and then it keeps its own.
+    /// </param>
+    /// <returns>The data with the values of the pages that stay.</returns>
+    internal static INavigationData SharedWith(this INavigationData data, Routing.Route shown, ImmutableArray<RouteSegmentInstance> rest)
+    {
+        var values = rest.OfType<DataSegmentInstance>().ToList();
+        foreach (var step in shown.Segments.OfType<DataSegmentInstance>())
+        {
+            var name = step.DataSegment.Name;
+            var isTaken = values.Any(
+                other => string.Equals(other.DataSegment.Name, name, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(other.Primitive, step.Primitive, StringComparison.OrdinalIgnoreCase)
+            );
+            if (!isTaken && shown.Data.TryGetValue(name, out var value)) data = data.SetItem(name, value);
+        }
+
+        return data;
+    }
+
+    /// <summary>
+    /// Splits the data of a route at its dialog. A dialog can use the name of the data of a page for another value, as
+    /// in <see cref="SharedWith"/>, so the pages before the dialog get the values of the pages under that name: the
+    /// handles of their own steps, or the values of the pages above. The dialog gets its own value when it is opened.
+    /// </summary>
+    /// <param name="route">The route, whose data holds the handles of all its steps.</param>
+    /// <param name="above">The data of the route of the pages above.</param>
+    /// <param name="serviceProvider">The services that give the data maps.</param>
+    /// <returns>
+    /// The data of the pages before the dialog, and the values of the steps of the dialog and of the pages inside it;
+    /// the data of the route and nothing when the route has no dialog.
+    /// </returns>
+    internal static (INavigationData Pages, INavigationData? Dialog) SplitAtDialog(this Routing.Route route, INavigationData above, IServiceProvider serviceProvider)
+    {
+        var pages = route.WithoutDialog();
+        if (pages.Segments.Length == route.Segments.Length) return (route.Data, null);
+
+        // The values of the steps of the dialog and of the pages inside it. Under these names the pages get what the
+        // pages above hold, and a page of the route with such a name gets the handle of its own step
+        var dialog = route.Data.RemoveRange(pages.Data.Keys);
+        var data = route.Data.Union(new NavigationData(above.Where(pair => dialog.ContainsKey(pair.Key))));
+        return ((pages with { Data = data }).WithEntityHandles(serviceProvider).Data, dialog);
+    }
+
+    /// <summary>
+    /// Keeps the handles of the page below a dialog with the steps of the route of the dialog, where its data holds
+    /// another value under the name, so that going to the route again shows the page with the entities that it had.
+    /// </summary>
+    /// <param name="route">The route of the dialog.</param>
+    /// <param name="page">The route of the page below the dialog, with the handles of the page.</param>
+    /// <returns>The route with the handles of the page.</returns>
+    internal static Routing.Route WithHandlesOfPage(this Routing.Route route, Routing.Route page)
+    {
+        var segments = route.Segments;
+        for (var index = 0; index < page.Segments.Length; index++)
+        {
+            if (segments[index] is DataSegmentInstance step
+                && !HoldsHandleOf(route.Data, step.DataSegment.Name, step.Primitive)
+                && HandleOf(page.Data, step.DataSegment.Name, step.Primitive) is { } handle)
+                segments = segments.SetItem(index, step with { KeptHandle = handle });
+        }
+
+        return segments == route.Segments ? route : route with { Segments = segments };
+    }
+
+    private static INavigationEntity? HandleOf(INavigationData data, string name, string primitive)
+     => data.TryGetValue(name, out var value)
+        && value is INavigationEntity entity
+        && string.Equals(entity.Primitive, primitive, StringComparison.OrdinalIgnoreCase)
+            ? entity
+            : null;
+
+    private static bool HoldsHandleOf(INavigationData data, string name, string primitive)
+     => HandleOf(data, name, primitive) is not null;
+
+    /// <summary>
+    /// Finds the type of the result of a task. An async method returns a task of a private subclass of
+    /// <see cref="Task{TResult}"/>, so the base types are searched.
+    /// </summary>
+    private static Type? GetTaskType(Task task)
+    {
+        for (var type = task.GetType(); type is not null; type = type.BaseType)
+        {
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == genericTaskType) return type;
+        }
+
+        return null;
+    }
+
+    private static Type? GetTaskResultType(Task task) => GetTaskType(task)?.GetGenericArguments()[0];
+
+    // Task<T>.Result is a well-known property that the trimmer preserves; the task is completed, so reading it does not wait.
+    [UnconditionalSuppressMessage("Trimming", "IL2075",
+        Justification = "Task<T>.Result is a well-known property that the trimmer preserves.")]
+    private static bool TryGetTaskResult(Task task, [NotNullWhen(true)] out Type? resultType, [NotNullWhen(true)] out object? result)
+    {
+        var type = GetTaskType(task);
+        resultType = type?.GetGenericArguments()[0];
+        result = type?.GetProperty("Result")?.GetValue(task);
+        return resultType is not null && result is not null;
     }
 }

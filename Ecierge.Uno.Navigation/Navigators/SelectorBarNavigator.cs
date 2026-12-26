@@ -1,16 +1,20 @@
 namespace Ecierge.Uno.Navigation.Navigators;
 
+using System;
 using System.Linq;
 
 using Ecierge.Uno.Navigation;
 
 using Microsoft.Extensions.Logging;
 
-using RouteProperties = Uno.Navigation.Route;
+using RouteProperties = Ecierge.Uno.Navigation.Route;
 
+/// <summary>
+/// Navigates to the segment of the item that the user selects in a <see cref="SelectorBar"/>, and selects the item of
+/// the segment that is navigated to.
+/// </summary>
 internal class SelectorBarNavigator : SelectorNavigator<SelectorBar>
 {
-    private bool isFirstNavigation = true;
     protected string navigatedName = string.Empty;
     protected SelectorBarItem? navigatedItem = null;
 
@@ -18,44 +22,39 @@ internal class SelectorBarNavigator : SelectorNavigator<SelectorBar>
 
     public SelectorBarNavigator(IServiceProvider serviceProvider) : base(serviceProvider)
     {
-        Target.SelectionChanged += async (s, e) =>
-        {
-            var selectedItem = Target.SelectedItem;
-            if (selectedItem == navigatedItem) return;
+        Target.SelectionChanged += async (s, e) => await HandleEventAsync(nameof(Target.SelectionChanged), () => OpenSelectedItemAsync(s));
+    }
 
-            var segmentName = RouteProperties.GetSegmentName(selectedItem);
-            var segment = Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == segmentName);
+    /// <summary>
+    /// Navigates to the segment of the item that the user selected.
+    /// </summary>
+    private async Task OpenSelectedItemAsync(SelectorBar sender)
+    {
+        var selectedItem = Target.SelectedItem;
+        if (selectedItem is null || selectedItem == navigatedItem) return;
+
+        var segmentName = RouteProperties.GetSegmentName(selectedItem);
+        var segment = Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == segmentName);
+        if (segment is null)
+        {
+            segmentName = selectedItem.Text;
+            segment = Region.Segment.Nested.FirstOrDefault(s => s.Name == segmentName);
             if (segment is null)
             {
-                segmentName = selectedItem.Text;
-                segment = Region.Segment.Nested.FirstOrDefault(s => s.Name == segmentName);
-                if (segment is null)
-                {
-                    Logger.LogWarning($"No segment found with name '{segmentName}'");
-                    return;
-                }
-                navigatedName = segmentName;
-                navigatedItem = selectedItem;
+                Logger.LogWarning("No segment found with name '{SegmentName}'", segmentName);
+                return;
             }
+        }
 
-            if (isFirstNavigation)
-            {
-                isFirstNavigation = false;
-                _ = this.NavigateLocalSegmentAsync(s, segment);
-            }
-            else
-            {
-                var request = new NameSegmentNavigationRequest(s, segment, segment.BuildDefaultRoute(serviceProvider));
-                await NavigateAsync(request);
-            }
-        };
+        // The selection is announced and recorded like any other navigation
+        await this.NavigateSelectedAsync(sender, segment);
     }
 
     protected override NavigationResult SelectItem(NavigationRequest request)
     {
-        if (navigatedName == request.NameSegment.Name) return new NavigationResult(request, isSkipped: true);
+        if (KeepsContent(request)) return new NavigationResult(request, isSkipped: true);
 
-        var selectorBar = (SelectorBar)Region!.Target!;
+        var selectorBar = Target;
         var item =
             selectorBar.Items.FirstOrDefault(
                 i => RouteProperties.GetSegmentName(i) == request.NameSegment.Name
@@ -74,5 +73,15 @@ internal class SelectorBarNavigator : SelectorNavigator<SelectorBar>
         // TODO: Rewrite to item selector and set index
         selectorBar.SelectedItem = item;
         return new NavigationResult(request);
+    }
+
+    protected override bool TryClearContent()
+    {
+        if (!base.TryClearContent()) return false;
+
+        navigatedName = string.Empty;
+        navigatedItem = null;
+        Target.SelectedItem = null;
+        return true;
     }
 }

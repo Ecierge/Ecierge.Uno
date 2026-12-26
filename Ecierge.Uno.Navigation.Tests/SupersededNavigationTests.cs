@@ -1,0 +1,149 @@
+namespace Ecierge.Uno.Navigation.Tests;
+
+using Ecierge.Uno.Navigation;
+using Ecierge.Uno.Navigation.Tests.Doubles;
+
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+/// <summary>
+/// Going back or forward while pages are still opening gives those navigations up.
+/// </summary>
+[TestClass, UnitTestCategory, NavigationTestCategory]
+public class SupersededNavigationTests
+{
+    public TestContext TestContext { get; set; } = null!;
+
+    private static string[] Paths(NavigationTestHost host) => host.Root.Journal.Entries.Select(e => e.Path).ToArray();
+
+    /// <summary>A host whose building b2 loads only when the test says so.</summary>
+    private static (NavigationTestHost Host, TaskCompletionSource<Building> Slow) CreateHost()
+    {
+        var slow = new TaskCompletionSource<Building>();
+        var server = new BuildingServer { Answer = id => id == "b2" ? slow.Task : Task.FromResult(new Building(id, "Hall")) };
+        return (TestRoutes.CreateHost(server), slow);
+    }
+
+    [TestMethod]
+    [DataRow(false, DisplayName = "the load succeeds")]
+    [DataRow(true, DisplayName = "the load fails")]
+    public async Task Going_back_while_a_page_loads_must_give_that_navigation_up(bool loadFails)
+    {
+        var (host, slow) = CreateHost();
+        using var _ = host;
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        await host.Root.NavigateRouteAsync(this, "Login");
+        var pending = host.Root.NavigateRouteAsync(this, "Building/b2/Menu").AsTask();
+        var failures = new List<NavigationFailedResponse>();
+        host.Status.NavigationFailed += (_, failed) => failures.Add(failed);
+        var announced = new List<string>();
+        host.Services.GetRequiredService<IRouteNotifier>().RouteChanged += (_, _) => announced.Add(host.Root.ActualRoute.ToPath());
+
+        var back = await host.Root.GoBackAsync(this);
+        var pagesAfterBack = host.Plan.Navigated.Count;
+        if (loadFails) slow.SetException(new HttpRequestException("The server is down"));
+        else slow.SetResult(new Building("b2", "Hall"));
+        var response = await pending;
+
+        Assert.IsTrue(back.Success, "Expected the previous page to be shown.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation that was left to be given up.");
+        Assert.HasCount(pagesAfterBack, host.Plan.Navigated, "Expected no page to be created after the move.");
+        Assert.IsEmpty(failures, "Expected no error about a page that the user left.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu" }, announced, "Expected the move to be announced and nothing else.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu", "Login" }, Paths(host), "Expected the page that was left not to be recorded.");
+        Assert.AreEqual(0, host.Root.Journal.CurrentIndex, "Expected the position to be where the move went.");
+    }
+
+    [TestMethod]
+    [DataRow("Building", DisplayName = "the view of the page with the region")]
+    [DataRow("Menu", DisplayName = "the view of the page in the region")]
+    public async Task Going_back_while_the_view_of_a_page_loads_must_give_that_navigation_up(string held)
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        await host.Root.NavigateRouteAsync(this, "Login");
+        var load = new TaskCompletionSource();
+        var isHeld = 1;
+        // Only the view of the navigation that is left is held: the page that the user goes back to loads at once
+        host.Plan.Loading = segment => segment.Name == held && Interlocked.Exchange(ref isHeld, 0) == 1 ? load.Task : null;
+        var pending = host.Root.NavigateRouteAsync(this, "Building/b2/Menu").AsTask();
+
+        var back = await host.Root.GoBackAsync(this);
+        var response = await pending.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken);
+
+        Assert.IsTrue(back.Success, "Expected the previous page to be shown.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation whose view the user did not wait for to be given up.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page that the user went back to.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu", "Login" }, Paths(host), "Expected the page that was left not to be recorded.");
+    }
+    [TestMethod]
+    public async Task A_region_that_waits_to_be_emptied_must_keep_the_page_of_a_later_move()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var layout = (FakeNavigator)host.Root.ChildNavigator!;
+        host.Root.Journal.Record(host.Root.Journal.Current!.Route.Take(2), HistoryMode.Replace);
+        await layout.NavigateRouteAsync(this, "Assets");
+        await layout.NavigateRouteAsync(this, "Menu");
+        await layout.GoBackAsync(this);
+        var queue = new TaskCompletionSource();
+        host.Services.GetRequiredService<ImmediateDispatcher>().HoldNextAction = queue.Task;
+        var back = layout.GoBackAsync(this).AsTask();
+
+        var forward = await layout.GoForwardAsync(this);
+        queue.SetResult();
+        var response = await back;
+
+        Assert.IsTrue(forward.Success, "Expected the later move to show its page.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the earlier move to be given up.");
+        Assert.AreEqual(0, layout.ClearCount, "Expected the region not to be emptied after the later move.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page of the later move.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.Journal.Current!.Path, "Expected the entry of the page that is shown.");
+    }
+
+    [TestMethod]
+    public async Task A_move_that_a_later_move_superseded_must_not_move_the_position()
+    {
+        var (host, slow) = CreateHost();
+        using var _ = host;
+        // An entry whose building is not loaded yet, so that going back to it takes time
+        host.Root.Journal.Record(host.Root.ParseRoute("Building/b2/Menu"), HistoryMode.Push);
+        await host.Root.NavigateRouteAsync(this, "Login");
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        await host.Root.GoBackAsync(this);
+        var back = host.Root.GoBackAsync(this).AsTask();
+
+        var forward = await host.Root.GoForwardAsync(this);
+        slow.SetResult(new Building("b2", "Hall"));
+        var response = await back;
+
+        Assert.IsTrue(forward.Success, "Expected the later move to show its page.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the earlier move to be given up.");
+        Assert.AreEqual(2, host.Root.Journal.CurrentIndex, "Expected the position of the later move.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page of the later move.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_while_the_rules_refuse_the_route_must_give_the_navigation_up()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var isHeld = false;
+        using var host = TestRoutes.CreateHost(
+            new BuildingServer(),
+            services => services
+                .RemoveAll<IAuthorizationService>()
+                .AddSingleton<IAuthorizationService>(new GatedAuthorizationService(route => isHeld && route.ToPath() == "Building/b1" ? rules.Task : null)));
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Login");
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        isHeld = true;
+        var pending = host.Root.NavigateToAsync(this, host.Root.ActualRoute.Take(2)).AsTask();
+
+        await host.Root.GoBackAsync(this);
+        rules.SetResult(false);
+        var response = await pending;
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected no refusal of a route that the user left.");
+    }
+}

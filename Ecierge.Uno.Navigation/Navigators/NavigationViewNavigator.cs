@@ -3,7 +3,6 @@ namespace Ecierge.Uno.Navigation.Navigators;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
 using System.Threading.Tasks;
 
 using Ecierge.Uno.Navigation;
@@ -14,16 +13,19 @@ using Microsoft.UI.Dispatching;
 
 using RouteProperties = Ecierge.Uno.Navigation.Route;
 
+/// <summary>
+/// Selects the item of a <see cref="NavigationView"/> whose route segment name is the name of the segment.
+/// </summary>
 public class ByNameNavigationViewItemSelector : ItemSelector<NavigationView>
 {
-    public override NavigationResult SelectItem(NavigationRequest request)
+    /// <inheritdoc/>
+    public override NavigationResult SelectItem(NavigationView target, Navigator navigator, NavigationRequest request)
     {
         // TODO: Make lazy
         List<NavigationViewItem> allContainers = new();
         void AddItems(object item)
         {
-            var container = (NavigationViewItem)Target.ContainerFromMenuItem(item);
-            if (container is null) return;
+            if (target.ContainerFromMenuItem(item) is not NavigationViewItem container) return;
             allContainers.Add(container);
             foreach (var childItem in container.MenuItems)
             {
@@ -31,103 +33,223 @@ public class ByNameNavigationViewItemSelector : ItemSelector<NavigationView>
             }
         }
 
-        foreach (object menuItem in Target.MenuItems)
+        foreach (object menuItem in target.MenuItems)
         {
             AddItems(menuItem);
         }
-        foreach (object footerMenuItem in Target.FooterMenuItems)
+        foreach (object footerMenuItem in target.FooterMenuItems)
         {
             AddItems(footerMenuItem);
         }
 
-        //var menuItemContainers = Target.MenuItems.Select(i => (NavigationViewItem)Target.ContainerFromMenuItem(i));
-        //var footerItemsContainers = Target.FooterMenuItems.Select(i => (NavigationViewItem)Target.ContainerFromMenuItem(i));
-        //var allContainers = menuItemContainers.Concat(footerItemsContainers);
         NameSegment segment = request.NameSegment;
         var segmentName = segment.Name;
         var containerToSelect = allContainers.FirstOrDefault(c => RouteProperties.GetSegmentName(c) == segmentName);
         if (containerToSelect != default)
         {
-            var itemToSelect = Target.MenuItemFromContainer(containerToSelect);
-            Target.SelectedItem = itemToSelect;
+            var itemToSelect = target.MenuItemFromContainer(containerToSelect);
+            target.SelectedItem = itemToSelect;
             return new NavigationResult(request);
         }
         else
         {
-            Target.SelectedItem = null;
-            Logger.LogWarning("No NavigationViewItem item found with name or text '{segmentName}'", segmentName);
+            target.SelectedItem = null;
+            GetLogger(navigator).LogWarning("No NavigationViewItem item found with name or text '{segmentName}'", segmentName);
             return new NavigationResult($"No NavigationViewItem item found with name or text '{segmentName}'");
         }
     }
 }
 
+/// <summary>
+/// Navigates to the segment of the item that the user selects in a <see cref="NavigationView"/>, and selects the
+/// item of the segment that is navigated to.
+/// </summary>
 public class NavigationViewNavigator : SelectorNavigator<NavigationView>
 {
+    /// <summary>
+    /// Name of the segment that was navigated to.
+    /// </summary>
     protected string navigatedName = string.Empty;
+
+    /// <summary>
+    /// Item that was navigated to. Used to prevent navigation on an item that is already selected.
+    /// </summary>
     protected object? navigatedItem = null;
 
+    /// <inheritdoc/>
     protected override string SelectedName => navigatedName;
 
-    private ItemSelector<NavigationView> itemSelector;
+    private readonly ItemSelector<NavigationView> itemSelector;
 
+    /// <summary>
+    /// Set while a navigation selects the item of its segment, which the view announces like a selection of the user.
+    /// </summary>
+    private bool isSelecting;
+
+    /// <summary>
+    /// Creates a navigator.
+    /// </summary>
+    /// <param name="serviceProvider">The services of the scope of the region.</param>
     public NavigationViewNavigator(IServiceProvider serviceProvider) : base(serviceProvider)
     {
         Type itemSelectorType = NavigationRegion.GetItemSelectorType(Target) ?? typeof(ByNameNavigationViewItemSelector);
         itemSelector = (ItemSelector<NavigationView>)ServiceProvider.GetRequiredService(itemSelectorType);
-        itemSelector.Navigator = this;
-        Target.SelectionChanged += async (s, e) =>
-        {
-            var selectedItem = Target.SelectedItem;
-            if (selectedItem == navigatedItem) return;
-            navigatedItem = selectedItem;
-            var selectedContainer = (NavigationViewItem)Target.ContainerFromMenuItem(selectedItem);
-            var segmentName = RouteProperties.GetSegmentName(selectedContainer);
-            if (segmentName is null) return;
-
-            var segment = Region.Segment.Nested.FirstOrDefault(s => s.Name == segmentName);
-            if (segment is null)
-            {
-                Logger.LogWarning($"No segment found with name '{segmentName}'");
-                return;
-            }
-            navigatedName = segmentName;
-            navigatedItem = selectedItem;
-
-            var request = new NameSegmentNavigationRequest(s, segment, segment.BuildDefaultRoute(serviceProvider));
-            await NavigateAsync(request);
-        };
+        AttachBackButton();
+        Target.SelectionChanged += async (s, e) => await HandleEventAsync(nameof(Target.SelectionChanged), () => OpenSelectedItemAsync(s));
     }
 
+    /// <summary>
+    /// Navigates to the segment of the item that the user selected.
+    /// </summary>
+    private async Task OpenSelectedItemAsync(NavigationView sender)
+    {
+        // A selection that a navigation makes is shown by that navigation, so it must not start another one
+        if (isSelecting) return;
+
+        var selectedItem = Target.SelectedItem;
+        if (selectedItem is null || selectedItem == navigatedItem) return;
+        if (Target.ContainerFromMenuItem(selectedItem) is not NavigationViewItem selectedContainer) return;
+        var segmentName = RouteProperties.GetSegmentName(selectedContainer);
+        if (segmentName is null) return;
+
+        var segment = Region.Segment.Nested.FirstOrDefault(s => s.Name == segmentName);
+        if (segment is null)
+        {
+            Logger.LogWarning("No segment found with name '{SegmentName}'", segmentName);
+            return;
+        }
+
+        // The selection is announced and recorded like any other navigation
+        await this.NavigateSelectedAsync(sender, segment);
+    }
+
+    /// <inheritdoc/>
+    internal override bool KeepsContent(NavigationRequest request)
+     => base.KeepsContent(request) && Target.SelectedItem == navigatedItem;
+
+    /// <inheritdoc/>
     protected override NavigationResult SelectItem(NavigationRequest request)
     {
-        var result = itemSelector.SelectItem(request);
+        // The item of the segment is selected already, so the region keeps what is shown below it
+        if (KeepsContent(request)) return new NavigationResult(request, isSkipped: true);
+
+        NavigationResult result;
+        isSelecting = true;
+        try
+        {
+            result = itemSelector.SelectItem(Target, this, request);
+        }
+        finally
+        {
+            isSelecting = false;
+        }
+
         if (!result.Success) return result;
         navigatedItem = Target.SelectedItem;
         navigatedName = request.NameSegment.Name;
         return result;
     }
+
+    /// <inheritdoc/>
+    protected override bool TryClearContent()
+    {
+        if (!base.TryClearContent()) return false;
+
+        navigatedName = string.Empty;
+        navigatedItem = null;
+        Target.SelectedItem = null;
+        return true;
+    }
+
+    /// <summary>
+    /// Makes the back button of the view go back in the history of the window. It is enabled while there is a page to
+    /// go back to.
+    /// </summary>
+    private void AttachBackButton()
+    {
+        var journal = Journal;
+        var dispatcher = Dispatcher;
+        // The journal lives as long as the window, and the view only as long as its shell, so the journal must not keep it
+        var view = new WeakReference<NavigationView>(Target);
+        Target.IsBackEnabled = journal.CanGoBack;
+
+        void OnJournalChanged(object? sender, JournalChangedEventArgs e)
+        {
+            if (!view.TryGetTarget(out _))
+            {
+                journal.Changed -= OnJournalChanged;
+                return;
+            }
+
+            dispatcher.TryEnqueue(DispatcherQueuePriority.Normal, () =>
+            {
+                if (view.TryGetTarget(out var target)) target.IsBackEnabled = journal.CanGoBack;
+            });
+        }
+
+        journal.Changed += OnJournalChanged;
+        // A method and not a lambda: a lambda here would share its closure with OnJournalChanged and so let the journal
+        // keep the navigator, and with it the view
+        Target.BackRequested += OnBackRequested;
+    }
+
+    private async void OnBackRequested(NavigationView sender, NavigationViewBackRequestedEventArgs args)
+     => await HandleEventAsync(nameof(NavigationView.BackRequested), async () =>
+        {
+            if (Journal.CanGoBack) await this.GoBackAsync(sender);
+        });
 }
 
+/// <summary>
+/// Shows the view of the segment in the content of a <see cref="NavigationView"/>, and selects the item of the
+/// segment after the navigation has finished.
+/// </summary>
 public class NavigationViewContentNavigator : ContentControlNavigatorBase<NavigationView>
 {
+    /// <summary>
+    /// Name of the segment that was navigated to.
+    /// </summary>
     protected string navigatedName = string.Empty;
+
+    /// <summary>
+    /// Item that was navigated to.
+    /// </summary>
     protected object? navigatedItem = null;
 
+    /// <summary>
+    /// Gets the name of the segment that was navigated to.
+    /// </summary>
     protected string SelectedName => navigatedName;
 
-    private ItemSelector<NavigationView> itemSelector;
+    private readonly ItemSelector<NavigationView> itemSelector;
 
+    /// <summary>
+    /// Creates a navigator.
+    /// </summary>
+    /// <param name="serviceProvider">The services of the scope of the region.</param>
     public NavigationViewContentNavigator(IServiceProvider serviceProvider) : base(serviceProvider)
     {
         Type itemSelectorType = NavigationRegion.GetItemSelectorType(Target) ?? typeof(ByNameNavigationViewItemSelector);
         itemSelector = (ItemSelector<NavigationView>)ServiceProvider.GetRequiredService(itemSelectorType);
-        itemSelector.Navigator = this;
     }
 
+    /// <inheritdoc/>
+    protected override bool TryClearContent()
+    {
+        navigatedName = string.Empty;
+        navigatedItem = null;
+        Target.SelectedItem = null;
+        return base.TryClearContent();
+    }
+
+    /// <inheritdoc/>
+    internal override bool KeepsContent(NavigationRequest request) => navigatedName == request.NameSegment.Name;
+
 #pragma warning disable CS1998 // Async method lacks 'await' operators and will run synchronously
+    /// <inheritdoc/>
     protected override async ValueTask<NavigationResult> NavigateCoreAsync(NavigationRequest request)
     {
-        if (navigatedName == request.NameSegment.Name) return new NavigationResult(request, isSkipped: true);
+        if (KeepsContent(request)) return new NavigationResult(request, isSkipped: true);
 
         var result = CreateView(request);
         if (!result.Success) return result;
@@ -141,7 +263,10 @@ public class NavigationViewContentNavigator : ContentControlNavigatorBase<Naviga
         void NavigationFinished(object? sender, NavigationResponse e)
         {
             navigationStatus.NavigationFinished -= NavigationFinished;
-            itemSelector.SelectItem(request);
+
+            // Any navigation of the window can be the one that ends, also after a newer page has replaced the view or the
+            // region was emptied: the item of a page that is not shown is not selected
+            if (ReferenceEquals(Target.Content, view)) itemSelector.SelectItem(Target, this, request);
         }
         navigationStatus.NavigationFinished += NavigationFinished;
 
