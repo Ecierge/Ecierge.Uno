@@ -76,7 +76,7 @@ internal sealed class DispatcherQueueNavigationDispatcher : INavigationDispatche
     /// <summary>
     /// Creates the dispatcher of a queue.
     /// </summary>
-    /// <param name="queue">The queue of the thread of the window.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="queue"/> is <see langword="null"/>.</exception>
     public DispatcherQueueNavigationDispatcher(DispatcherQueue queue)
      => this.queue = queue ?? throw new ArgumentNullException(nameof(queue));
 
