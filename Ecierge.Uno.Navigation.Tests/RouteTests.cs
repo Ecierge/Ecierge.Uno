@@ -15,6 +15,8 @@ public class RouteTests
     private static readonly DataSegment BuildingData = new("BuildingInfo", null, true, Menu, Details);
     private static readonly NameSegment Building = new("Building", null, BuildingData);
     private static readonly NameSegment Login = new("Login");
+    private static readonly NameSegment Profile = new("Profile");
+    private static readonly NameSegment Shell = new("Shell", nested: [Building, Profile]);
 
     private static Routing.Route BuildingRoute(string id = "3f2a", Task? entity = null)
      => Routing.Route.Empty.Add(BuildingData, id, entity);
@@ -155,6 +157,112 @@ public class RouteTests
         Assert.AreEqual("Building/3f2a", route.WithoutDialog().ToPath(), "Expected the page route without the dialog.");
         var page = BuildingRoute();
         Assert.AreSame(page, page.WithoutDialog(), "Expected a route without a dialog to stay as it is.");
+    }
+
+    [TestMethod]
+    public void A_route_that_is_made_from_another_one_must_keep_what_the_caller_gave()
+    {
+        var route = BuildingRoute().WithGiven(NavigationData.Empty.Add("Floor", 2));
+        var page = route.Add(Details).Add(Floors);
+
+        Routing.Route[] made =
+        [
+            page,
+            Routing.Route.Empty.WithGiven(route.Given).Add(BuildingData, "1b2c"),
+            route.Join(Routing.Route.Empty.Add(Details)),
+            page.ReplaceLast(Info),
+            Routing.Route.Empty.Add(Login).WithGiven(route.Given).ReplaceLast(BuildingData, "1b2c", null),
+            page.Take(2),
+            page.TrimHead(page.Segments[2])
+        ];
+
+        Assert.IsEmpty(made.Where(other => !other.Given.ContainsKey("Floor")).Select(other => other.ToString()), "Expected every route to keep what was given.");
+    }
+
+    [TestMethod]
+    public void Join_must_keep_what_the_caller_gave_for_both_routes()
+    {
+        var first = BuildingRoute().WithGiven(NavigationData.Empty.Add("Floor", 2).Add("Room", 3));
+        var second = Routing.Route.Empty.Add(Details).WithGiven(NavigationData.Empty.Add("Room", 4));
+
+        var joined = first.Join(second);
+
+        Assert.AreSequenceEqual(new object?[] { 2, 4 }, [joined.Given.GetValueOrDefault("Floor"), joined.Given.GetValueOrDefault("Room")], "Expected what was given for both, and for the appended route over the first one.");
+    }
+
+    [TestMethod]
+    public void Joining_a_tail_that_writes_a_value_must_drop_the_value_given_to_the_prefix()
+    {
+        var prefix = Routing.Route.Empty.Add(Shell).WithGiven(NavigationData.Empty.Add("BuildingInfo", "b1").Add("Floor", 2));
+
+        var joined = prefix.Join(BuildingRoute("b2"));
+
+        Assert.IsFalse(joined.Given.ContainsKey("BuildingInfo"), "Expected the value that the appended steps write to win over the one that was given to the prefix.");
+        Assert.AreEqual(2, joined.Given["Floor"], "Expected what the appended steps do not write to stay given.");
+    }
+
+    [TestMethod]
+    public void Joining_a_tail_that_only_adds_a_page_must_keep_the_value_given_to_the_prefix()
+    {
+        var prefix = Routing.Route.Empty.Add(Shell).WithGiven(NavigationData.Empty.Add("BuildingInfo", "b1"));
+
+        var joined = prefix.Join(Routing.Route.Empty.Add(Profile));
+
+        Assert.AreEqual("b1", joined.Given["BuildingInfo"], "Expected a page without a value of its own to leave what was given.");
+    }
+
+    [TestMethod]
+    public void Adding_a_value_must_drop_the_value_given_under_its_name()
+    {
+        var route = Routing.Route.Empty.Add(Shell).WithGiven(NavigationData.Empty.Add("BuildingInfo", "b1").Add("Floor", 2));
+
+        var added = route.Add(BuildingData, "b2");
+
+        Assert.IsFalse(added.Given.ContainsKey("BuildingInfo"), "Expected the value that the new step writes to win over the one that was given.");
+        Assert.AreEqual(2, added.Given["Floor"], "Expected what the new step does not write to stay given.");
+    }
+
+    [TestMethod]
+    public void Adding_a_value_with_data_must_replace_the_value_given_under_the_name_of_that_data()
+    {
+        var route = Routing.Route.Empty.Add(Shell).WithGiven(NavigationData.Empty.Add("BuildingInfo", "b1").Add("Floor", 2));
+
+        var added = route.Add(BuildingData, "b2", null, NavigationData.Empty.Add("Floor", 3));
+
+        Assert.AreEqual(3, added.Given["Floor"], "Expected the data that the caller gives the step to win over what was given before.");
+        Assert.IsFalse(added.Given.ContainsKey("BuildingInfo"), "Expected the value that the new step writes to win over the one that was given.");
+    }
+
+    [TestMethod]
+    public void Adding_a_page_with_data_must_replace_the_value_given_under_the_name_of_that_data()
+    {
+        var route = Routing.Route.Empty.Add(Shell).WithGiven(NavigationData.Empty.Add("BuildingInfo", "b1"));
+
+        var added = route.Add(Profile, NavigationData.Empty.Add("BuildingInfo", "b2"));
+
+        Assert.AreEqual("b2", added.Given["BuildingInfo"], "Expected the data that the caller gives the page to win over what was given before.");
+    }
+    [TestMethod]
+    public void Replacing_the_last_step_with_a_value_must_drop_the_value_given_under_its_name()
+    {
+        var route = Routing.Route.Empty.Add(Login).WithGiven(NavigationData.Empty.Add("BuildingInfo", "b1").Add("Floor", 2));
+
+        var replaced = route.ReplaceLast(BuildingData, "b2", null);
+
+        Assert.IsFalse(replaced.Given.ContainsKey("BuildingInfo"), "Expected the value that the new step writes to win over the one that was given.");
+        Assert.AreEqual(2, replaced.Given["Floor"], "Expected what the new step does not write to stay given.");
+    }
+
+    [TestMethod]
+    public void Adding_or_replacing_with_a_page_must_keep_the_value_given_under_any_name()
+    {
+        var route = Routing.Route.Empty.Add(Shell).WithGiven(NavigationData.Empty.Add("BuildingInfo", "b1"));
+
+        var added = route.Add(Profile);
+        var replaced = route.ReplaceLast(Building);
+
+        Assert.AreEqual("b1", added.Given["BuildingInfo"], "Expected a page without a value of its own to leave what was given when it is added.");
+        Assert.AreEqual("b1", replaced.Given["BuildingInfo"], "Expected a page without a value of its own to leave what was given when it replaces a step.");
     }
 
     [TestMethod]

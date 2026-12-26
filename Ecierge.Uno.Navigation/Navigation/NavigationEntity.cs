@@ -3,6 +3,7 @@ namespace Ecierge.Uno.Navigation;
 using System;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 
 /// <summary>
@@ -77,14 +78,41 @@ public interface INavigationEntity
 }
 
 /// <summary>
+/// A handle that remembers the data of the route that it loads its entity with.
+/// </summary>
+internal interface IRouteBoundEntity
+{
+    INavigationData? Context { get; }
+
+    /// <summary>
+    /// Tells whether the handle was made with the task or started it, also when a later attempt has replaced it.
+    /// </summary>
+    /// <param name="task">The task.</param>
+    bool IsAttempt(Task task);
+}
+
+/// <summary>
 /// The handle of the entity that a data segment of a route stands for.
 /// </summary>
 /// <typeparam name="TEntity">The type of the entity.</typeparam>
-public sealed class NavigationEntity<TEntity> : INavigationEntity
+public sealed class NavigationEntity<TEntity> : INavigationEntity, IRouteBoundEntity
 {
     private readonly Func<string, Task<TEntity>> loader;
     private readonly object gate = new();
+
+    // The attempts of the handle. A route step keeps the one that loaded its entity, and weak keys do not keep the
+    // ones that a reload has replaced
+    private readonly ConditionalWeakTable<Task, object?> attempts = new();
     private Task<TEntity>? task;
+
+    /// <summary>
+    /// Set by the data map that gives the loader the data of the route.
+    /// </summary>
+    internal INavigationData? Context { get; init; }
+
+    INavigationData? IRouteBoundEntity.Context => Context;
+
+    bool IRouteBoundEntity.IsAttempt(Task task) => attempts.TryGetValue(task, out _);
 
     /// <summary>
     /// Creates a handle of an entity that is not loaded yet.
@@ -107,6 +135,7 @@ public sealed class NavigationEntity<TEntity> : INavigationEntity
         : this(primitive, loader)
     {
         task = Task.FromResult(entity);
+        attempts.Add(task, null);
     }
 
     /// <summary>
@@ -119,6 +148,7 @@ public sealed class NavigationEntity<TEntity> : INavigationEntity
         : this(primitive, loader)
     {
         this.task = task ?? throw new ArgumentNullException(nameof(task));
+        attempts.Add(task, null);
     }
 
     /// <inheritdoc/>
@@ -276,15 +306,20 @@ public sealed class NavigationEntity<TEntity> : INavigationEntity
 
     private Task<TEntity> StartLoad()
     {
+        Task<TEntity> attempt;
         try
         {
-            return loader(Primitive);
+            attempt = loader(Primitive);
         }
         catch (Exception ex)
         {
             // A loader that fails before it returns a task fails the attempt like one that fails later
-            return Task.FromException<TEntity>(ex);
+            attempt = Task.FromException<TEntity>(ex);
         }
+
+        // A loader can give the same task again
+        attempts.AddOrUpdate(attempt, null);
+        return attempt;
     }
 
     /// <inheritdoc/>
