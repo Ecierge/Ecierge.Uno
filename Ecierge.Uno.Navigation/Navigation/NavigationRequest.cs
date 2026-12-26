@@ -14,6 +14,17 @@ public abstract partial record NavigationRequest(object Sender, Routing.Route Ro
     internal CancellationToken Superseded { get; init; }
 
     /// <summary>
+    /// Gets what tells whether the navigation that the request is a step of has left what the step goes on from, for
+    /// example because another page has replaced it. The default is that it has not.
+    /// </summary>
+    internal Func<bool>? IsLeft { get; init; }
+
+    /// <summary>
+    /// Gets a value that tells whether nobody waits for the page of the request any more, so that it is not created.
+    /// </summary>
+    internal bool IsGivenUp => Superseded.IsCancellationRequested || IsLeft?.Invoke() == true;
+
+    /// <summary>
     /// Gets the named segment that the request navigates to. For a data segment it is the segment that owns the data.
     /// </summary>
     public abstract NameSegment NameSegment { get; }
@@ -22,6 +33,12 @@ public abstract partial record NavigationRequest(object Sender, Routing.Route Ro
     /// Gets the segment that the request navigates to.
     /// </summary>
     public abstract RouteSegment RouteSegment { get; }
+
+    /// <summary>
+    /// Gets the step of the route after the segment of the request, or <see langword="null"/> if the route ends with the
+    /// segment.
+    /// </summary>
+    internal Routing.RouteSegmentInstance? NextStep => Route.Segments.SkipWhile(step => step.Segment != RouteSegment).ElementAtOrDefault(1);
 
     /// <summary>
     /// Gets the view map of the segment, or <see langword="null"/> if the segment has no view.
@@ -56,7 +73,7 @@ public record PrimitiveDataSegmentNavigationRequest(
     public TaskDataSegmentNavigationRequest WithDataEntity(Task routeDataTask, INavigationData navigationData)
     {
         var route = Route with { Data = navigationData };
-        return new TaskDataSegmentNavigationRequest(Sender, Segment, RouteDataPrimitive, routeDataTask, route) { Superseded = Superseded };
+        return new TaskDataSegmentNavigationRequest(Sender, Segment, RouteDataPrimitive, routeDataTask, route) { Superseded = Superseded, IsLeft = IsLeft };
     }
 }
 
@@ -77,7 +94,17 @@ public record TaskDataSegmentNavigationRequest(
 [DebuggerDisplay("!{Segment.Name}")]
 public record DialogSegmentNavigationRequest : NavigationRequest
 {
-    internal bool Handle { get; set; } = false;
+    /// <summary>
+    /// Gets a value that tells whether the navigator of the dialog itself gets the request, and not the one that the dialog
+    /// is requested through.
+    /// </summary>
+    internal bool Handle { get; init; }
+
+    /// <summary>
+    /// Gets what gives the route of the request with the data that the dialog gets over a page, from the route of the page.
+    /// The page under the dialog can change until the dialog is opened. The default is the route as it is.
+    /// </summary>
+    internal Func<Routing.Route, Routing.Route>? OpenedOver { get; init; }
 
     /// <summary>
     /// Gets the step of the data of the dialog, or <see langword="null"/> if the dialog has none.

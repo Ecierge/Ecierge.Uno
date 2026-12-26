@@ -439,6 +439,58 @@ public sealed class NavigationRegionTests
         Assert.AreSame(shown.Data["Item"], restored.Data["Item"], "Expected the handle of the entity that the page shows.");
     }
 
+    [TestMethod]
+    public async Task An_item_that_is_hidden_while_its_selector_bar_is_loaded_again_must_keep_its_value()
+    {
+        using var services = CreateCatalogServices();
+        var tree = await CreateTreeAsync(services, services.GetRequiredService<IRouteRegistry>().RootSegment);
+        var details = new SelectorBarItem { Text = "Details" };
+        var about = new SelectorBarItem { Text = "About" };
+        var bar = new SelectorBar { Items = { details, about } };
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(bar, "Catalog");
+        await ShowInHostAsync(tree, bar);
+        var opened = await NavigatorOf(bar).NavigateRouteAsync(this, "Details/42");
+        var shown = tree.RootRegion.Navigator.ActualRoute;
+        await CountNavigationsAsync(tree, () => bar.SelectedItem = about);
+        await RemoveFromHostAsync(tree, bar);
+        await ShowInHostAsync(tree, bar);
+        await UIHelper.WaitForIdle();
+        var loaded = tree.RootRegion.Navigator.ActualRoute;
+
+        await CountNavigationsAsync(tree, () => bar.SelectedItem = details);
+
+        var restored = tree.RootRegion.Navigator.ActualRoute;
+        Assert.IsTrue(opened.Success, "Expected the item to open for its value.");
+        Assert.AreEqual("About", loaded.ToPath(), "Expected the item that the bar still shows.");
+        Assert.AreEqual("Details/42", restored.ToPath(), "Expected the hidden item to keep the value that it was opened for.");
+        Assert.AreSame(shown.Data["Item"], restored.Data["Item"], "Expected the handle of the entity that the page shows.");
+    }
+
+    // On some platforms a view loses its selection when it is unloaded, and then the user selects the item again
+    [TestMethod]
+    public async Task An_item_of_a_navigation_view_that_is_loaded_again_must_keep_its_value()
+    {
+        using var services = CreateCatalogServices();
+        var tree = await CreateTreeAsync(services, services.GetRequiredService<IRouteRegistry>().RootSegment);
+        var details = new NavigationViewItem { Content = "Details" };
+        global::Ecierge.Uno.Navigation.Route.SetSegmentName(details, "Details");
+        var view = new NavigationView { PaneDisplayMode = NavigationViewPaneDisplayMode.Top, MenuItems = { details } };
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetAttachForSegmentName(view, "Catalog");
+        await ShowInHostAsync(tree, view);
+        var opened = await NavigatorOf(view).NavigateRouteAsync(this, "Details/42");
+        var shown = tree.RootRegion.Navigator.ActualRoute;
+        await RemoveFromHostAsync(tree, view);
+        await ShowInHostAsync(tree, view);
+        await UIHelper.WaitForIdle();
+
+        await CountNavigationsAsync(tree, () => view.SelectedItem = details);
+
+        var restored = tree.RootRegion.Navigator.ActualRoute;
+        Assert.IsTrue(opened.Success, "Expected the item to open for its value.");
+        Assert.AreEqual("Details/42", restored.ToPath(), "Expected the item to keep the value that it was opened for.");
+        Assert.AreSame(shown.Data["Item"], restored.Data["Item"], "Expected the handle of the entity that the page shows.");
+    }
+
     // A view loses its selection on some platforms when it is unloaded, so the test detaches its region itself
     [TestMethod]
     public async Task A_page_after_the_value_of_an_item_must_be_reported_when_the_regions_are_attached_again()
@@ -537,6 +589,60 @@ public sealed class NavigationRegionTests
 
         Assert.AreEqual(1, started, "Expected one navigation for one selection.");
         Assert.AreEqual("Details/42/History", tree.RootRegion.Navigator.ActualRoute.ToPath(), "Expected the page of the item that the bar names by its text.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_that_the_handler_of_a_selection_in_a_view_starts_must_show_its_item()
+    {
+        var tree = await CreateTreeAsync();
+        var first = new NavigationViewItem { Content = "Tab1" };
+        var second = new NavigationViewItem { Content = "Tab2" };
+        global::Ecierge.Uno.Navigation.Route.SetSegmentName(first, "Tab1");
+        global::Ecierge.Uno.Navigation.Route.SetSegmentName(second, "Tab2");
+        var view = new NavigationView { PaneDisplayMode = NavigationViewPaneDisplayMode.Top, MenuItems = { first, second } };
+        await ShowInHostAsync(tree, view);
+        view.AttachRegion(MainSegment);
+        await UIHelper.WaitForIdle();
+        var navigator = RegionOf(view)!.Navigator;
+        Task<NavigationResponse>? redirecting = null;
+        view.SelectionChanged += (_, args) =>
+        {
+            if (args.SelectedItem == first) redirecting = navigator.NavigateRouteAsync(view, "Tab2").AsTask();
+        };
+
+        await navigator.NavigateRouteAsync(view, "Tab1");
+        var redirected = await redirecting!;
+        await UIHelper.WaitForIdle();
+
+        Assert.IsTrue(redirected.Success, "Expected the item that the handler went to.");
+        Assert.AreSame(second, view.SelectedItem, "Expected the view to show that item.");
+        Assert.AreEqual("Tab2", tree.RootRegion.Navigator.ActualRoute.ToPath(), "Expected the route of the item that the view shows.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_that_the_handler_of_a_selection_in_a_selector_bar_starts_must_show_its_item()
+    {
+        var tree = await CreateTreeAsync();
+        var first = new SelectorBarItem { Text = "Tab1" };
+        var second = new SelectorBarItem { Text = "Tab2" };
+        var bar = new SelectorBar { Items = { first, second } };
+        await ShowInHostAsync(tree, bar);
+        bar.AttachRegion(MainSegment);
+        await UIHelper.WaitForIdle();
+        var navigator = RegionOf(bar)!.Navigator;
+        Task<NavigationResponse>? redirecting = null;
+        bar.SelectionChanged += (sender, _) =>
+        {
+            if (sender.SelectedItem == first) redirecting = navigator.NavigateRouteAsync(bar, "Tab2").AsTask();
+        };
+
+        await navigator.NavigateRouteAsync(bar, "Tab1");
+        var redirected = await redirecting!;
+        await UIHelper.WaitForIdle();
+
+        Assert.IsTrue(redirected.Success, "Expected the item that the handler went to.");
+        Assert.AreSame(second, bar.SelectedItem, "Expected the bar to show that item.");
+        Assert.AreEqual("Tab2", tree.RootRegion.Navigator.ActualRoute.ToPath(), "Expected the route of the item that the bar shows.");
     }
 
     /// <summary>
@@ -673,7 +779,7 @@ public sealed class NavigationRegionTests
 
     /// <summary>
     /// Creates the services of an application with the page Catalog, which has the page Details of an item with the pages
-    /// Info and History.
+    /// Info and History, and the page About.
     /// </summary>
     private static ServiceProvider CreateCatalogServices()
     {
@@ -686,7 +792,8 @@ public sealed class NavigationRegionTests
             data.Register<EntityNavigationDataMap>();
             routes.Register((_, d) => [
                 new NameSegment("Catalog", nested: [
-                    new NameSegment("Details", null, new DataSegment("Item", d[typeof(Entity)], true, new NameSegment("Info"), new NameSegment("History")))
+                    new NameSegment("Details", null, new DataSegment("Item", d[typeof(Entity)], true, new NameSegment("Info"), new NameSegment("History"))),
+                    new NameSegment("About")
                 ])
             ]);
         });

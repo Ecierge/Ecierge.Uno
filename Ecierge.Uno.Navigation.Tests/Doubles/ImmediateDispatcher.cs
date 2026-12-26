@@ -37,12 +37,18 @@ internal sealed class ImmediateDispatcher : INavigationDispatcher
 
     /// <summary>
     /// Gets or sets a task that the next action waits for, like work that waits in the queue of the thread of the user
-    /// interface. An asynchronous function with a result waits only when it comes from another thread, as one from the
-    /// thread of the dispatcher runs at once.
+    /// interface. An asynchronous function waits only when it comes from another thread, as one from the thread of the
+    /// dispatcher runs at once.
     /// </summary>
     public Task? HoldNextAction { get; set; }
 
-    public ValueTask EnqueueAsync(Action action, DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
+    /// <summary>
+    /// Gets or sets what the thread of the user interface does right after the next function with a result that another
+    /// thread gives it, before that thread goes on.
+    /// </summary>
+    public Func<Task>? AfterNextFunction { get; set; }
+
+    public ValueTask EnqueueAsync(Action action,DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
     {
         if (HoldNextAction is { } hold)
         {
@@ -62,6 +68,7 @@ internal sealed class ImmediateDispatcher : INavigationDispatcher
 
     public ValueTask<T> EnqueueAsync<T>(Func<T> function, DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
     {
+        if (!HasThreadAccess && AfterNextFunction is not null) return RunOnThread(() => new ValueTask<T>(function()));
         if (HoldNextAction is not { } hold) return ValueTask.FromResult(function());
 
         HoldNextAction = null;
@@ -77,8 +84,17 @@ internal sealed class ImmediateDispatcher : INavigationDispatcher
     public ValueTask EnqueueAsync(Func<ValueTask> function, DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
      => HasThreadAccess ? function() : RunOnThread(function);
 
+    private async Task WaitForHoldAsync()
+    {
+        if (HoldNextAction is not { } hold) return;
+
+        HoldNextAction = null;
+        await hold;
+    }
+
     private async ValueTask RunOnThread(Func<ValueTask> function)
     {
+        await WaitForHoldAsync();
         HasThreadAccess = true;
         try
         {
@@ -95,16 +111,16 @@ internal sealed class ImmediateDispatcher : INavigationDispatcher
 
     private async ValueTask<T> RunOnThread<T>(Func<ValueTask<T>> function)
     {
-        if (HoldNextAction is { } hold)
-        {
-            HoldNextAction = null;
-            await hold;
-        }
-
+        // Taken before the function runs, so that one that the function sets is for the next one
+        var after = AfterNextFunction;
+        AfterNextFunction = null;
+        await WaitForHoldAsync();
         HasThreadAccess = true;
         try
         {
-            return await function();
+            var result = await function();
+            if (after is not null) await after();
+            return result;
         }
         finally
         {

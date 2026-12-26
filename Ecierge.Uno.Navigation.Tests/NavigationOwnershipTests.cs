@@ -96,6 +96,29 @@ public class NavigationOwnershipTests
     }
 
     [TestMethod]
+    [DataRow("Building/b2/Menu", DisplayName = "the page is shown for another building")]
+    [DataRow("Login", DisplayName = "another page is shown")]
+    public async Task A_route_whose_page_is_replaced_while_it_waits_for_an_entity_must_not_hold_the_newer_page_back(string newer)
+    {
+        var stalled = new TaskCompletionSource<Building>();
+        using var host = TestRoutes.CreateHost(new BuildingServer { Answer = id => id == "b1" ? stalled.Task : Task.FromResult(new Building(id, "Hall")) });
+        await host.Root.NavigateRouteAsync(this, "Building/b3/Menu");
+        var announced = new List<string>();
+        host.Services.GetRequiredService<IRouteNotifier>().RouteChanged += (_, _) => announced.Add(host.Root.ActualRoute.ToPath());
+        var pending = host.Root.NavigateRouteAsync(this, "Building/b1/Menu").AsTask();
+
+        var shown = await host.Root.NavigateRouteAsync(this, newer);
+        var response = await pending.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken);
+
+        Assert.IsTrue(shown.Success, "Expected the newer page to be shown.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the route whose page is gone to be given up without waiting for its entity.");
+        Assert.AreEqual(newer, host.Root.ActualRoute.ToPath(), "Expected the newer page to stay as it is.");
+        Assert.AreSequenceEqual(new[] { "Building/b3/Menu", newer }, Paths(host), "Expected the newer page to be recorded.");
+        Assert.AreSequenceEqual(new[] { newer }, announced, "Expected the newer page to be announced once.");
+        Assert.IsTrue(host.Root.Journal.CanGoBack, "Expected the user to be able to go back to the page before.");
+    }
+
+    [TestMethod]
     public async Task A_dialog_must_not_open_when_the_region_below_it_shows_another_page_while_its_rules_are_asked()
     {
         const string Target = "Building/b1/Menu/!AddAsset";
@@ -544,7 +567,7 @@ public class NavigationOwnershipTests
     [TestMethod]
     public async Task A_page_without_a_region_must_not_be_replaced_by_the_page_below_it()
     {
-        using var host = TestRoutes.CreateHost(new BuildingServer());
+        using var host = TestRoutes.CreateHost(new BuildingServer(), configureOptions: options => options with { RegionTimeout = TimeSpan.Zero });
         var childOf = host.Plan.ChildNavigatorType;
         host.Plan.ChildNavigatorType = segment => segment.Name == "Details" ? null : childOf(segment);
 

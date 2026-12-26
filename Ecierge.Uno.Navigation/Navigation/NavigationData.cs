@@ -383,6 +383,20 @@ internal static class RouteExtensions
     }
 
     /// <summary>
+    /// Gives the route of a dialog that is open, or of a page inside it, over another page than the one that the dialog was
+    /// opened over. The dialog has been created with the data of that page and keeps it, except for the names under which
+    /// the new page has values of its own.
+    /// </summary>
+    /// <param name="route">The route from the root, which goes through the dialog.</param>
+    /// <param name="page">The route from the root to the page that the dialog is over now.</param>
+    /// <returns>The route of the page followed by the steps from the dialog on.</returns>
+    internal static Routing.Route MovedOver(this Routing.Route route, Routing.Route page)
+    {
+        var steps = route.Segments[route.WithoutDialog().Segments.Length..];
+        return new(page.Segments.AddRange(steps), page.Data.Union(route.Data).SharedWith(page, steps)) { Given = route.Given };
+    }
+
+    /// <summary>
     /// Gives the data of a route as the handle of a data segment may see it: without the values of the segments that
     /// are not above it, and without a handle of its own that was made under other parents or with other values that no
     /// segment is named after, because that handle loads the entity of those.

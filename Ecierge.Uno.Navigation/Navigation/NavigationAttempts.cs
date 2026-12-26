@@ -15,14 +15,20 @@ internal sealed class NavigationAttempts
     /// A navigation that puts back what it replaced when it does not happen.
     /// </summary>
     /// <param name="number">The number of the navigation.</param>
+    /// <param name="route">The route from the root to the page of the navigation.</param>
     /// <param name="undo">Puts back what the navigator had before the navigation.</param>
     /// <param name="putBack">Puts back the entities of the scope from before the navigation.</param>
-    internal sealed class Attempt(long number, Action undo, Action putBack)
+    internal sealed class Attempt(long number, Routing.Route route, Action undo, Action putBack)
     {
         /// <summary>
         /// Gets the number of the navigation. A newer navigation has a greater one.
         /// </summary>
         public long Number { get; } = number;
+
+        /// <summary>
+        /// Gets the route from the root to the page of the navigation, which the region has once the page is shown.
+        /// </summary>
+        public Routing.Route Route { get; } = route;
 
         /// <summary>
         /// Gets or sets what puts the replaced state back, also for the older navigations that did not happen either.
@@ -40,6 +46,18 @@ internal sealed class NavigationAttempts
         /// before it is loaded never loads, so nobody may wait for it any more.
         /// </summary>
         public CancellationTokenSource Removed { get; } = new();
+
+        /// <summary>
+        /// Gets or sets the number of the page of the navigation (see <see cref="Shown"/>), or <see langword="null"/>
+        /// while it has none.
+        /// </summary>
+        public long? Page { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value that tells whether the navigation ended without creating its page. One that found the page
+        /// shown already did too, and has the number of that page.
+        /// </summary>
+        public bool IsAbandoned { get; set; }
     }
 
     /// <summary>
@@ -59,9 +77,16 @@ internal sealed class NavigationAttempts
     /// The ones that have not ended, the oldest first.
     /// </summary>
     private readonly List<Attempt> pending = new();
+    private Attempt? latest;
     private long started;
     private long succeeded;
-    private Attempt page = new(0, static () => { }, static () => { });
+
+    /// <summary>
+    /// The number of the newest navigation that has shown its page, or of the emptying of the region if that came later.
+    /// Taking a page back because its view was not loaded does not count, unlike in <see cref="succeeded"/>.
+    /// </summary>
+    private long overtaken;
+    private Attempt page = new(0, Routing.Route.Empty, static () => { }, static () => { });
     private Attempt? opening;
 
     /// <summary>
@@ -83,6 +108,11 @@ internal sealed class NavigationAttempts
     /// replaces it before its view has loaded or has timed out.
     /// </summary>
     private Action? putBackUnloaded;
+
+    /// <summary>
+    /// The numbers of the pages that were taken back because their views were not loaded.
+    /// </summary>
+    private readonly HashSet<long> takenBack = new();
 
     /// <summary>
     /// Gets the number of the page that the region records as shown. Every page has its own; a navigation that finds its
@@ -154,6 +184,68 @@ internal sealed class NavigationAttempts
     }
 
     /// <summary>
+    /// Gets the number of the newest navigation that has started. A navigation that has to wait for the thread of the user
+    /// interface reads it before the wait, and asks <see cref="IsOvertakenSince"/> after it.
+    /// </summary>
+    public long Started
+    {
+        get
+        {
+            lock (gate)
+            {
+                return started;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets the newest navigation that has started, or <see langword="null"/> if none has. A request that a page makes
+    /// while it is created reads it to know the navigation that creates the page, which is the newest one unless another
+    /// has started since.
+    /// </summary>
+    public Attempt? Latest
+    {
+        get
+        {
+            lock (gate)
+            {
+                return latest;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets the newest navigation that has not ended and may give the region another page, or <see langword="null"/> if
+    /// none is under way.
+    /// </summary>
+    public Attempt? Pending
+    {
+        get
+        {
+            lock (gate)
+            {
+                return pending.Count > 0 ? pending[^1] : null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Tells whether the region was given another page, or was emptied, after it recorded a page. Taking a page back
+    /// because its view was not loaded does not replace it: a repeat that waited for the same view has failed too. A
+    /// page that the region is given or is emptied of after that does.
+    /// </summary>
+    /// <param name="shown">The value of <see cref="Shown"/> when the page was recorded.</param>
+    /// <returns><see langword="true"/> if the page was replaced.</returns>
+    public bool IsReplaced(long shown)
+    {
+        lock (gate)
+        {
+            // Taking the page back gave the region the next number, which it has while nothing else happens to it
+            return shown != shownPage && !(takenBack.Contains(shown) && shownPage == shown + 1);
+        }
+    }
+
+    /// <summary>
     /// Asks to take back a page whose view was not loaded. Nothing is asked if another page was shown or the region was
     /// emptied since; what is due is given by <see cref="TakeWithdrawal"/>. A request that is due already is kept: a
     /// repeat of the navigation that waits for the same view asks for the same page.
@@ -202,6 +294,45 @@ internal sealed class NavigationAttempts
     }
 
     /// <summary>
+    /// Gets a value that tells whether there is a page to take back now (see <see cref="TakeWithdrawal"/>).
+    /// </summary>
+    public bool IsWithdrawalDue
+    {
+        get
+        {
+            lock (gate)
+            {
+                return pending.Count == 0 && withdrawal is not null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Leaves a page whose view was not loaded where it is, because a dialog stays over it. What the page would put back is
+    /// kept, in case the view of the page that replaces it is not loaded either.
+    /// </summary>
+    public void KeepUnloaded()
+    {
+        lock (gate)
+        {
+            withdrawal = null;
+        }
+    }
+
+    /// <summary>
+    /// Tells whether a page was taken back because its view was not loaded.
+    /// </summary>
+    /// <param name="shown">The value of <see cref="Shown"/> when the page was recorded.</param>
+    /// <returns><see langword="true"/> if the page was taken back.</returns>
+    public bool IsTakenBack(long shown)
+    {
+        lock (gate)
+        {
+            return takenBack.Contains(shown);
+        }
+    }
+
+    /// <summary>
     /// Gets what has to be taken back now. Nothing is due while a navigation that may replace the page is under way.
     /// The caller is on the thread of the user interface and takes it back at once: a navigation that shows its page
     /// later could not stop it any more. The region counts as taken over then, as by <see cref="Overtake"/>.
@@ -215,7 +346,11 @@ internal sealed class NavigationAttempts
 
             // A repeat of the navigation that still waits for the same view must not take the page back once more and
             // put back the entities that it found, which are those of the page
+            takenBack.Add(shownPage);
+            var overtakenBefore = overtaken;
             Overtake();
+            // The region is free now for a navigation that waits for the thread of the user interface
+            overtaken = overtakenBefore;
             return () =>
             {
                 // A region that cannot take the page out goes on showing it: what it recorded and the entities stay
@@ -227,35 +362,39 @@ internal sealed class NavigationAttempts
     /// <summary>
     /// Marks the start of a navigation.
     /// </summary>
+    /// <param name="route">The route from the root to the page of the navigation.</param>
     /// <param name="undo">Puts back what the navigator had before the navigation.</param>
     /// <param name="putBack">Puts back the entities of the scope from before the navigation.</param>
     /// <returns>The navigation.</returns>
-    public Attempt Begin(Action undo, Action putBack)
+    public Attempt Begin(Routing.Route route, Action undo, Action putBack)
     {
         lock (gate)
         {
-            var attempt = new Attempt(++started, undo, putBack);
+            var attempt = new Attempt(++started, route, undo, putBack);
             pending.Add(attempt);
+            latest = attempt;
             return attempt;
         }
     }
 
     /// <summary>
-    /// Marks that a navigation has put its page into the region: the ones that started before it have nothing to put back,
-    /// and nobody waits for the view of the page that was there. A page whose view has not loaded, or was not loaded in
-    /// time, is not taken back any more, but what it would put back is kept with what the new page puts back, until the
-    /// view of the new page has loaded. So is what the older navigations that have not ended would put back, which have
-    /// shown no page. A navigation that shows its page after a newer one did replaces that page, unless it was left.
+    /// Marks the end of a navigation that showed its page: the ones that started before it have nothing to put back, and
+    /// nobody waits for the view of the page that was there. It is called on the thread of the user interface right after
+    /// the page was shown, so the pages get their numbers in the order in which they are on the screen. A page whose view
+    /// has not loaded, or was not loaded in time, is not taken back any more, but what it would put back is kept with what
+    /// the new page puts back, until the view of the new page has loaded. So is what the older navigations that have not
+    /// ended would put back, which have shown no page. A navigation that shows its page after a newer one did replaces
+    /// that page, unless it was left.
     /// </summary>
     /// <param name="attempt">The navigation.</param>
-    /// <param name="isLeft">Whether the navigation was superseded.</param>
+    /// <param name="isLeft">Whether nobody waits for the page any more.</param>
     /// <param name="removesPage">
     /// Whether the page that was there is taken out, unlike the page of an item that a selector hides, which can still load.
     /// </param>
     /// <returns>
-    /// <see langword="false"/> if the region keeps the page of a newer navigation, as this one was left.
+    /// <see langword="false"/> if the region keeps the page of another navigation, as this one was left.
     /// </returns>
-    public bool Succeed(Attempt attempt, bool isLeft, bool removesPage)
+    public bool Succeed(Attempt attempt, bool isLeft, bool removesPage = true)
     {
         Attempt replaced;
         lock (gate)
@@ -264,6 +403,7 @@ internal sealed class NavigationAttempts
             if (isNewest)
             {
                 succeeded = attempt.Number;
+                overtaken = attempt.Number;
 
                 // The page that is replaced may be one whose view has not loaded yet or was not loaded in time, with or
                 // without a withdrawal asked for. If the view of the new page is not loaded either, the new navigation
@@ -277,7 +417,7 @@ internal sealed class NavigationAttempts
             pending.RemoveAll(other => other.Number <= attempt.Number);
             if (!isNewest && isLeft) return false;
 
-            shownPage++;
+            attempt.Page = ++shownPage;
             withdrawal = null;
             replaced = page;
             page = attempt;
@@ -289,15 +429,59 @@ internal sealed class NavigationAttempts
     }
 
     /// <summary>
-    /// Tells whether a newer navigation has shown its page, or the region was taken over, after the navigation started.
+    /// Gives the page that the region records as shown the next number, because a navigation that found the page shown
+    /// already has given it another value. The page of the value before is gone then, also when a later navigation gives
+    /// the page that value again.
     /// </summary>
-    /// <param name="attempt">The navigation.</param>
-    /// <returns><see langword="true"/> if the region shows what a newer navigation or a takeover put there.</returns>
-    public bool IsOvertaken(Attempt attempt)
+    public void Renew()
     {
         lock (gate)
         {
-            return succeeded > attempt.Number;
+            shownPage++;
+        }
+    }
+
+    /// <summary>
+    /// Gets the number of the page of a navigation: the one that <see cref="Succeed"/> gave the page that the navigation
+    /// showed, or for one that found its page shown already, the number of the page that the region has now.
+    /// </summary>
+    /// <param name="attempt">The navigation.</param>
+    /// <returns>The number of the page.</returns>
+    public long Record(Attempt attempt)
+    {
+        lock (gate)
+        {
+            return attempt.Page ??= shownPage;
+        }
+    }
+
+    /// <summary>
+    /// Tells whether a navigation that started later has shown its page, or the region was emptied, since the number was
+    /// read. A navigation that waited for the thread of the user interface meanwhile must not replace that.
+    /// </summary>
+    /// <param name="started">The value of <see cref="Started"/> before the wait.</param>
+    /// <returns><see langword="true"/> if the region shows what a newer navigation or the emptying put there.</returns>
+    public bool IsOvertakenSince(long started)
+    {
+        lock (gate)
+        {
+            return overtaken > started;
+        }
+    }
+
+    /// <summary>
+    /// Tells whether the region does not show the page of the navigation any more, or will not show it. Once that page
+    /// has its number, which it gets when it is shown, any other page replaces it, also one of a navigation that started
+    /// before, and so does emptying the region. Until then only a newer navigation does that has shown its page, or
+    /// emptying the region, and a page that was not created is never shown.
+    /// </summary>
+    /// <param name="attempt">The navigation.</param>
+    /// <returns><see langword="true"/> if the region has something else instead of the page of the navigation.</returns>
+    public bool IsPageLost(Attempt attempt)
+    {
+        lock (gate)
+        {
+            return attempt.Page is { } page ? page != shownPage : attempt.IsAbandoned || succeeded > attempt.Number;
         }
     }
 
@@ -313,6 +497,7 @@ internal sealed class NavigationAttempts
     {
         lock (gate)
         {
+            attempt.IsAbandoned = true;
             var index = pending.IndexOf(attempt);
             if (index < 0) return null;
 
@@ -339,12 +524,13 @@ internal sealed class NavigationAttempts
         lock (gate)
         {
             succeeded = ++started;
+            overtaken = succeeded;
             shownPage++;
             pending.Clear();
             withdrawal = null;
             putBackUnloaded = null;
             var replaced = page;
-            page = new(succeeded, static () => { }, static () => { });
+            page = new(succeeded, Routing.Route.Empty, static () => { }, static () => { });
             return replaced;
         }
     }

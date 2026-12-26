@@ -38,6 +38,19 @@ public readonly record struct NavigationResult
     internal bool IsReplaced { get; init; }
 
     /// <summary>
+    /// Gets the number of the page that the region recorded as shown (see <see cref="Navigator.ShownPage"/>), which is
+    /// the page that it already showed when the navigation was skipped, or <see langword="null"/> if it recorded none:
+    /// the navigation failed, or it was given up while its page was created and the region shows something newer.
+    /// </summary>
+    internal long? ShownPage { get; init; }
+
+    /// <summary>
+    /// Gets what is cancelled when the page of <see cref="ShownPage"/> is taken out of the region. A view that is taken out
+    /// before it is loaded never loads.
+    /// </summary>
+    internal CancellationToken PageRemoved { get; init; }
+
+    /// <summary>
     /// Gets the reasons why the navigation failed, or an empty list if it did not.
     /// </summary>
     public IReadOnlyList<string> Errors => errors ?? [];

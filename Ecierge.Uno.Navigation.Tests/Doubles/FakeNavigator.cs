@@ -49,6 +49,12 @@ internal sealed class FakeRegionPlan
     public Func<NameSegment, Task?>? Loading { get; set; }
 
     /// <summary>
+    /// Gets or sets the items of a selector whose pages need one more layout before they attach their regions. A test
+    /// attaches such a region with <see cref="FakeSelectorNavigator.AttachRegion"/>.
+    /// </summary>
+    public Func<NameSegment, bool> AttachesLate { get; set; } = _ => false;
+
+    /// <summary>
     /// Gets or sets a function that gives what a dialog shows for its request, as the view of a real dialog.
     /// </summary>
     public Func<NavigationRequest, object?>? DialogContent { get; set; }
@@ -136,16 +142,26 @@ internal class FakeNavigator : Navigator
 
         if (!lastResultWasSkipped
             && Route.LastNamedSegment?.NameSegment is { } segment
-            && Plan.ChildNavigatorType(segment) is { } navigatorType)
+            && Plan.ChildNavigatorType(segment) is not null)
         {
-            Scope.CreateScope(this, segment, navigatorType);
+            AttachRegion();
         }
+    }
+
+    /// <summary>
+    /// Attaches the region inside the page that is shown, as the page does when it is loaded.
+    /// </summary>
+    /// <returns>The navigator of the region.</returns>
+    public Navigator AttachRegion()
+    {
+        var page = Route.LastNamedSegment!.NameSegment;
+        return Scope.CreateScope(this, page, Plan.ChildNavigatorType(page)!).Region.Navigator;
     }
 }
 
 /// <summary>
-/// A navigator of a selector without a control: it keeps the name that is selected, and the pages of the items are
-/// shown in the region inside it, as in a navigation view.
+/// A navigator of a selector without a control: it keeps the name that is selected, and shows and hides the pages of
+/// the items. A page is created once, so it attaches the region inside it only when it is shown for the first time.
 /// </summary>
 internal sealed class FakeSelectorNavigator : SelectorNavigator<Microsoft.UI.Xaml.FrameworkElement>
 {
@@ -156,6 +172,11 @@ internal sealed class FakeSelectorNavigator : SelectorNavigator<Microsoft.UI.Xam
         plan = serviceProvider.GetRequiredService<FakeRegionPlan>();
         plan.Alive.Add(this);
     }
+
+    /// <summary>
+    /// The regions of the pages by the names of their items, which the controls of the pages keep alive.
+    /// </summary>
+    private readonly Dictionary<string, NavigationScope> regions = new();
 
     public string Selected { get; private set; } = string.Empty;
 
@@ -175,15 +196,59 @@ internal sealed class FakeSelectorNavigator : SelectorNavigator<Microsoft.UI.Xam
 
     /// <summary>Does what a selector does when the user selects the item of a segment.</summary>
     public ValueTask<NavigationResponse> SelectByUserAsync(string name)
-     => this.NavigateSelectedAsync(this, Region.Segment.Nested.Single(segment => segment.Name == name));
+     => this.NavigateSelectedAsync(this, Region.Segment.NestedAfterData.Single(segment => segment.Name == name));
+
+    /// <summary>
+    /// Gets or sets what runs while the item of a segment is selected, before the navigator knows the new route.
+    /// </summary>
+    public Action<NameSegment>? Selecting { get; set; }
 
     protected override NavigationResult SelectItem(NavigationRequest request)
     {
         // The item is selected already, so the region keeps what is shown below it, as the selectors of the library do
-        if (Selected == request.NameSegment.Name) return new NavigationResult(request, isSkipped: true);
+        if (KeepsContent(request)) return new NavigationResult(request, isSkipped: true);
 
-        Selected = request.NameSegment.Name;
+        // As a control, which raises no event when the item that it shows is selected again
+        if (Selected != request.NameSegment.Name)
+        {
+            Selected = request.NameSegment.Name;
+            Selecting?.Invoke(request.NameSegment);
+        }
+
         return new NavigationResult(request);
+    }
+
+    /// <summary>
+    /// Does what a selector does when its control has a selection already as the region is attached: it takes the item
+    /// as the one that it shows.
+    /// </summary>
+    /// <param name="name">The name of the segment of the item.</param>
+    public void RestoreSelection(string name)
+    {
+        if (TryRestoreShown(Region.Segment.NestedAfterData.Single(s => s.Name == name), ItemPages.GetValueOrDefault(name).Route)) Selected = name;
+    }
+
+    /// <summary>
+    /// Attaches the region inside the page of an item, as the page does when it is laid out.
+    /// </summary>
+    /// <param name="name">The name of the segment of the item.</param>
+    /// <returns>The navigator of the region.</returns>
+    public Navigator AttachRegion(string name)
+    {
+        var segment = Region.Segment.NestedAfterData.Single(s => s.Name == name);
+        var scope = Scope.CreateScope(this, segment, plan.ChildNavigatorType(segment)!);
+        regions[name] = scope;
+        return scope.Region.Navigator;
+    }
+
+    /// <summary>
+    /// Detaches the region inside the page of an item, as the page does when it is unloaded.
+    /// </summary>
+    /// <param name="name">The name of the segment of the item.</param>
+    public void DetachRegion(string name)
+    {
+        regions.Remove(name, out var scope);
+        scope!.Region.IsDetached = true;
     }
 
     protected override bool TryClearContent()
@@ -198,11 +263,21 @@ internal sealed class FakeSelectorNavigator : SelectorNavigator<Microsoft.UI.Xam
     {
         if (!Dispatcher.HasThreadAccess) throw new InvalidOperationException("The view is read off the thread of the user interface.");
 
-        if (Route.LastNamedSegment?.NameSegment is not { } segment || plan.ChildNavigatorType(segment) is not { } navigatorType) return;
+        if (Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == Selected) is { } loaded
+            && plan.Loading?.Invoke(loaded) is { } loading)
+        {
+            await loading;
+        }
 
-        var content = Scope.CreateScope(this, segment, navigatorType).Region.Navigator;
-        if (KeptPage is { } page && segment.Nested.FirstOrDefault(nested => nested.Name == page) is { } kept)
-            await content.NavigateAsync(new NameSegmentNavigationRequest(this, kept, Routing.Route.Empty.Add(kept)));
+        if (!regions.ContainsKey(Selected)
+            && Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == Selected) is { } segment
+            && plan.ChildNavigatorType(segment) is not null
+            && !plan.AttachesLate(segment))
+        {
+            var content = AttachRegion(Selected);
+            if (KeptPage is { } page && segment.Nested.FirstOrDefault(nested => nested.Name == page) is { } kept)
+                await content.NavigateAsync(new NameSegmentNavigationRequest(this, kept, Routing.Route.Empty.Add(kept)));
+        }
     }
 }
 
@@ -256,30 +331,31 @@ internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
     /// </summary>
     public bool RefusesToClose { get; set; }
 
-    public Task<bool> CloseNavigator()
+    /// <summary>
+    /// Gets or sets a task that the closing of the dialog waits for, as that of a content dialog waits for the deferral of
+    /// a handler.
+    /// </summary>
+    public Task? Closing { get; set; }
+
+    public async Task<bool> CloseNavigator()
     {
         // As a content dialog, which is hidden through its control
         if (!Dispatcher.HasThreadAccess) throw new InvalidOperationException("The dialog is closed off the thread of the user interface.");
-        if (RefusesToClose) return Task.FromResult(false);
+        if (Closing is { } closing) await closing;
+        if (RefusesToClose) return false;
 
         if (IsOpen) CloseCount++;
         IsOpen = false;
-        if (Parent is { } parent && ReferenceEquals(parent.ChildNavigator, this))
-        {
-            parent.ChildNavigator = null;
-        }
+        Parent?.DetachDialog(this);
 
-        return Task.FromResult(true);
+        return true;
     }
 
     /// <summary>Does what a dialog does when the user closes it with one of its own buttons.</summary>
     public void CloseByUser()
     {
         IsOpen = false;
-        if (Parent is { } parent && ReferenceEquals(parent.ChildNavigator, this))
-        {
-            parent.ChildNavigator = null;
-        }
+        Parent?.DetachDialog(this);
 
         DialogHistory.OnClosedByUserAsync(this).AsTask().GetAwaiter().GetResult();
     }

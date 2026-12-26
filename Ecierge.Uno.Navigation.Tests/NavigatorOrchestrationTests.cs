@@ -32,6 +32,26 @@ public class NavigatorOrchestrationTests
     }
 
     [TestMethod]
+    public async Task A_region_that_a_page_attaches_while_a_newer_page_is_created_must_follow_its_own_page()
+    {
+        using var host = CreateHost();
+        host.Plan.ChildNavigatorType = _ => null;
+        await host.Root.NavigateRouteAsync(this, "A");
+        var creation = new TaskCompletionSource();
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == "X" ? creation.Task : null;
+        var newer = host.Root.NavigateRouteAsync(this, "X").AsTask();
+        host.Plan.ChildNavigatorType = _ => typeof(FakeNavigator);
+
+        var region = host.Root.AttachRegion();
+        var route = region.Route.ToPath();
+        creation.SetResult();
+        await newer;
+
+        Assert.AreEqual("A", route, "Expected the route of the page that the region is in.");
+        Assert.AreEqual("X", host.Root.ActualRoute.ToPath(), "Expected the newer page in the end.");
+    }
+
+    [TestMethod]
     public async Task A_denied_route_must_not_reach_the_navigator()
     {
         using var host = NavigationTestHost.Create(
@@ -143,6 +163,8 @@ public class NavigatorOrchestrationTests
         using var host = TestRoutes.CreateHost(new BuildingServer());
         var load = new TaskCompletionSource();
         host.Plan.Loading = segment => segment.Name == "Login" ? load.Task : null;
+        var failures = new List<NavigationFailedResponse>();
+        host.Status.NavigationFailed += (_, failed) => failures.Add(failed);
         var overtaken = host.Root.NavigateRouteAsync(this, "Login").AsTask();
         await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
 
@@ -150,8 +172,37 @@ public class NavigatorOrchestrationTests
         var response = await overtaken;
 
         Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation whose page was replaced to be given up.");
+        Assert.IsEmpty(failures, "Expected no error about a page that the user left.");
         Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page of the newer navigation to stay.");
         Assert.AreEqual("Building/b1/Menu", host.Root.Journal.Current?.Path, "Expected the history to keep the page that is shown.");
+    }
+
+    [TestMethod]
+    [DataRow(false, "Building/b1/Assets", DisplayName = "by another page of its region")]
+    [DataRow(true, "Building/b1", DisplayName = "by a move that empties its region")]
+    public async Task A_page_below_another_that_is_replaced_before_its_view_fails_to_load_must_give_the_navigation_up(
+        bool isEmptied,
+        string shown
+    )
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        host.Plan.CanClear = _ => true;
+        var load = new TaskCompletionSource();
+        host.Plan.Loading = segment => segment.Name == "Menu" ? load.Task : null;
+        var failures = new List<NavigationFailedResponse>();
+        host.Status.NavigationFailed += (_, failed) => failures.Add(failed);
+        var overtaken = host.Root.NavigateRouteAsync(this, "Building/b1/Menu").AsTask();
+        var newer = isEmptied
+            ? await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Building/b1").Take(2))
+            : await host.Root.ChildNavigator!.NavigateLocalSegmentAsync(this, "Assets");
+
+        load.SetException(new TimeoutException("The view of 'Menu' was not loaded."));
+        var response = await overtaken;
+
+        Assert.IsTrue(newer.Success, "Expected the newer navigation to take the region over.");
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation whose page was replaced to be given up.");
+        Assert.IsEmpty(failures, "Expected no error about a page that the user left.");
+        Assert.AreEqual(shown, host.Root.ActualRoute.ToPath(), "Expected what the newer navigation shows to stay.");
     }
 
     [TestMethod]
@@ -163,13 +214,19 @@ public class NavigatorOrchestrationTests
         host.Plan.Loading = segment => segment.Name == "Login" ? load.Task : null;
         var overtaken = host.Root.NavigateRouteAsync(this, "Login").AsTask();
         var queue = new TaskCompletionSource();
-        host.Services.GetRequiredService<ImmediateDispatcher>().HoldNextAction = queue.Task;
+        var dispatcher = host.Services.GetRequiredService<ImmediateDispatcher>();
+        dispatcher.HoldNextAction = queue.Task;
+        // The wait ends on another thread, so the removal of the page waits for the thread of the user interface
+        dispatcher.HasThreadAccess = false;
         load.SetException(new TimeoutException("The view of 'Login' was not loaded."));
+        dispatcher.HasThreadAccess = true;
+        var isWaiting = dispatcher.HoldNextAction is null && !overtaken.IsCompleted;
 
         await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
         queue.SetResult();
         await overtaken;
 
+        Assert.IsTrue(isWaiting, "Expected the removal of the page to wait.");
         Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page of the newer navigation to stay.");
         Assert.AreEqual(0, ((FakeNavigator)host.Root).ClearCount, "Expected the region not to be emptied after the newer page was shown.");
     }
@@ -474,11 +531,49 @@ public class NavigatorOrchestrationTests
         var repeated = host.Root.NavigateRouteAsync(this, "Building/b2/Menu").AsTask();
 
         load.SetException(new TimeoutException("The view of 'Building' was not loaded."));
-        await first;
-        await repeated;
+        var firstResponse = await first;
+        var repeatedResponse = await repeated;
 
+        // The page was taken back, not replaced, so both navigations that waited for its view have failed
+        Assert.IsInstanceOfType<NavigationFailedResponse>(firstResponse, "Expected the view that was not loaded to fail its navigation.");
+        Assert.IsInstanceOfType<NavigationFailedResponse>(repeatedResponse, "Expected it to fail the repeat that waited for it too.");
         Assert.AreSame(shown, provider.GetInstance<Building>(), "Expected the page that was shown before both navigations to keep its building.");
         Assert.AreEqual(1, ((FakeNavigator)host.Root).ClearCount, "Expected the page to be removed once.");
+    }
+
+    [TestMethod]
+    [DataRow(false, "Building/b1/Menu", DisplayName = "another page was shown")]
+    [DataRow(true, "", DisplayName = "the region was emptied")]
+    public async Task A_skipped_repeat_whose_view_is_not_loaded_in_time_after_the_region_has_moved_on_from_the_removal_must_be_given_up(
+        bool isEmptied,
+        string shown
+    )
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        host.Plan.CanClear = _ => true;
+        var firstLoad = new TaskCompletionSource();
+        var repeatedLoad = new TaskCompletionSource();
+        var loads = new Queue<Task>([firstLoad.Task, repeatedLoad.Task]);
+        bool IsRepeat(NavigationRequest request)
+         => request.NameSegment.Name == TestRoutes.Login
+            && host.Plan.Navigated.Count(navigated => navigated.Request.NameSegment.Name == TestRoutes.Login) == 2;
+        host.Plan.Loading = segment => segment.Name == TestRoutes.Login && loads.TryDequeue(out var load) ? load : null;
+        host.Plan.Intercept = (_, request) => IsRepeat(request) ? new NavigationResult(request, isSkipped: true) : null;
+        var first = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+        var repeated = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+        firstLoad.SetException(new TimeoutException("The view of 'Login' was not loaded."));
+        await first;
+        if (isEmptied) host.Root.TryClear();
+        else await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var failures = new List<NavigationFailedResponse>();
+        host.Status.NavigationFailed += (_, failed) => failures.Add(failed);
+
+        repeatedLoad.SetException(new TimeoutException("The view of 'Login' was not loaded."));
+        var response = await repeated;
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected nobody to wait for the page of the repeat any more.");
+        Assert.IsEmpty(failures, "Expected no error about a page that was left.");
+        Assert.AreEqual(shown, host.Root.ActualRoute.ToPath(), "Expected what the region has moved on to.");
     }
 
     [TestMethod]

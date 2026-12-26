@@ -2,6 +2,7 @@ namespace Ecierge.Uno.Navigation.Navigators;
 
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
@@ -198,13 +199,14 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
     internal override void OnRegionDetached() => Target.SelectionChanged -= OnSelectionChanged;
 
     /// <inheritdoc/>
-    internal override void RestoreShown(Routing.Route? shownBefore)
+    internal override void RestoreShown(ImmutableDictionary<string, ItemPage> pages)
     {
+        base.RestoreShown(pages);
         // A view that was loaded again can keep its selection, so the new navigator shows that item without navigating to it
         if (Target.SelectedItem is not { } selectedItem
             || GetSegmentName(selectedItem) is not { } segmentName
             || FindSegment(segmentName) is not { } segment
-            || !TryRestoreShown(segment, shownBefore))
+            || !TryRestoreShown(segment, pages.GetValueOrDefault(segment.Name).Route))
             return;
 
         navigatedName = segment.Name;
@@ -258,6 +260,8 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
         if (KeepsContent(request)) return new NavigationResult(request, isSkipped: true);
 
         NavigationResult result;
+        var shownPage = ShownPage;
+        var wasSelecting = isSelecting;
         isSelecting = true;
         try
         {
@@ -265,10 +269,11 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
         }
         finally
         {
-            isSelecting = false;
+            isSelecting = wasSelecting;
         }
 
-        if (!result.Success) return result;
+        // A navigation that a handler of the selection started has selected its own item by now
+        if (!result.Success || ShownPage != shownPage) return result;
         navigatedItem = Target.SelectedItem;
         navigatedName = request.NameSegment.Name;
         return result;
