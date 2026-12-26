@@ -53,10 +53,20 @@ In XAML, `NavigateBackAction` and `NavigateForwardAction` go back and forward, a
 
 `DeepLinkMapper.ToRoutePath` turns a link into the text of a route. A link of the custom scheme (`NavigationOptions.DeepLinkScheme`, for example `ecierge-console://Building/3f2a/Assets`) and a link of the web (`https://host/Building/3f2a/Assets`, under `NavigationOptions.BasePath`) name pages. Any other link does not. A link of the custom scheme with a user before its first segment, as in `ecierge-console://user:password@Building`, names no page either, so that the reason of a failure never holds the password. A link cannot carry the commands of the route text (`-`, `-/`, `/`, `../`, `./`), because it comes from outside. The values of a link are decoded and written again as the route text writes them, so `Building/a%2Fb` opens the building whose value is `a/b`. A link writes `!` as the route text does: a segment that starts with `!` is a dialog, and a value that starts with `!` has it escaped, so `Building/%21x` opens the building whose value is `!x`.
 
-- `IDeepLinkSource` gives the link that started the application (`LaunchUri`) and the links that arrive while it runs (`Received`). Windows reads the protocol activation and, when there is none, as for an application that is not packaged, the command line; the desktop reads the command line. Other platforms have no built-in source: an application for the browser, for example, registers its own `IDeepLinkSource` if it wants the address bar to open a page at startup.
+- `IDeepLinkSource` gives the link that started the application (`LaunchUri`) and the links that arrive while it runs (`Received`). Windows reads the protocol activation and, when there is none, as for an application that is not packaged, the command line; the desktop reads the command line and the browser reads its address. Other platforms have no source.
 - `WindowExtensions.NavigateAsync` puts the page of the launch link into `IPendingNavigation`. When the application has no initial navigation of its own, it opens that page, replacing the first entry of the history. An application with its own initial navigation takes the route with `IPendingNavigation.Consume()`, for example after the user has signed in.
 - A link that arrives while the application runs is opened by one window: the one that was connected first among those that are open. An application that needs another window, for example the one that shows the building of the link, registers its own `IDeepLinkTargetSelector`, which gets the link and the root navigators of the open windows and gives the ones that open the link – one, several or none. The source may raise the link on any thread, and the window opens it on its own thread. Like any other navigation, the link adds an entry to the history, so the user can go back to the page that it left. A link that cannot be opened is logged and adds no entry to the history. The log and the reason of the failure name a link without its user, query and fragment, which can hold a secret such as the code of a sign-in. What its navigation has shown stays, as after any other navigation that fails: when the building of a link cannot be loaded, the page of that building stays on the screen, and `INavigationStatus.NavigationFailed` gives the error and the retry. The default page opens only for the link that started the application, and not when going back or forward gave that link up, because what the user went to stays.
 - `Navigator.NavigateToLinkAsync` opens the page of a link at run time. The rules still decide, like for any other navigation.
+
+## Browser history (WebAssembly)
+
+On WebAssembly the history of the browser follows the journal in both directions, and the address bar shows the route under the base path. A value that is `.` or `..` is written as `*.` or `*..` there, because an address drops a segment of dots.
+
+- A page that is added to the journal is added to the history of the browser. The first page takes the place of the entry the page was loaded with. An application that starts at the address of a dialog gets two entries: the page below the dialog takes the place of that entry, and the dialog is added after it, so Back closes the dialog instead of leaving the application.
+- Back and Forward of the browser show the page of the entry through the navigators, and the journal follows once the page is shown. A page that cannot be shown returns the browser to the current entry and shows its page again; if that fails too, the history records what is shown. A newer move of the browser does not wait for the page of the older one. Like Back and Forward of the application they give up the navigations under way; when the application moves while a page of a browser move still opens, the browser returns to the current entry first.
+- An entry the application did not make, such as the entry of an earlier run after a reload, is opened from its address, and the history of the application starts anew from it, because the browser stands at a position that the entries of the application cannot be measured from any more. The same happens in the rare case that the user moves in the browser before it got a page that the application has just shown.
+- The state of an entry is the object `{ ecierge: token }`, so it does not clash with the dummy entry that Uno keeps for the back button of the system. The library never makes that button visible on WebAssembly.
+- The host of the page has to serve the application for every path. Console does this with the rewrite rule of its static web app.
 
 ## Back button of the system
 
@@ -70,6 +80,7 @@ An open `ContentDialog` takes the back button of the system before the navigatio
 |:--|:--|:--|
 |`DialogsInHistory`|`true`|An open dialog is an entry of the history|
 |`JournalCapacity`|`100`|The number of entries the history keeps|
+|`AddressBarUpdateEnabled`|`true`|The browser history follows the journal (WebAssembly)|
 |`UseNativeBackButton`|`true` on Android and iOS|The back button of the system goes back in the journal|
 |`DeepLinkScheme`|none|The scheme of the links that open a page, such as `ecierge-console`|
 |`BasePath`|`/`|The path under which the application is hosted on the web|
@@ -89,4 +100,5 @@ dotnet build Ecierge.Uno.Navigation.Tests
 
 - A navigator that shows a page skips a navigation to the page that is already shown. A page that was created from an older load refreshes through its own refresh action, or takes `NavigationEntity<T>` and listens to `Changed`.
 - A link that reaches an application that is already running is not handed to it on Windows and on the desktop, where the system starts another process with the link.
+- A dialog is a step of the route, but the entries of the browser before the first page of a session cannot be removed, so Back of the browser can leave the application.
 - Navigation guards (a confirmation before the user leaves a page with unsaved changes) are not part of the library yet.
