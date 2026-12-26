@@ -28,6 +28,10 @@ public sealed class NavigationDialogTests
     public Task Going_back_and_forward_must_close_and_open_a_page_in_a_dialog_with_its_tab()
      => CheckGoingBackAndForwardAsync("!Dialog/Tab1");
 
+    [TestMethod]
+    public Task Going_back_and_forward_must_close_and_open_a_page_in_a_dialog_with_its_third_tab()
+     => CheckGoingBackAndForwardAsync("!Dialog/Tab3");
+
     private async Task CheckGoingBackAndForwardAsync(string dialogRoute)
     {
         var navigator = await CreateRootNavigatorAsync();
