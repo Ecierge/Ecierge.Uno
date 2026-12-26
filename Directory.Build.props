@@ -21,7 +21,7 @@
   -->
   <PropertyGroup>
     <WinAppSdkVersion>2.5.1</WinAppSdkVersion> <!-- https://www.nuget.org/packages/Microsoft.WindowsAppSDK -->
-    <WinAppSdkBuildToolsVersion>10.0.28000.2705</WinAppSdkBuildToolsVersion> <!-- https://www.nuget.org/packages/Microsoft.Windows.SDK.BuildTools -->
+    <WinAppSdkBuildToolsVersion>10.0.28000.2957</WinAppSdkBuildToolsVersion> <!-- https://www.nuget.org/packages/Microsoft.Windows.SDK.BuildTools -->
     <WindowsSdkPackageVersion>10.0.28000.87</WindowsSdkPackageVersion> <!-- https://www.nuget.org/packages/Microsoft.Windows.SDK.NET.Ref -->
     <WindowsCompatibilityVersion>10.0.16</WindowsCompatibilityVersion> <!-- https://www.nuget.org/packages/Microsoft.Windows.Compatibility -->
     <!--<UnoExtensionsVersion>5.1.2</UnoExtensionsVersion> --><!-- https://www.nuget.org/packages/Uno.Extensions.Core -->
