@@ -91,7 +91,8 @@ public class SupersededNavigationTests
         host.Services.GetRequiredService<ImmediateDispatcher>().HoldNextAction = queue.Task;
         var back = layout.GoBackAsync(this).AsTask();
 
-        var forward = await layout.GoForwardAsync(this);
+        // Counted from the entry that the earlier move goes to
+        var forward = await layout.GoForwardAsync(this, 2);
         queue.SetResult();
         var response = await back;
 
@@ -114,7 +115,8 @@ public class SupersededNavigationTests
         await host.Root.GoBackAsync(this);
         var back = host.Root.GoBackAsync(this).AsTask();
 
-        var forward = await host.Root.GoForwardAsync(this);
+        // Counted from the entry that the earlier move goes to
+        var forward = await host.Root.GoForwardAsync(this, 2);
         slow.SetResult(new Building("b2", "Hall"));
         var response = await back;
 
@@ -145,5 +147,182 @@ public class SupersededNavigationTests
         var response = await pending;
 
         Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected no refusal of a route that the user left.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_is_opened_while_going_back_is_under_way_and_ends_after_it_must_be_recorded()
+    {
+        var backRules = new TaskCompletionSource<bool>();
+        var nextRules = new TaskCompletionSource<bool>();
+        var isHeld = false;
+        using var host = TestRoutes.CreateHost(
+            new BuildingServer(),
+            services => services.RemoveAll<IAuthorizationService>().AddSingleton<IAuthorizationService>(
+                new GatedAuthorizationService(route => !isHeld ? null : route.ToPath() switch { "Login" => backRules.Task, "Building/b2/Menu" => nextRules.Task, _ => null })));
+        await host.Root.NavigateRouteAsync(this, "Login");
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        isHeld = true;
+        var back = host.Root.GoBackAsync(this).AsTask();
+        var next = host.Root.NavigateRouteAsync(this, "Building/b2/Menu").AsTask();
+
+        backRules.SetResult(true);
+        await back;
+        nextRules.SetResult(true);
+        await next;
+
+        Assert.AreEqual("Building/b2/Menu", host.Root.ActualRoute.ToPath(), "Expected the page that was opened last.");
+        Assert.AreSequenceEqual(new[] { "Login", "Building/b2/Menu" }, Paths(host), "Expected the page that is shown to be in the history.");
+    }
+
+    [TestMethod]
+    public async Task A_route_that_clears_the_history_and_ends_after_a_page_that_started_before_it_must_be_the_only_entry()
+    {
+        var pageRules = new TaskCompletionSource<bool>();
+        var loginRules = new TaskCompletionSource<bool>();
+        var isHeld = false;
+        using var host = TestRoutes.CreateHost(
+            new BuildingServer(),
+            services => services.RemoveAll<IAuthorizationService>().AddSingleton<IAuthorizationService>(
+                new GatedAuthorizationService(route => !isHeld ? null : route.ToPath() switch { "Building/b2/Menu" => pageRules.Task, "Login" => loginRules.Task, _ => null })));
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        isHeld = true;
+        var page = host.Root.NavigateRouteAsync(this, "Building/b2/Menu").AsTask();
+        var login = host.Root.NavigateRouteAsync(this, "-/Login").AsTask();
+
+        pageRules.SetResult(true);
+        await page;
+        loginRules.SetResult(true);
+        await login;
+
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the page that was asked for last.");
+        Assert.AreSequenceEqual(new[] { "Login" }, Paths(host), "Expected the page to be the only entry of the history.");
+    }
+
+    [TestMethod]
+    public async Task A_bare_clear_qualifier_while_a_page_opens_must_clear_the_history()
+    {
+        var (host, slow) = TestRoutes.CreateHostWithSlowBuilding();
+        using var _ = host;
+        await host.Root.NavigateRouteAsync(this, "Login");
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var page = host.Root.NavigateRouteAsync(this, "Building/b2/Menu").AsTask();
+
+        await host.Root.NavigateRouteAsync(this, "-/");
+        slow.SetResult(new Building("b2", "Hall"));
+        await page;
+
+        Assert.AreSequenceEqual(new[] { "Building/b2/Menu" }, Paths(host), "Expected nothing from before the clearing.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_from_a_page_that_ended_while_an_older_navigation_is_under_way_must_show_the_page_before_it()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var isHeld = false;
+        using var host = TestRoutes.CreateHost(
+            new BuildingServer(),
+            services => services.RemoveAll<IAuthorizationService>().AddSingleton<IAuthorizationService>(
+                new GatedAuthorizationService(route => isHeld && route.ToPath() == "Building/b2/Menu" ? rules.Task : null)));
+        await host.Root.NavigateRouteAsync(this, "Login");
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        isHeld = true;
+        var older = host.Root.NavigateRouteAsync(this, "Building/b2/Menu").AsTask();
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Assets");
+
+        await host.Root.GoBackAsync(this);
+        rules.SetResult(true);
+        await older;
+
+        Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page before the one that was shown.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_twice_before_the_first_page_is_shown_must_go_back_two_entries()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var isHeld = false;
+        using var host = TestRoutes.CreateHost(
+            new BuildingServer(),
+            services => services.RemoveAll<IAuthorizationService>().AddSingleton<IAuthorizationService>(
+                new GatedAuthorizationService(route => isHeld && route.ToPath() == "Building/b1/Assets" ? rules.Task : null)));
+        await host.Root.NavigateRouteAsync(this, "Login");
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Assets");
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        isHeld = true;
+        var first = host.Root.GoBackAsync(this).AsTask();
+        var second = host.Root.GoBackAsync(this).AsTask();
+
+        rules.SetResult(true);
+        await Task.WhenAll(first, second);
+
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected two entries back.");
+        Assert.AreEqual(0, host.Root.Journal.CurrentIndex, "Expected the position of the page that is shown.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_further_than_the_history_goes_must_not_give_up_the_move_under_way()
+    {
+        var (host, slow) = TestRoutes.CreateHostWithSlowBuilding();
+        using var _ = host;
+        // An entry whose building is not loaded yet, so that going back to it takes time
+        host.Root.Journal.Record(host.Root.ParseRoute("Building/b2/Menu"), HistoryMode.Push);
+        await host.Root.NavigateRouteAsync(this, "Login");
+        var first = host.Root.GoBackAsync(this).AsTask();
+
+        var second = await host.Root.GoBackAsync(this);
+        slow.SetResult(new Building("b2", "Hall"));
+        var response = await first;
+
+        Assert.IsInstanceOfType<NavigationFailedResponse>(second, "Expected no entry before the one that the first move goes to.");
+        Assert.IsTrue(response.Success, "Expected the first move to show its page.");
+        Assert.AreEqual("Building/b2/Menu", host.Root.ActualRoute.ToPath(), "Expected the page of the first move.");
+        Assert.AreEqual(0, host.Root.Journal.CurrentIndex, "Expected the position of the first move.");
+    }
+
+    [TestMethod]
+    public async Task Going_back_after_a_page_that_was_opened_while_the_move_was_under_way_must_show_the_page_before_it()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var isHeld = false;
+        using var host = TestRoutes.CreateHost(
+            new BuildingServer(),
+            services => services.RemoveAll<IAuthorizationService>().AddSingleton<IAuthorizationService>(
+                new GatedAuthorizationService(route => isHeld && route.ToPath() == "Login" ? rules.Task : null)));
+        await host.Root.NavigateRouteAsync(this, "Login");
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        isHeld = true;
+        var first = host.Root.GoBackAsync(this).AsTask();
+        await host.Root.NavigateRouteAsync(this, "Building/b2/Menu");
+
+        var second = await host.Root.GoBackAsync(this);
+        rules.SetResult(true);
+        await first;
+
+        Assert.IsTrue(second.Success, "Expected the page before the one that was opened to be shown.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page that the user opened the last one from.");
+        Assert.AreSequenceEqual(new[] { "Login", "Building/b1/Menu", "Building/b2/Menu" }, Paths(host), "Expected the page that was opened meanwhile to be in the history.");
+        Assert.AreEqual(1, host.Root.Journal.CurrentIndex, "Expected the position of the page that is shown.");
+    }
+
+    [TestMethod]
+    public async Task A_page_whose_dialog_the_user_closes_while_an_older_navigation_is_under_way_must_be_recorded_when_that_one_fails()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var isHeld = false;
+        using var host = TestRoutes.CreateHost(
+            new BuildingServer(),
+            services => services.RemoveAll<IAuthorizationService>().AddSingleton<IAuthorizationService>(
+                new GatedAuthorizationService(route => isHeld && route.ToPath() == "Login" ? rules.Task : null)));
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        isHeld = true;
+        var older = host.Root.NavigateRouteAsync(this, "Login").AsTask();
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Assets/!AddAsset");
+        ((FakeDialogNavigator)host.Root.LeafNavigator).CloseByUser();
+
+        rules.SetResult(false);
+        await older;
+
+        Assert.AreEqual("Building/b1/Assets", host.Root.ActualRoute.ToPath(), "Expected the page under the dialog.");
+        Assert.AreEqual("Building/b1/Assets", host.Root.Journal.Current?.Path, "Expected the entry of the page that is shown.");
     }
 }

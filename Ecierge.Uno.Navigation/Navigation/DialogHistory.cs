@@ -23,9 +23,9 @@ internal static class DialogHistory
     public static async ValueTask OnClosedByUserAsync(Navigator dialogNavigator)
     {
         var root = dialogNavigator.RootNavigator;
-        // The opening of the dialog may still wait to be recorded: recorded after this, it would make a dialog that is
-        // gone the current entry
-        await root.ServiceProvider.GetRequiredService<IRouteUpdater>().PublishPendingAsync(root);
+        // The opening of the dialog may still wait to be recorded, also for the end of an older navigation: recorded after
+        // this, it would make a dialog that is gone the current entry
+        await root.ServiceProvider.GetRequiredService<IRouteUpdater>().PublishPendingAsync(root, isOpenIncluded: true);
         await root.RunAsNavigationAsync(HistoryMode.Skip, NavigationMode.Back, _ =>
         {
             UpdateHistory(dialogNavigator);
@@ -48,7 +48,8 @@ internal static class DialogHistory
     /// </para>
     /// <para>
     /// The entry of the page can be missing: the history dropped it because it keeps a limited number of entries, or
-    /// the application recorded the dialog itself. The entry of the dialog is replaced by the page then.
+    /// the application recorded the dialog itself. The page takes the place of the first entry of the dialog then, so that
+    /// nothing before the page leads back into the dialog that is closed.
     /// </para>
     /// <para>
     /// A dialog that was shown over no page leaves nothing to show, and the history has no entry for that. It moves
@@ -94,7 +95,10 @@ internal static class DialogHistory
         if (before >= 0 && (shown.Segments.IsEmpty || entries[before].Route.IsSameLocationAs(shown)))
             journal.MoveTo(before);
         else if (!shown.Segments.IsEmpty)
+        {
+            if (before + 1 < journal.CurrentIndex) journal.MoveTo(before + 1);
             journal.Record(shown, HistoryMode.Replace);
+        }
         else if (!journal.CanGoForward)
             journal.Clear();
     }

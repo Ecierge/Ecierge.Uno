@@ -322,7 +322,8 @@ public class NavigationOwnershipTests
         var response = await building;
 
         Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the page below the building to need the building.");
-        Assert.AreSequenceEqual(new[] { "Login" }, Paths(host), "Expected the route of the navigation that succeeded, not of the one that failed.");
+        Assert.AreEqual("Building/b2", host.Root.ActualRoute.ToPath(), "Expected the page of the building to be shown.");
+        Assert.AreSequenceEqual(new[] { "Building/b2" }, Paths(host), "Expected the route that is shown, not the one that it replaced.");
     }
 
     /// <summary>
@@ -353,7 +354,7 @@ public class NavigationOwnershipTests
         var response = await Assert.ContainsSingle(started);
 
         Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the page below the building to need the building.");
-        Assert.AreSequenceEqual(new[] { "Login" }, Paths(host), "Expected the route of Login, not the pages that the listener started to create.");
+        Assert.AreSequenceEqual(new[] { "Login", "Building/b2" }, Paths(host), "Expected the route of Login, and then the page that the navigation of the listener has shown.");
     }
 
     [TestMethod]

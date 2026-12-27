@@ -42,7 +42,7 @@ public abstract record NavigationResponse
 }
 
 /// <summary>
-/// The route could not be navigated.
+/// The route could not be navigated. The pages that were shown before the one that failed stay on the screen.
 /// </summary>
 /// <param name="Route">The route up to the segment that failed.</param>
 /// <param name="Navigator">The navigator that the navigation was started on.</param>

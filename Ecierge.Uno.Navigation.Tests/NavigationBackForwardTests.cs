@@ -277,7 +277,45 @@ public class NavigationBackForwardTests
         var response = await host.Root.NavigateRouteAsync(this, "-/Building/b2/Menu");
 
         Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the load of the building to fail.");
-        Assert.AreSequenceEqual(before, Paths(host), "Expected the way back to stay, as the page was not shown.");
+        Assert.AreSequenceEqual([.. before, "Building/b2"], Paths(host), "Expected the way back to stay, and the page of the building, which is shown, to have an entry.");
+    }
+
+    [TestMethod]
+    [DataRow(false, DisplayName = "fails")]
+    [DataRow(true, DisplayName = "throws")]
+    public async Task Going_back_to_a_page_that_opens_only_partly_must_move_the_position_to_its_entry(bool isThrown)
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        await host.Root.NavigateRouteAsync(this, "Login");
+        host.Plan.Intercept = (_, request) => request.NameSegment.Name != "Menu" ? null
+            : isThrown ? throw new InvalidOperationException("The page cannot be created")
+            : new NavigationResult("The page cannot be shown");
+
+        var back = host.Root.GoBackAsync(this).AsTask();
+        if (isThrown) await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => back, "Expected the failure to reach the caller.");
+        else Assert.IsInstanceOfType<NavigationFailedResponse>(await back, "Expected the move to fail.");
+
+        Assert.AreEqual("Building/b1", host.Root.ActualRoute.ToPath(), "Expected the page of the building to be shown.");
+        Assert.AreEqual(0, host.Root.Journal.CurrentIndex, "Expected the position at the entry whose first page is shown.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu", "Login" }, Paths(host), "Expected the way forward to stay.");
+    }
+
+    [TestMethod]
+    public async Task The_entry_of_a_page_that_the_history_dropped_while_it_opened_partly_must_be_recorded_again()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        await host.Root.NavigateRouteAsync(this, "Login");
+        host.Plan.Intercept = (_, request) =>
+        {
+            if (request.NameSegment.Name != "Menu") return null;
+            host.Root.Journal.Clear();
+            return new NavigationResult("The page cannot be shown");
+        };
+
+        await host.Root.GoBackAsync(this);
+
     }
 
     [TestMethod]

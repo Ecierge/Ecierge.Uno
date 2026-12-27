@@ -64,5 +64,14 @@ internal sealed class NavigationTestHost : IDisposable
         return new NavigationTestHost(provider, rootScope);
     }
 
-    public void Dispose() => services.Dispose();
+    /// <summary>
+    /// Disposes the services. It fails the test when an action that was queued for the thread of the user interface has
+    /// thrown: nobody catches that exception in an application, so it would close it.
+    /// </summary>
+    public void Dispose()
+    {
+        var unhandled = services.GetRequiredService<ImmediateDispatcher>().Unhandled;
+        services.Dispose();
+        Assert.IsEmpty(unhandled, $"Expected no exception to be left for the thread of the user interface: {string.Join("; ", unhandled)}");
+    }
 }

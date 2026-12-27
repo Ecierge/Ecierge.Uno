@@ -355,7 +355,10 @@ public static class NavigatorExtensions
     /// </para>
     /// <para>
     /// When the navigation succeeds, the whole route that is shown is recorded in the history of the window, as
-    /// <paramref name="historyMode"/> says.
+    /// <paramref name="historyMode"/> says. When it fails after its first pages were shown, these stay on the screen and
+    /// are recorded, and a retry that succeeds takes the place of their entry. A <see cref="HistoryMode.Reset"/> that
+    /// fails adds them to the history instead of clearing it.
+    /// </para>
     /// </para>
     /// <para>
     /// Going back or forward before the navigation ends gives it up: it creates no more pages, and the response is a
@@ -493,7 +496,7 @@ public static class NavigatorExtensions
         {
             // Repeating the navigation shows only what is not shown yet; the entity loads again if it failed
             ValueTask<NavigationResponse> Retry()
-             => navigator.RootNavigator.NavigateToAsync(initiator, requested, historyMode, NavigationMode.Refresh);
+             => navigator.RootNavigator.NavigateToAsync(initiator, requested, navigation.ModeOfRetry(historyMode), NavigationMode.Refresh);
 
             var reasons = errors ?? Array.Empty<string>();
             return denied
@@ -563,13 +566,13 @@ public static class NavigatorExtensions
                 {
                     case NameSegmentInstance nameSegmentInstance:
                         result = await currentNavigator.NavigateAsync(
-                            new NameSegmentNavigationRequest(initiator, nameSegmentInstance.NameSegment, route) { Superseded = navigation.Superseded }
+                            new NameSegmentNavigationRequest(initiator, nameSegmentInstance.NameSegment, route) { Superseded = navigation.Superseded, Order = navigation.Order }
                         );
                         break;
                     case DataSegmentInstance dataSegmentInstance:
                         // The route holds the handle of the entity, so the navigator creates the page with the shared handle
                         result = await currentNavigator.NavigateAsync(
-                            new PrimitiveDataSegmentNavigationRequest(initiator, dataSegmentInstance.DataSegment, dataSegmentInstance.Primitive, route) { Superseded = navigation.Superseded }
+                            new PrimitiveDataSegmentNavigationRequest(initiator, dataSegmentInstance.DataSegment, dataSegmentInstance.Primitive, route) { Superseded = navigation.Superseded, Order = navigation.Order }
                         );
                         if (result.Success)
                             route = route with { Data = result.Request.Route.Data };
@@ -585,6 +588,7 @@ public static class NavigatorExtensions
                             new DialogSegmentNavigationRequest(initiator, dialogSegmentInstance.DialogSegment, parentSegment, route)
                             {
                                 Superseded = navigation.Superseded,
+                                Order = navigation.Order,
                                 DataStep = stepIndex + 1 < route.Segments.Length ? route.Segments[stepIndex + 1] as DataSegmentInstance : null
                             }
                         );
@@ -607,10 +611,11 @@ public static class NavigatorExtensions
                         throw new NotSupportedException("Unknown segment type.");
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
                 // The failure of a page that the user left is not reported
                 if (Left() is { } leftMeanwhile) return leftMeanwhile;
+                navigation.ThrownStep = Failed(FromRoot(route.TrimTill(segment)), error: ex);
                 throw;
             }
 
@@ -622,6 +627,7 @@ public static class NavigatorExtensions
                 return Failed(FromRoot(route.TrimTill(segment)), result.Errors, denied: result.IsDenied);
             }
 
+            navigation.HasShownStep = true;
             // Child navigator is created after UI is created and attached to a visual tree
             await currentNavigator.WaitForVisualTreeAsync();
             if (currentNavigator.ChildNavigator is { } childNavigator)
@@ -702,7 +708,8 @@ public static class NavigatorExtensions
         Routing.Route target,
         HistoryMode historyMode,
         NavigationMode mode,
-        bool isAnnounced
+        bool isAnnounced,
+        RouteNavigation? move = null
     )
     {
         if (target.Segments.IsEmpty)
@@ -837,7 +844,14 @@ public static class NavigatorExtensions
                 return await NavigateSegmentsAsync(navigation, start, initiator, new Routing.Route(tail, data), historyMode, mode);
             }
 
-            return await ShowRestAsync();
+            try
+            {
+                return await ShowRestAsync();
+            }
+            finally
+            {
+                if (move is not null) move.HasShownStep |= navigation.HasShownStep;
+            }
         }, announced: isAnnounced ? target : null);
     }
 
@@ -857,8 +871,9 @@ public static class NavigatorExtensions
         }
         finally
         {
-            // A dialog that refused to close stays, and so does its entry
-            var closed = response is { Success: true }
+            // A dialog that refused to close stays, and so does its entry. A newer navigation that has replaced the page
+            // records its own page after the entry of the dialog
+            var closed = response is { Success: true } || (response is NavigationSupersededResponse && navigation.IsFollowed)
                 ? []
                 : dialogs.Where(dialog => !ReferenceEquals(dialog.Parent?.ChildNavigator, dialog)).ToList();
             if (closed.Count > 0)
@@ -884,6 +899,9 @@ public static class NavigatorExtensions
     /// The route whose start and end <see cref="INavigationStatus"/> announces, or <see langword="null"/> if the steps
     /// announce what they navigate, or navigate nothing.
     /// </param>
+    /// <param name="destination">
+    /// The entry of the history that the steps go to, or <see langword="null"/> if they are no move in the history.
+    /// </param>
     /// <returns>The response of the steps.</returns>
     internal static async ValueTask<NavigationResponse> RunAsNavigationAsync(
         this Navigator navigator,
@@ -891,11 +909,13 @@ public static class NavigatorExtensions
         NavigationMode mode,
         Func<RouteNavigation, ValueTask<NavigationResponse>> steps,
         bool supersedes = false,
-        Routing.Route? announced = null
+        Routing.Route? announced = null,
+        JournalEntry? destination = null
     )
     {
         var root = navigator.RootNavigator;
-        var navigation = root.ServiceProvider.GetRequiredService<IRouteUpdater>().StartNavigation(root, historyMode, mode, supersedes);
+        var before = root.ActualRoute;
+        var navigation = root.ServiceProvider.GetRequiredService<IRouteUpdater>().StartNavigation(root, historyMode, mode, supersedes, destination);
         NavigationResponse? response = null;
         Exception? error = null;
         try
@@ -913,10 +933,14 @@ public static class NavigatorExtensions
         }
         finally
         {
-            response ??= new NavigationFailedResponse(announced ?? root.ActualRoute, navigator) { Mode = mode, Error = error };
+            response ??= navigation.ThrownStep is { } thrown && ReferenceEquals(thrown.Error, error)
+                ? thrown
+                : new NavigationFailedResponse(announced ?? root.ActualRoute, navigator) { Mode = mode, Error = error };
             // Read before the listeners of the end run: one of them can start another navigation, and the pages that it
             // creates are not what this one showed
             var shown = navigation.ReadShown();
+            // The first pages of the route can be on the screen although a later one failed, and then the history gets them
+            if (response is NavigationFailedResponse) navigation.SetShownPart(before, shown.Route);
             // The listeners hear of the end after what was shown waits to be recorded
             Func<ValueTask>? announceEnd = announced is null ? null : () => navigator.RaiseNavigationCompleted(response);
             await navigation.CompleteAsync(response, shown, announceEnd);
@@ -945,8 +969,10 @@ public static class NavigatorExtensions
 
     /// <summary>
     /// Moves in the history of the window and shows the page of the entry that it reaches. The position moves only
-    /// after the page was shown, so a failure leaves the history where it was, and the change of the route is announced
-    /// once, after the position moved. The navigations that are still under way are given up.
+    /// after the page was shown, so a failure leaves the history where it was, unless the first pages of the entry are on
+    /// the screen by then: the position moves to the entry in that case, as in a browser. The change of the route is
+    /// announced once, after the position moved. The navigations that are still under way are given up, and a move that
+    /// starts while another one is under way is counted from the entry that the other one goes to.
     /// </summary>
     /// <param name="navigator">Any navigator of the window.</param>
     /// <param name="initiator">The object that starts the navigation.</param>
@@ -956,9 +982,12 @@ public static class NavigatorExtensions
     {
         var root = (navigator ?? throw new ArgumentNullException(nameof(navigator))).RootNavigator;
         var mode = delta < 0 ? NavigationMode.Back : NavigationMode.Forward;
-        // The move starts from a history that has the pages that are shown already
-        await root.ServiceProvider.GetRequiredService<IRouteUpdater>().PublishPendingAsync(root);
-        if (delta == 0 || root.Journal.EntryAt(delta) is not { } entry)
+        // The move starts from a history that has the pages that are shown already, also one that was opened while an
+        // older navigation is still under way, which this move gives up
+        var updater = root.ServiceProvider.GetRequiredService<IRouteUpdater>();
+        await updater.PublishPendingAsync(root, isOpenIncluded: true);
+        // A move that starts before the one before it has shown its page goes on from the entry of that one, as in a browser
+        if (delta == 0 || root.Journal.EntryAt(delta, updater.DestinationOf(root)) is not { } entry)
             return new NavigationFailedResponse(root.ActualRoute, root) { Mode = mode, Errors = ["The history has no entry to go to"] };
 
         return await root.GoToEntryAsync(initiator, entry, mode);
@@ -971,34 +1000,55 @@ public static class NavigatorExtensions
     {
         // The move of the position is part of the navigation, so the change of the route is announced once and after
         // the move: whoever listens sees the entry of the page that is shown
+        var before = root.ActualRoute;
         return await root.RunAsNavigationAsync(HistoryMode.Skip, mode, async navigation =>
         {
-            var response = await ShowRouteAsync(root, initiator, entry.Route, HistoryMode.Skip, mode, isAnnounced: false);
-            // A later move gave this one up, so the position is its business
-            if (navigation.IsSuperseded) return new NavigationSupersededResponse(entry.Route, root) { Mode = mode };
-
-            if (response.Success)
+            // Moves the position to the entry, unless a later move has given this one up
+            bool TryMovePosition()
             {
                 // Checked and moved in one step, so that a later move cannot start between them
                 JournalChangedEventArgs? moved = null;
                 var isFound = false;
-                if (!navigation.TryCommit(() => isFound = root.Journal.TryMoveQuietlyTo(entry.Id, out moved)))
-                    return new NavigationSupersededResponse(entry.Route, root) { Mode = mode };
+                if (!navigation.TryCommit(() => isFound = root.Journal.TryMoveQuietlyTo(entry.Id, out moved))) return false;
 
-                root.Journal.Announce(moved);
+                navigation.AnnounceMove(moved);
                 // While the page of the entry was shown, the user can have closed its dialog, and the history can have
                 // dropped the entry; the page is recorded as a new one then
                 if (isFound) DialogHistory.LeaveClosedDialog(root, entry);
                 else navigation.RecordShownRoute();
-            }
-            else if (response is NavigationFailedResponse failed)
-            {
-                // The retry goes to the entry that failed, wherever the position is by then
-                response = failed with { Retry = () => root.RetryEntryAsync(initiator, entry.Id, mode) };
+                return true;
             }
 
-            return response;
-        }, supersedes: true, announced: entry.Route);
+            // Whether the move failed after the first pages of the entry were shown. The position moves to the entry then,
+            // as in a browser, because the page from before the move is not on the screen any more
+            bool IsOpenedPartly()
+            {
+                navigation.SetShownPart(before, root.ActualRoute);
+                return navigation.ShownPart is not null;
+            }
+
+            NavigationResponse response;
+            try
+            {
+                response = await ShowRouteAsync(root, initiator, entry.Route, HistoryMode.Skip, mode, isAnnounced: false, navigation);
+            }
+            catch
+            {
+                if (!navigation.IsSuperseded && IsOpenedPartly()) TryMovePosition();
+                throw;
+            }
+
+            // A later move gave this one up, so the position is its business
+            if (navigation.IsSuperseded) return new NavigationSupersededResponse(entry.Route, root) { Mode = mode };
+
+            var isAtEntry = response.Success || (response is NavigationFailedResponse && IsOpenedPartly());
+            if (isAtEntry && !TryMovePosition()) return new NavigationSupersededResponse(entry.Route, root) { Mode = mode };
+
+            // The retry goes to the entry that failed, wherever the position is by then
+            return response is NavigationFailedResponse failed
+                ? failed with { Retry = () => root.RetryEntryAsync(initiator, entry.Id, mode) }
+                : response;
+        }, supersedes: true, announced: entry.Route, destination: entry);
     }
 
     private static ValueTask<NavigationResponse> RetryEntryAsync(this Navigator root, object initiator, long id, NavigationMode mode)

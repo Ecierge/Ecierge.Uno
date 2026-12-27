@@ -97,7 +97,7 @@ public class NavigationHistoryTests
 
         Assert.IsFalse(failed.Success, "Expected the page of the reset not to open.");
         Assert.IsTrue(redirected.Success, "Expected the redirect to open its page.");
-        Assert.AreSequenceEqual(new[] { "Building/b1/Menu", "Building/b2/Menu" }, Paths(host), "Expected a reset that failed not to clear the history.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu", "Building/b3", "Building/b2/Menu" }, Paths(host), "Expected a reset that failed not to clear the history.");
     }
 
     [TestMethod]
@@ -150,14 +150,87 @@ public class NavigationHistoryTests
     }
 
     [TestMethod]
-    public async Task A_failed_navigation_must_not_be_recorded()
+    public async Task A_navigation_that_fails_before_it_shows_a_page_must_not_be_recorded()
     {
-        using var host = CreateHost(new BuildingServer { IsDown = true });
+        using var host = CreateHost();
+        host.Plan.Intercept = (_, request) => request.NameSegment.Name == TestRoutes.Building ? new NavigationResult("No building") : null;
         await host.Root.NavigateRouteAsync(this, "Login");
 
         await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
 
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the page before to stay.");
         Assert.AreSequenceEqual(new[] { "Login" }, Paths(host), "Expected the history to hold only what was shown.");
+    }
+
+    [TestMethod]
+    [DataRow(HistoryMode.Push, "Login,Building/b1", DisplayName = "adds an entry")]
+    [DataRow(HistoryMode.Replace, "Building/b1", DisplayName = "replaces the current entry")]
+    [DataRow(HistoryMode.Skip, "Login", DisplayName = "records nothing")]
+    [DataRow(HistoryMode.Reset, "Login,Building/b1", DisplayName = "does not lose the way back")]
+    public async Task A_navigation_that_shows_only_its_first_page_must_be_recorded_with_that_page(HistoryMode historyMode, string expected)
+    {
+        using var host = CreateHost(new BuildingServer { IsDown = true });
+        await host.Root.NavigateRouteAsync(this, "Login");
+
+        var response = await host.Root.NavigateRouteAsync(this, "Building/b1/Menu", null, historyMode);
+
+        Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the page below the building to need the building.");
+        Assert.AreEqual("Building/b1", host.Root.ActualRoute.ToPath(), "Expected the page of the building to be shown.");
+        Assert.AreSequenceEqual(expected.Split(','), Paths(host), "Expected the history to follow what is on the screen.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_whose_second_page_throws_must_be_recorded_with_the_first_one()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        host.Plan.Intercept = (_, request) => request.NameSegment.Name == "Floors" ? throw new InvalidOperationException("The page cannot be created") : null;
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            async () => await host.Root.ChildNavigator!.NavigateRouteAsync(this, "Details/Floors"),
+            "Expected the failure to reach the caller.");
+
+        Assert.AreEqual("Building/b1/Details", host.Root.ActualRoute.ToPath(), "Expected the first page to be shown.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu", "Building/b1/Details" }, Paths(host), "Expected the page that is shown to have an entry.");
+    }
+
+    [TestMethod]
+    public async Task A_navigation_whose_second_page_is_refused_must_be_recorded_with_the_first_one()
+    {
+        // Every step asks the rules about the route again, so the answer can change between the pages
+        var questions = 0;
+        using var host = TestRoutes.CreateHost(
+            new BuildingServer(),
+            services =>
+            {
+                services.RemoveAll<IAuthorizationService>();
+                services.AddSingleton<IAuthorizationService>(new PredicateAuthorizationService(route => route.LastNamedSegment?.Segment.Name != "Floors" || questions++ == 0));
+            });
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+
+        var response = await host.Root.ChildNavigator!.NavigateRouteAsync(this, "Details/Floors");
+
+        Assert.IsInstanceOfType<NavigationDeniedResponse>(response, "Expected the rules to refuse the second page.");
+        Assert.AreEqual("Building/b1/Details", host.Root.ActualRoute.ToPath(), "Expected the first page to be shown.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu", "Building/b1/Details" }, Paths(host), "Expected the page that is shown to have an entry.");
+    }
+
+    [TestMethod]
+    [DataRow(false, "Login,Building/b1/Menu", DisplayName = "at once")]
+    [DataRow(true, "Login,Building/b1,MyLogin,Building/b1/Menu", DisplayName = "after the user went on")]
+    public async Task A_retry_must_take_the_place_of_the_entry_of_the_part_that_was_shown(bool isLater, string expected)
+    {
+        var server = new BuildingServer { IsDown = true };
+        using var host = CreateHost(server);
+        await host.Root.NavigateRouteAsync(this, "Login");
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(await host.Root.NavigateRouteAsync(this, "Building/b1/Menu"), "Expected the building not to load.");
+        if (isLater) await host.Root.NavigateRouteAsync(this, "Login");
+        server.IsDown = false;
+
+        var response = await failed.Retry!();
+
+        Assert.IsTrue(response.Success, "Expected the retry to show the page.");
+        Assert.AreSequenceEqual(expected.Replace("MyLogin", "Login", StringComparison.Ordinal).Split(','), Paths(host), "Expected one entry for the page, wherever the user is.");
     }
 
     [TestMethod]
@@ -381,5 +454,28 @@ public class NavigationHistoryTests
 
         Assert.IsTrue(response.Success, "Expected the retry to show the page.");
         Assert.AreEqual(0, host.Root.Journal.CurrentIndex, "Expected the retry of the announcement to go to the entry, as the one of the response does.");
+    }
+
+    [TestMethod]
+    public async Task A_listener_of_the_history_that_throws_must_not_keep_the_change_of_the_route_from_being_announced()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        host.Root.Journal.Changed += (_, _) => throw new InvalidOperationException("The listener failed.");
+        var announced = 0;
+        host.Services.GetRequiredService<IRouteNotifier>().RouteChanged += (_, _) => announced++;
+
+        await host.Root.NavigateRouteAsync(this, "Login");
+
+        Assert.AreEqual(1, announced, "Expected the change of the route to be announced.");
+    }
+
+    [TestMethod]
+    public void The_navigations_to_a_segment_must_throw_what_their_documentation_does_not_name()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+
+        Assert.ThrowsExactly<InvalidOperationException>(() => { _ = host.Root.NavigateNestedSegmentAsync(this, "Menu").AsTask(); }, "Expected a region without a region inside it to be refused.");
+        Assert.ThrowsExactly<Ecierge.Uno.Navigation.Routing.NestedSegmentMissingException>(() => { _ = host.Root.NavigateLocalSegmentAsync(this, "Nowhere").AsTask(); }, "Expected an unknown segment to be refused.");
+        Assert.ThrowsExactly<Ecierge.Uno.Navigation.Routing.NestedSegmentMissingException>(() => { _ = host.Root.NavigateDialogSegmentAsync(this, "Nowhere").AsTask(); }, "Expected an unknown dialog to be refused.");
     }
 }

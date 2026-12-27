@@ -331,6 +331,115 @@ public class NavigationJournalTests
     }
 
     [TestMethod]
+    public void A_change_that_a_listener_makes_while_it_is_told_of_another_must_reach_every_listener_after_that_one()
+    {
+        var journal = new NavigationJournal();
+        journal.Changed += (_, e) =>
+        {
+            if (e.Entry?.Path == "B") journal.Record(RouteOf("C"), HistoryMode.Push);
+        };
+        var changes = Listen(journal);
+
+        journal.Record(RouteOf("A"), HistoryMode.Push);
+        journal.Record(RouteOf("B"), HistoryMode.Push);
+
+        Assert.AreSequenceEqual(new[] { "A", "B", "C" }, changes.Select(change => change.Entry!.Path), "Expected the listener that is told later to hear of the changes in the order in which they were made.");
+        Assert.AreSequenceEqual(new[] { "A", "B", "C" }, journal.Entries.Select(entry => entry.Path), "Expected the change of the listener to be recorded.");
+    }
+
+    [TestMethod]
+    public void A_change_that_a_listener_makes_while_a_reset_is_announced_must_follow_the_whole_reset()
+    {
+        var journal = new NavigationJournal();
+        journal.Record(RouteOf("A"), HistoryMode.Push);
+        journal.Changed += (_, e) =>
+        {
+            if (e.Change == JournalChange.Cleared) journal.Record(RouteOf("C"), HistoryMode.Push);
+        };
+        var changes = Listen(journal);
+
+        journal.Record(RouteOf("B"), HistoryMode.Reset);
+
+        Assert.AreSequenceEqual(new[] { "Cleared ", "Pushed B", "Pushed C" }, changes.Select(change => $"{change.Change} {change.Entry?.Path}"), "Expected the change of the listener after the clear and the entry of the reset.");
+    }
+
+    [TestMethod]
+    public void A_listener_that_throws_must_not_keep_any_listener_from_the_changes_that_were_made()
+    {
+        var journal = new NavigationJournal();
+        journal.Changed += (_, e) =>
+        {
+            if (e.Entry?.Path == "B") journal.Record(RouteOf("C"), HistoryMode.Push);
+        };
+        journal.Changed += (_, e) =>
+        {
+            if (e.Entry?.Path is "B" or "C") throw new InvalidOperationException("The listener failed at " + e.Entry.Path);
+        };
+        var changes = Listen(journal);
+        journal.Record(RouteOf("A"), HistoryMode.Push);
+
+        var failure = Assert.ThrowsExactly<InvalidOperationException>(() => journal.Record(RouteOf("B"), HistoryMode.Push));
+        journal.Record(RouteOf("D"), HistoryMode.Push);
+
+        Assert.AreSequenceEqual(new[] { "A", "B", "C", "D" }, changes.Select(change => change.Entry!.Path), "Expected the listener behind the one that throws to hear of every change.");
+        Assert.AreEqual("The listener failed at B", failure.Message, "Expected the first failure to reach whoever made the change.");
+    }
+
+    [TestMethod]
+    public async Task A_change_of_another_thread_must_reach_every_listener_after_the_earlier_change()
+    {
+        var journal = new NavigationJournal();
+        using var isBusy = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        journal.Changed += (_, e) =>
+        {
+            if (e.Entry!.Path != "A") return;
+
+            isBusy.Set();
+            release.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        };
+        var changes = Listen(journal);
+        var first = Task.Run(() => journal.Record(RouteOf("A"), HistoryMode.Push), TestContext.CancellationToken);
+        Assert.IsTrue(isBusy.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "Expected the listener to be told of the first page.");
+
+        try
+        {
+            // Returns although the listener is still busy: a change that waited for the listeners of another thread
+            // could wait for ever, as one of them can wait for this thread
+            journal.Record(RouteOf("B"), HistoryMode.Push);
+
+            Assert.IsEmpty(changes, "Expected no listener to hear of the second page before the first one.");
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await first;
+
+        Assert.AreSequenceEqual(new[] { "A", "B" }, changes.Select(change => change.Entry!.Path), "Expected the changes in the order in which they were made.");
+    }
+
+    [TestMethod]
+    public void The_changes_of_several_threads_must_reach_a_listener_one_after_another_in_their_order()
+    {
+        var journal = new NavigationJournal(1000);
+        var changes = Listen(journal);
+        var told = 0;
+        var isToldTwiceAtOnce = false;
+        journal.Changed += (_, _) =>
+        {
+            isToldTwiceAtOnce |= Interlocked.Increment(ref told) > 1;
+            Interlocked.Decrement(ref told);
+        };
+
+        Parallel.For(0, 500, i => journal.Record(RouteOf("Page" + i), HistoryMode.Push));
+
+        Assert.AreSequenceEqual(journal.Entries.Select(entry => entry.Id), changes.Select(change => change.Entry!.Id), "Expected every page once, in the order of the journal.");
+        Assert.IsFalse(isToldTwiceAtOnce, "Expected the listener not to be told of two changes at the same time.");
+    }
+
+    [TestMethod]
     public void Entries_must_be_a_copy_that_later_visits_do_not_change()
     {
         var journal = new NavigationJournal();
@@ -377,6 +486,37 @@ public class NavigationJournalTests
     }
 
     [TestMethod]
+    public void A_page_that_is_recorded_again_must_not_keep_the_route_that_could_not_be_shown_below_it()
+    {
+        var journal = new NavigationJournal();
+        journal.RecordShown(RouteOf("A"), HistoryMode.Push, requestedPath: "A/B");
+        var changes = Listen(journal);
+
+        journal.RecordShown(RouteOf("A"), HistoryMode.Push);
+        journal.RecordShown(RouteOf("A"), HistoryMode.Push);
+
+        Assert.IsNull(journal.Current!.RequestedPath, "Expected the page to be all that was asked for.");
+        Assert.HasCount(1, journal.Entries, "Expected no second entry of the same page.");
+        var change = Assert.ContainsSingle(changes, "Expected one change, for the address of the entry.");
+        Assert.AreEqual(JournalChange.Replaced, change.Change, "Expected the browser to be told to write the address again.");
+    }
+
+    [TestMethod]
+    [DataRow("A/B", 1)]
+    [DataRow("A/C", 2)]
+    public void Only_the_page_that_an_entry_could_not_show_must_take_the_place_of_the_entry(string opened, int entries)
+    {
+        var journal = new NavigationJournal();
+        journal.RecordShown(RouteOf("A"), HistoryMode.Push, requestedPath: "A/B");
+
+        journal.RecordShown(RouteOf(opened), HistoryMode.Push);
+
+        Assert.HasCount(entries, journal.Entries, "Expected a second entry only for a page that the first one was not asked to show.");
+        Assert.AreEqual(opened, journal.Current!.Path, "Expected the opened page to be the current one.");
+        Assert.IsNull(journal.Current.RequestedPath, "Expected nothing to be missing from the opened page.");
+    }
+
+    [TestMethod]
     public async Task Moving_to_an_entry_while_the_journal_changes_must_not_fail()
     {
         var journal = new NavigationJournal(2);
@@ -406,5 +546,9 @@ public class NavigationJournalTests
         }
 
         await changes;
+        journal.Record(RouteOf("C"), HistoryMode.Push);
+
+        Assert.AreSequenceEqual(new[] { "C" }, journal.Entries.Select(entry => entry.Path), "Expected the journal to be usable after the moves: every round ends with an empty one.");
+        Assert.AreEqual(0, journal.CurrentIndex, "Expected the position of the only entry.");
     }
 }

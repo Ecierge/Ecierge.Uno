@@ -387,7 +387,24 @@ public class NavigationDialogTests
         Dialog(host).CloseByUser();
 
         Assert.AreSequenceEqual(new[] { "Login", "Login/!Edit", "Login/!Edit/Name" }, pathsWithTheDialog, "Expected no entry of the page between the pages of one dialog, which hides it all the time.");
+        Assert.AreSequenceEqual(pathsWithTheDialog, Paths(host), "Expected the pages of the dialog to stay available through Forward.");
         Assert.AreEqual(0, host.Root.Journal.CurrentIndex, "Expected the page that is shown to be current.");
+    }
+
+    [TestMethod]
+    public async Task Closing_a_dialog_with_pages_whose_page_the_history_dropped_must_leave_nothing_of_the_dialog_before_the_page()
+    {
+        using var host = NavigationTestHost.Create(RegisterPageWithDialogs, configureOptions: options => options with { JournalCapacity = 2 });
+        await host.Root.NavigateRouteAsync(this, "Login/!Edit");
+        await host.Root.LeafNavigator.NavigateRouteAsync(this, "Name");
+        var pathsWithTheDialog = Paths(host);
+
+        Dialog(host).CloseByUser();
+
+        Assert.AreSequenceEqual(new[] { "Login/!Edit", "Login/!Edit/Name" }, pathsWithTheDialog, "Expected the history to have dropped the page under the dialog.");
+        Assert.AreEqual("Login", host.Root.Journal.Current!.Path, "Expected the page that is shown to be current.");
+        Assert.IsFalse(host.Root.Journal.CanGoBack, "Expected Back not to open the dialog that is closed.");
+        Assert.AreSequenceEqual(new[] { "Login", "Login/!Edit/Name" }, Paths(host), "Expected the page in the place of the first entry of the dialog, and the last one available through Forward.");
     }
 
     [TestMethod]
@@ -639,5 +656,22 @@ public class NavigationDialogTests
         Dialog(host).CloseByUser();
 
         Assert.AreSequenceEqual(new[] { "Building/b1/Menu Building/b1/Menu" }, seen, "Expected one announcement, with the page shown and current in the history.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_without_its_optional_value_after_the_dialog_with_a_value_must_have_the_entry_of_the_page_before_its_own()
+    {
+        using var host = NavigationTestHost.Create((views, _, routes) =>
+        {
+            views.Register(new ViewMap<PageView>());
+            routes.Register((v, _) => [
+                new NameSegment("Second", v[typeof(PageView)], nested: [new DialogSegment("Edit", v[typeof(PageView)], new DataSegment("id", null, false))])
+            ]);
+        });
+        await host.Root.NavigateRouteAsync(this, "Second/!Edit/5");
+
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Second/!Edit"));
+
+        Assert.AreSequenceEqual(new[] { "Second", "Second/!Edit/5", "Second", "Second/!Edit" }, Paths(host), "Expected the entry of the page before each of its dialogs.");
     }
 }

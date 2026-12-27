@@ -14,6 +14,12 @@ public abstract partial record NavigationRequest(object Sender, Routing.Route Ro
     internal CancellationToken Superseded { get; init; }
 
     /// <summary>
+    /// Gets the order in which the navigation that the request is a step of was started in the window, or 0 if the request
+    /// is a step of none.
+    /// </summary>
+    internal long Order { get; init; }
+
+    /// <summary>
     /// Gets the named segment that the request navigates to. For a data segment it is the segment that owns the data.
     /// </summary>
     public abstract NameSegment NameSegment { get; }
@@ -56,7 +62,7 @@ public record PrimitiveDataSegmentNavigationRequest(
     public TaskDataSegmentNavigationRequest WithDataEntity(Task routeDataTask, INavigationData navigationData)
     {
         var route = Route with { Data = navigationData };
-        return new TaskDataSegmentNavigationRequest(Sender, Segment, RouteDataPrimitive, routeDataTask, route) { Superseded = Superseded };
+        return new TaskDataSegmentNavigationRequest(Sender, Segment, RouteDataPrimitive, routeDataTask, route) { Superseded = Superseded, Order = Order };
     }
 }
 

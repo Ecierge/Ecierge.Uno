@@ -16,8 +16,15 @@ internal sealed class NavigationAttempts
     /// </summary>
     /// <param name="number">The number of the navigation.</param>
     /// <param name="undo">Puts back what the navigator had before the navigation.</param>
-    internal sealed class Attempt(long number, Action undo)
+    /// <param name="order">The order of the navigation of the route (see <see cref="Order"/>).</param>
+    internal sealed class Attempt(long number, Action undo, long order = 0)
     {
+        /// <summary>
+        /// Gets the order in which the navigation of the route that this is a step of was started in the window, or 0 for a
+        /// request that is a step of none.
+        /// </summary>
+        public long Order { get; } = order;
+
         /// <summary>
         /// Gets the number of the navigation. A newer navigation has a greater one.
         /// </summary>
@@ -119,12 +126,13 @@ internal sealed class NavigationAttempts
     /// Marks the start of a navigation.
     /// </summary>
     /// <param name="undo">Puts back what the navigator had before the navigation.</param>
+    /// <param name="order">The order of the navigation of the route (see <see cref="Attempt.Order"/>).</param>
     /// <returns>The navigation.</returns>
-    public Attempt Begin(Action undo)
+    public Attempt Begin(Action undo, long order = 0)
     {
         lock (gate)
         {
-            var attempt = new Attempt(++started, undo);
+            var attempt = new Attempt(++started, undo, order);
             pending.Add(attempt);
             return attempt;
         }

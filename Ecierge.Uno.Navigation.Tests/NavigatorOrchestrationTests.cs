@@ -62,6 +62,8 @@ public class NavigatorOrchestrationTests
 
         var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the second page to fail.");
         Assert.AreEqual("Building/b1/Details/Floors", failed.Route.ToPath(), "Expected the route from the root to the page that failed.");
+        Assert.AreEqual("Building/b1/Details", host.Root.ActualRoute.ToPath(), "Expected the first page to stay on the screen.");
+        Assert.AreEqual("Building/b1/Details", host.Root.Journal.Current!.Path, "Expected the history at the page that is shown.");
     }
 
     private sealed class ScopedProbe : IDisposable
@@ -137,5 +139,19 @@ public class NavigatorOrchestrationTests
         Assert.IsTrue(response.Success, "Expected selecting the page that is shown to succeed.");
         Assert.AreEqual("Building/b1/Details/Floors", host.Root.ActualRoute.ToPath(), "Expected the route to keep the tab that is shown below the page.");
         Assert.AreEqual("Building/b1/Details/Floors", host.Root.Journal.Current!.Path, "Expected the history to keep it too.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_throws_in_a_navigation_below_the_root_must_be_announced_with_the_route_from_the_root()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        host.Plan.Intercept = (_, _) => throw new InvalidOperationException("The page cannot be created");
+        NavigationFailedResponse? announced = null;
+        host.Status.NavigationFailed += (_, failed) => announced = failed;
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () => await host.Root.ChildNavigator!.NavigateRouteAsync(this, "Assets"));
+
+        Assert.AreEqual("Building/b1/Assets", announced!.Route.ToPath(), "Expected the route from the root.");
     }
 }
