@@ -19,10 +19,12 @@ using Microsoft.Xaml.Interactivity;
 public partial class NavigateBackAction : DependencyObject, IAction
 {
     /// <inheritdoc />
+    /// <exception cref="RootNavigationRegionMissingException">The sender is in no navigation region.</exception>
     public object? Execute(object sender, object parameter)
     {
         if (sender is not FrameworkElement element) return null;
-        return element.FindNavigationRegion().Navigator.GoBackAsync(sender).AsTask();
+        var navigator = element.FindNavigationRegion().Navigator;
+        return NavigationActionLog.Run(nameof(NavigateBackAction), navigator, "the page before", () => navigator.GoBackAsync(sender)).AsTask();
     }
 }
 
@@ -32,9 +34,11 @@ public partial class NavigateBackAction : DependencyObject, IAction
 public partial class NavigateForwardAction : DependencyObject, IAction
 {
     /// <inheritdoc />
+    /// <exception cref="RootNavigationRegionMissingException">The sender is in no navigation region.</exception>
     public object? Execute(object sender, object parameter)
     {
         if (sender is not FrameworkElement element) return null;
-        return element.FindNavigationRegion().Navigator.GoForwardAsync(sender).AsTask();
+        var navigator = element.FindNavigationRegion().Navigator;
+        return NavigationActionLog.Run(nameof(NavigateForwardAction), navigator, "the next page", () => navigator.GoForwardAsync(sender)).AsTask();
     }
 }

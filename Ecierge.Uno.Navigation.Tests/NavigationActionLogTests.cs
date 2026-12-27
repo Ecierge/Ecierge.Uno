@@ -115,4 +115,21 @@ public class NavigationActionLogTests
         Assert.IsTrue(response.Success, "Expected the response of the navigation to come back.");
         Assert.IsEmpty(logs.Collector.GetSnapshot().Where(e => e.Level >= LogLevel.Warning), "Expected nothing to be reported about a navigation that worked.");
     }
+
+    [TestMethod]
+    public async Task A_move_in_the_history_that_an_action_started_and_that_fails_must_be_logged()
+    {
+        var logs = new FakeLoggerProvider();
+        using var host = CreateHost(logs);
+        await host.Root.NavigateRouteAsync(this, "Login");
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        host.Plan.Intercept = (_, request) => request.NameSegment.Name == TestRoutes.Login ? new NavigationResult("The page cannot be shown") : null;
+
+        // What the action does with the navigator of the region of its button
+        var response = await NavigationActionLog.Run(nameof(NavigateBackAction), host.Root, "the page before", () => host.Root.GoBackAsync(this));
+
+        Assert.IsFalse(response.Success, "Expected the page of the entry not to be shown.");
+        var entry = Assert.ContainsSingle(logs.Collector.GetSnapshot().Where(e => e.Level >= LogLevel.Warning), "Expected the failure in the log once, as nobody awaits what the action returns.");
+        Assert.Contains("The page cannot be shown", entry.Message, "Expected the log to carry the reason.");
+    }
 }
