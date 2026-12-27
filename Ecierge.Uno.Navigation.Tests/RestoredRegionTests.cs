@@ -162,4 +162,18 @@ public class RestoredRegionTests
         Assert.AreEqual("Building/b1/Menu/!Edit/Room/r1", region.Route.ToPath(), "Expected the page inside the dialog.");
         Assert.AreEqual("free", region.Route.Given["Filter"], "Expected what the caller of the dialog gave.");
     }
+
+    [TestMethod]
+    public async Task A_selector_whose_region_around_is_attached_again_too_must_restore_its_page()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Details/Floors");
+        var shownBefore = host.Root.ActualRoute;
+        var outer = AttachAgain(host.Root); // the control of this region still shows Details
+        var details = PageIn(outer, "Details");
+        var inner = outer.Region.Scope.CreateScope(outer, details, typeof(FakeNavigator)).Region.Navigator;
+        var isRestored = inner.TryRestoreShown(details.Nested.Single(page => page.Name == "Floors"), shownBefore);
+        Assert.IsTrue(isRestored);                                                     // actual: false
+        Assert.AreEqual("Building/b1/Details/Floors", host.Root.ActualRoute.ToPath()); // actual: Building/b1
+    }
 }

@@ -354,6 +354,49 @@ public class BrowserHistoryNavigationTests
     }
 
     [TestMethod]
+    [DataRow(true, DisplayName = "the browser goes back to an entry of the application")]
+    [DataRow(false, DisplayName = "the browser goes back to an address from before the application")]
+    public void A_page_that_the_application_opens_while_a_page_of_the_browser_loads_must_stay(bool isKnown)
+    {
+        var loads = new Dictionary<string, TaskCompletionSource<Building>> { ["b1"] = new(), ["b2"] = new() };
+        using var host = TestRoutes.CreateHost(new BuildingServer { Answer = id => loads[id].Task });
+        var browser = isKnown ? new FakeBrowserHistory() : new FakeBrowserHistory(("/Building/b1/Menu", null));
+        using var sync = Start(host, browser);
+        var thread = new QueuedSynchronizationContext();
+        void RunAll()
+        {
+            while (thread.TryRunNext(TimeSpan.FromMilliseconds(200), TestContext.CancellationToken)) { }
+        }
+
+        // An entry whose building is not loaded yet, so that going back to it takes time
+        if (isKnown) thread.Run(() => host.Root.Journal.Record(host.Root.ParseRoute("Building/b1/Menu"), HistoryMode.Push));
+        thread.Run(() => _ = host.Root.NavigateRouteAsync(this, "Login").AsTask());
+        RunAll();
+        browser.UserGoes(-1);
+        thread.Run(browser.DeliverPops);
+        Task<NavigationResponse>? opened = null;
+
+        thread.Run(() => opened = host.Root.NavigateRouteAsync(this, "Building/b2/Menu").AsTask());
+        RunAll();
+        thread.Run(() => loads["b2"].SetResult(new Building("b2", "Hall")));
+        RunAll();
+        thread.Run(browser.DeliverPops);
+        RunAll();
+
+        Assert.IsNotNull(opened, "Expected the page to be asked for.");
+        Assert.IsTrue(opened.IsCompletedSuccessfully && opened.Result.Success, "Expected the page that the user opened last not to be given up.");
+        Assert.AreEqual("Building/b2/Menu", host.Root.ActualRoute.ToPath(), "Expected the page that the user opened last to stay.");
+        Assert.AreEqual("/Building/b2/Menu", browser.Paths[browser.Index], "Expected the address of that page.");
+        Assert.AreEqual("Building/b2/Menu", host.Root.Journal.Current!.Path, "Expected the journal at that page.");
+        Assert.AreSequenceEqual(
+            isKnown ? new[] { "/Building/b1/Menu", "/Login", "/Building/b2/Menu" } : new[] { "/Login", "/Building/b2/Menu" },
+            browser.Paths,
+            "Expected the page to come after the one that it was opened from.");
+        Assert.AreSequenceEqual(browser.Paths, host.Root.Journal.Entries.Select(entry => "/" + entry.Path), "Expected the journal to have the same entries.");
+        Assert.IsEmpty(thread.Unhandled, "Expected no exception that nobody catches.");
+    }
+
+    [TestMethod]
     public async Task The_back_button_of_the_application_while_an_unknown_address_loads_must_start_the_history_anew()
     {
         var (host, slow) = TestRoutes.CreateHostWithSlowBuilding();

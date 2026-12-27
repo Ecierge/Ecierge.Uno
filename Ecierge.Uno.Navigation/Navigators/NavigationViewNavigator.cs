@@ -2,6 +2,7 @@ namespace Ecierge.Uno.Navigation.Navigators;
 
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
@@ -201,17 +202,19 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
     internal override void OnRegionDetached() => Target.SelectionChanged -= OnSelectionChanged;
 
     /// <inheritdoc/>
-    internal override void RestoreShown(Routing.Route? shownBefore)
+    internal override void RestoreShown(ImmutableDictionary<string, ItemPage> pages)
     {
+        base.RestoreShown(pages);
         // A view that was loaded again can keep its selection, so the new navigator shows that item without navigating to it
-        if (Target.SelectedItem is not { } selectedItem
-            || GetSegmentName(selectedItem) is not { } segmentName
-            || FindSegment(segmentName) is not { } segment
-            || !TryRestoreShown(segment, shownBefore))
-            return;
+        if (Target.SelectedItem is { } selectedItem && FindSegmentOfItem(selectedItem) is { } segment)
+            TryRestoreShown(segment, pages.GetValueOrDefault(segment.Name).Route);
+    }
 
+    /// <inheritdoc/>
+    private protected override void OnShownRestored(NameSegment segment)
+    {
         navigatedName = segment.Name;
-        navigatedItem = selectedItem;
+        navigatedItem = Target.SelectedItem;
     }
 
     private async void OnSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
@@ -260,6 +263,8 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
 
     private NameSegment? FindSegment(string segmentName) => Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == segmentName);
 
+    private NameSegment? FindSegmentOfItem(object item) => GetSegmentName(item) is { } segmentName ? FindSegment(segmentName) : null;
+
     /// <inheritdoc/>
     internal override bool KeepsContent(NavigationRequest request)
      => base.KeepsContent(request) && Target.SelectedItem == navigatedItem;
@@ -271,6 +276,8 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
         if (KeepsContent(request)) return new NavigationResult(request, isSkipped: true);
 
         NavigationResult result;
+        var shownPage = ShownPage;
+        var wasSelecting = isSelecting;
         isSelecting = true;
         try
         {
@@ -278,10 +285,11 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
         }
         finally
         {
-            isSelecting = false;
+            isSelecting = wasSelecting;
         }
 
-        if (!result.Success) return result;
+        // A navigation that a handler of the selection started has selected its own item by now
+        if (!result.Success || ShownPage != shownPage) return result;
         navigatedItem = Target.SelectedItem;
         navigatedName = request.NameSegment.Name;
         return result;
@@ -349,22 +357,29 @@ public class NavigationViewContentNavigator : ContentControlNavigatorBase<Naviga
     internal override bool KeepsContent(NavigationRequest request) => navigatedName == request.NameSegment.Name;
 
     /// <inheritdoc/>
-    internal override void RestoreShown(Routing.Route? shownBefore)
+    internal override ImmutableDictionary<string, ItemPage> ItemPages
+     => navigatedName.Length > 0 ? base.ItemPages.Add(navigatedName, new(Route, ShownPage)) : base.ItemPages;
+
+    /// <inheritdoc/>
+    internal override void RestoreShown(ImmutableDictionary<string, ItemPage> pages)
     {
         // A view that was loaded again keeps its selection and its content, so the new navigator shows that item without
         // navigating to it
-        if (Target.SelectedItem is not { } selectedItem
-            || Target.ContainerFromMenuItem(selectedItem) is not NavigationViewItem container
-            || RouteProperties.GetSegmentName(container) is not { } segmentName
-            || Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == segmentName) is not { } segment
-            || !TryRestoreShown(segment, shownBefore))
-            return;
+        if (Target.SelectedItem is { } selectedItem
+            && Target.ContainerFromMenuItem(selectedItem) is NavigationViewItem container
+            && RouteProperties.GetSegmentName(container) is { } segmentName
+            && Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == segmentName) is { } segment)
+            TryRestoreShown(segment, pages.GetValueOrDefault(segment.Name).Route);
+    }
 
+    /// <inheritdoc/>
+    private protected override void OnShownRestored(NameSegment segment)
+    {
         // Without a content the view of the segment is still to be created
         if (Target.Content is null) return;
 
         navigatedName = segment.Name;
-        navigatedItem = selectedItem;
+        navigatedItem = Target.SelectedItem;
     }
 
 #pragma warning disable CS1998 // Async method lacks 'await' operators and will run synchronously

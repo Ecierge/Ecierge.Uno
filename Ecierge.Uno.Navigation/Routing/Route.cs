@@ -290,6 +290,20 @@ public record Route
     internal bool IsSameLocationAs(Route route) => Segments.Length == route.Segments.Length && IsPrefixOf(route);
 
     /// <summary>
+    /// Tells whether the route, which was made for something inside or over a page, is for another value of the page than
+    /// the page has, for example for the value 1 when the page has the value 2 or none. A route cannot leave out a
+    /// mandatory value, so the page has the value of this route when it has none.
+    /// </summary>
+    /// <param name="page">The route from the root to the page.</param>
+    /// <returns><see langword="true"/> if the page has another value.</returns>
+    internal bool IsForOtherValueOf(Route page)
+    {
+        var length = page.Segments.Length;
+        return CommonPrefixLength(page) < length
+            || (Segments.Length > length && Segments[length] is DataSegmentInstance { DataSegment.IsMandatory: false });
+    }
+
+    /// <summary>
     /// Gets the route up to, but without, the first dialog. The route of a page and the route of a dialog over it
     /// have the same page route.
     /// </summary>
@@ -352,6 +366,30 @@ public record Route
 
         return Remade(Segments[^2..], Data.TryGetValue(name, out var value) ? Given.SetItem(name, value) : Given);
     }
+
+    /// <summary>
+    /// Adds the value that a page was shown for: the step of its data segment and the handle of its entity. A request
+    /// that names a page without its value is for the value that the page has, as a route cannot leave a mandatory value
+    /// out.
+    /// </summary>
+    /// <param name="page">The route of the page with its value, as the region that shows it recorded it.</param>
+    /// <returns>This route with the value, or this route if the page does not end with one.</returns>
+    internal Route WithValueOf(Route page)
+    {
+        if (page.Segments is not [.., DataSegmentInstance value]) return this;
+
+        var name = value.DataSegment.Name;
+        var data = !Data.ContainsKey(name) && page.Data.TryGetValue(name, out var entity) ? Data.Add(name, entity) : Data;
+        return this with { Segments = Segments.Add(value), Data = data };
+    }
+
+    /// <summary>
+    /// Gets the step of a dialog, which is the first one, and the one of its value if it has one.
+    /// </summary>
+    /// <param name="steps">The steps from the dialog on.</param>
+    /// <returns>The steps of the dialog, without the pages inside it.</returns>
+    internal static IEnumerable<RouteSegmentInstance> DialogStepsOf(IEnumerable<RouteSegmentInstance> steps)
+     => steps.Take(2).Where((step, index) => index == 0 || step is DataSegmentInstance);
 
     /// <summary>
     /// Removes all steps after the given step, together with the data of the removed data segments.

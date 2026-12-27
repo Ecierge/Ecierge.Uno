@@ -157,4 +157,32 @@ public class SelectorNavigationTests
         Assert.IsTrue(response.Success, "Expected the move to succeed.");
         Assert.AreEqual("Home", selector.Selected, "Expected one step back to undo the selection with its default pages.");
     }
+
+    [TestMethod]
+    public async Task An_item_with_a_value_whose_region_is_empty_must_get_its_default_page_when_the_user_selects_it()
+    {
+        using var host = NavigationTestHost.Create(
+            (views, data, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                data.Register<BuildingMap>();
+                routes.Register((v, d) => [
+                    new NameSegment("Shell", v[typeof(PageView)], nested: [
+                        new NameSegment("Home", v[typeof(PageView)]),
+                        new NameSegment("Building", v[typeof(PageView)], new DataSegment("BuildingInfo", d[typeof(Building)], true, new NameSegment("Menu", v[typeof(PageView)], isDefault: true)))
+                    ])
+                ]);
+            },
+            services => services.AddSingleton(new BuildingServer()));
+        host.Plan.CanClear = _ => true;
+        host.Plan.ChildNavigatorType = segment => segment.Name switch { "Shell" => typeof(FakeSelectorNavigator), "Building" => typeof(FakeNavigator), _ => null };
+        await host.Root.NavigateRouteAsync(this, "Shell/Building/b1/Menu");
+        await host.Root.NavigateToAsync(this, host.Root.ActualRoute.Take(3));
+        var selector = (FakeSelectorNavigator)host.Root.ChildNavigator!;
+        await selector.SelectByUserAsync("Home");
+
+        await selector.SelectByUserAsync("Building");
+
+        Assert.AreEqual("Shell/Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the default page of the item.");
+    }
 }
