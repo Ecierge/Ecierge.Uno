@@ -102,6 +102,7 @@ public static class NavigatorExtensions
         IServiceProvider serviceProvider,
         List<RouteSegmentInstance> instances,
         ref INavigationData data,
+        Routing.Route? above,
         [NotNullWhen(false)] out Exception? error
     )
     {
@@ -114,7 +115,7 @@ public static class NavigatorExtensions
 
         try
         {
-            data = NameSegment.AppendValue(dataSegment, serviceProvider, instances, data);
+            data = NameSegment.AppendValue(dataSegment, serviceProvider, instances, data, above);
             return true;
         }
         catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException)
@@ -134,7 +135,8 @@ public static class NavigatorExtensions
     {
         route = null;
         error = null;
-        var data = (navigator.Parent?.Route.Data ?? NavigationData.Empty).Union(navigationData);
+        var above = navigator.Parent?.Route;
+        var data = (above?.Data ?? NavigationData.Empty).Union(navigationData);
         var instances = new List<RouteSegmentInstance>(tokens.Count + 2);
 
         // The last navigable segment from which nested segments are searched
@@ -149,7 +151,7 @@ public static class NavigatorExtensions
             var isDialog = token.StartsWith(Qualifiers.Dialog, StringComparison.Ordinal);
             if (isDialog && current is NameSegment { DataSegment: { } skipped } owner)
             {
-                if (!TryAppendSkippedValue(owner, skipped, navigator.ServiceProvider, instances, ref data, out error)) return false;
+                if (!TryAppendSkippedValue(owner, skipped, navigator.ServiceProvider, instances, ref data, above, out error)) return false;
                 // The dialogs of the pages below the value are offered by the page itself when the value is optional
                 current = skipped;
             }
@@ -206,7 +208,8 @@ public static class NavigatorExtensions
                     {
                         // The handle that the routes above already hold is shared when the value is the same
                         var map = (INavigationDataMap)navigator.ServiceProvider.GetRequiredService(mapType);
-                        data = data.SetItem(value.Name, map.GetOrCreateEntity(data, value.Name, primitive));
+                        var steps = above is null ? instances : above.Segments.Concat(instances);
+                        data = data.SetItem(value.Name, map.GetOrCreateEntity(data.AsSeenBy(value, navigator.ServiceProvider, steps), value.Name, primitive));
                     }
                     else
                     {
@@ -227,7 +230,7 @@ public static class NavigatorExtensions
         try
         {
             var (withDefaults, missing) = NameSegment.AppendDefaultSegments(
-                current, parent => parent.Nested.FirstOrDefault(s => s.IsDefault), navigator.ServiceProvider, instances, data
+                current, parent => parent.Nested.FirstOrDefault(s => s.IsDefault), navigator.ServiceProvider, instances, data, above
             );
             if (missing is not null)
             {
@@ -236,7 +239,7 @@ public static class NavigatorExtensions
                 return false;
             }
 
-            route = new Routing.Route(instances.ToImmutableArray(), withDefaults);
+            route = new Routing.Route(instances.ToImmutableArray(), withDefaults).WithGiven(navigationData);
             return true;
         }
         catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException)
@@ -404,13 +407,14 @@ public static class NavigatorExtensions
         if (route.Segments is [{ IsDialog: true }, ..])
         {
             var pages = navigator.RootNavigator.ActualRoute.WithoutDialog();
-            return new(pages.Segments.AddRange(route.Segments), pages.Data.Union(route.Data));
+            return new(pages.Segments.AddRange(route.Segments), pages.Data.Union(route.Data)) { Given = route.Given };
         }
 
         if (navigator.Parent is not { } parent) return route;
         try
         {
-            return parent.Route.Join(route);
+            // The retry goes to this route, so it keeps what the caller gave
+            return parent.Route.Join(route).WithGivenBelow(parent.Route, route.Given);
         }
         catch (InvalidOperationException)
         {
@@ -487,16 +491,17 @@ public static class NavigatorExtensions
         // What the routes above hold is shared with this route: the handle of a building is the same for all its pages
         var above = navigator.Parent?.Route.Data ?? NavigationData.Empty;
         route = route with { Data = above.Union(route.Data) };
-        route = route.WithEntityHandles(navigator.ServiceProvider);
+        var segmentsAbove = navigator.Parent?.Route.Segments ?? ImmutableArray<RouteSegmentInstance>.Empty;
+        route = route.WithEntityHandles(navigator.ServiceProvider, segmentsAbove);
 
         var requested = RequestedRouteFromRoot(navigator, route);
         // The route of a failure starts at the root, also when the navigation started in a region below it: the steps of
         // this route come after the same pages as in the requested route
         var pagesBefore = requested.Segments.RemoveRange(requested.Segments.Length - route.Segments.Length, route.Segments.Length);
-        Routing.Route FromRoot(Routing.Route steps) => new(pagesBefore.AddRange(steps.Segments), steps.Data);
+        Routing.Route FromRoot(Routing.Route steps) => new(pagesBefore.AddRange(steps.Segments), steps.Data) { Given = requested.Given };
         // A dialog can use the name of the data of a page for another value: the pages before the dialog get the value
         // of the page, and the dialog gets its own
-        var (pagesData, dialogData) = route.SplitAtDialog(above, navigator.ServiceProvider);
+        var (pagesData, dialogData) = route.SplitAtDialog(above, navigator.ServiceProvider, segmentsAbove);
         route = route with { Data = pagesData };
         NavigationSupersededResponse Superseded() => new(requested, navigator) { Mode = mode };
         NavigationFailedResponse Failed(Routing.Route routeSoFar, IReadOnlyList<string>? errors = null, Exception? error = null, bool denied = false)
@@ -529,7 +534,6 @@ public static class NavigatorExtensions
             ? [.. page.WithoutDialog().Segments.OfType<DataSegmentInstance>().Where(own => own.DataSegment.IsAbove(dialogStep.DialogSegment))]
             : [];
 
-        var segmentsAbove = navigator.Parent?.Route.Segments ?? ImmutableArray<RouteSegmentInstance>.Empty;
         var navigatableSegments = route.GetNavigatableSegments();
         var currentNavigator = navigator;
         NavigationResult result = default;
@@ -614,8 +618,8 @@ public static class NavigatorExtensions
                         break;
 
                     case DialogSegmentInstance dialogSegmentInstance:
-                        // The dialog and the pages inside it get the values of the dialog
-                        route = route with { Data = route.Data.Union(dialogData) };
+                        // The dialog and the pages inside it get the values of the dialog and of the pages under it
+                        route = route.OpenedOver(stepIndex, currentNavigator.LeafUnderDialog.Route, above, dialogData, navigator.ServiceProvider);
                         var parentSegment =
                             i > 0 ?
                             navigatableSegments[i - 1].Segment :
@@ -876,8 +880,11 @@ public static class NavigatorExtensions
                 if (hasNoRegion && !tail[0].IsDialog)
                     return Failed($"The page '{start.Route.ToPath()}' has no region to show '{tail[0].Segment.Name}'");
 
-                var data = changed == 0 ? target.Data : target.Data.SharedWith(chain[changed - 1].Route, tail);
-                return await NavigateSegmentsAsync(navigation, start, initiator, new Routing.Route(tail, data), historyMode, mode);
+                var data = changed == 0 ? target.Data : target.Data.SharedWith(chain[changed - 1].Route, tail).WithoutHandlesUnderOthers(tail);
+                // What the caller gave a dialog stays over what the pages that stay hold, as when the dialog was opened,
+                // so the handles that were made with it are kept. Pages that are shown again keep their own values
+                if (tail is [{ IsDialog: true }, ..]) data = data.Union(target.Given);
+                return await NavigateSegmentsAsync(navigation, start, initiator, new Routing.Route(tail, data) { Given = target.Given }, historyMode, mode);
             }
 
             try
@@ -1264,7 +1271,7 @@ public static class NavigatorExtensions
         var (data, missing) = NameSegment.AppendDefaultSegments(
             page, parent => parent.Nested.FirstOrDefault(s => s.IsDefault), navigator.ServiceProvider, steps, navigator.Route.Data
         );
-        return missing is not null || steps.Count == 0 ? null : new Routing.Route(steps.ToImmutableArray(), data);
+        return missing is not null || steps.Count == 0 ? null : new Routing.Route(steps.ToImmutableArray(), data) { Given = NavigationData.Empty };
     }
 
     /// <summary>

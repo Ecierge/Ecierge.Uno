@@ -275,7 +275,8 @@ public abstract class Navigator
                 throw new NotSupportedException("Unsupported request type");
         }
 
-        this.Route = route;
+        // The history records this route, and opens a dialog of it again with what the caller gave for it
+        this.Route = route.WithGivenBelow(parentRoute, request.Route.Given);
     }
 
 
@@ -508,6 +509,19 @@ public abstract class Navigator
         child.TryGetTarget(out var current);
         child.SetTarget(navigator);
         ChildNavigatorChanged?.Invoke(this, new NavigatorChangedEventArgs(current, navigator));
+    }
+
+    /// <summary>
+    /// Gets the innermost region below this one that is in no dialog, which a dialog is opened over.
+    /// </summary>
+    internal Navigator LeafUnderDialog
+    {
+        get
+        {
+            var region = this;
+            while (region.ChildNavigator is { } child and not IDialogNavigator) region = child;
+            return region;
+        }
     }
 
     /// <summary>
