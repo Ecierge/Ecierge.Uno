@@ -74,9 +74,12 @@ public static class DeepLinkMapper
         // serves a link of the custom scheme
         if (isWeb && segments is [var only] && string.Equals(only, "index.html", StringComparison.OrdinalIgnoreCase)) return null;
 
-        var text = string.Join('/', segments.Select(ToRouteToken));
-        // Blanks name no page, and the route that waits for the first page of a window must have a text
-        if (string.IsNullOrWhiteSpace(text)) return null;
+        var tokens = segments.Select(ToRouteToken).ToList();
+        // Blanks name no page, however many segments they are written in, and the route that waits for the first page of a
+        // window must have a text
+        if (tokens.TrueForAll(string.IsNullOrWhiteSpace)) return null;
+
+        var text = string.Join('/', tokens);
         return RoutePath.TryParse(text, out var path) && path.Start == RoutePathStart.Local && path.Query is null
             ? text
             : null;
@@ -95,12 +98,19 @@ public static class DeepLinkMapper
     private static string? RemoveBasePath(string absolutePath, string basePath)
     {
         // "/console" and "/console/" are the same base; the path of a page is what follows it
-        var prefix = "/" + basePath.Trim('/');
-        if (prefix == "/") return absolutePath;
-        if (string.Equals(absolutePath, prefix, StringComparison.OrdinalIgnoreCase)) return string.Empty;
-        return absolutePath.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase)
-            ? absolutePath[prefix.Length..]
-            : null;
+        var prefix = basePath.Trim('/');
+        if (prefix.Length == 0) return absolutePath;
+
+        // An address is always escaped and the option may be written either way, so the names are compared without escapes
+        var expected = prefix.Split('/');
+        var segments = absolutePath[1..].Split('/');
+        var isUnderBase = segments.Length >= expected.Length
+            && expected.Zip(segments).All(pair => string.Equals(
+                Uri.UnescapeDataString(pair.First),
+                Uri.UnescapeDataString(pair.Second),
+                StringComparison.OrdinalIgnoreCase
+            ));
+        return isUnderBase ? string.Join('/', segments[expected.Length..]) : null;
     }
 
     /// <summary>

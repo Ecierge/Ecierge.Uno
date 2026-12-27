@@ -99,6 +99,26 @@ public class DeepLinkMapperTests
     }
 
     [TestMethod]
+    [DataRow("/my app/", "https://example.com/my%20app/Building/3f2a")]
+    [DataRow("/my%20app/", "https://example.com/my%20app/Building/3f2a")]
+    [DataRow("/my app/", "https://example.com/my app/Building/3f2a")]
+    [DataRow("/sites/my app", "https://example.com/sites/My%20App/Building/3f2a")]
+    public void A_web_link_under_an_escaped_base_path_must_give_a_route(string basePath, string link)
+    {
+        Assert.AreEqual("Building/3f2a", Map(link, new NavigationOptions { BasePath = basePath }), "Expected the base path to be removed whether it is written with escapes or without them.");
+    }
+
+    [TestMethod]
+    [DataRow("https://example.com/my%20app")]
+    [DataRow("https://example.com/my%20app/")]
+    [DataRow("https://example.com/my%20apps/Building/3f2a")]
+    [DataRow("https://example.com/my/app/Building/3f2a")]
+    public void A_web_link_outside_an_escaped_base_path_must_name_no_page(string link)
+    {
+        Assert.IsNull(Map(link, new NavigationOptions { BasePath = "/my app/" }), "Expected neither the base path itself nor a page beside it to be a page of the application.");
+    }
+
+    [TestMethod]
     public void A_link_without_a_path_must_name_no_page()
     {
         Assert.IsNull(Map("https://example.com/"), "Expected the root of the site to name no page.");
@@ -136,6 +156,8 @@ public class DeepLinkMapperTests
     [DataRow("ecierge-console:/%20")]
     [DataRow("ecierge-console:%20%09")]
     [DataRow("https://console.example.com/%20%09/")]
+    [DataRow("https://console.example.com/%20/%20")]
+    [DataRow("ecierge-console:%20/%09/%20")]
     public void A_link_whose_route_is_only_blanks_must_name_no_page(string link)
     {
         Assert.IsNull(Map(link), "Expected blanks not to be taken for a route.");
