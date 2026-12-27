@@ -5,6 +5,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 
+using Ecierge.Uno.Navigation.Routing;
+
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -127,8 +129,19 @@ internal sealed class DeepLinkReceiver
             var response = await root.Dispatcher.EnqueueAsync(async ValueTask<NavigationResponse?> () =>
                 IsConnected(root) ? await root.NavigateToLinkAsync(source, link).ConfigureAwait(true) : null
             ).ConfigureAwait(true);
-            // A link that going back or forward gave up has not failed
-            if (response is not ({ Success: true } or NavigationSupersededResponse)) logger.LogWarning("The link {Link} could not be opened", link.WithoutSecrets());
+            switch (response)
+            {
+                // A link that going back or forward gave up has not failed
+                case { Success: true } or NavigationSupersededResponse:
+                    break;
+                // The application has the page of the link, but showing it failed, so the log tells the cause
+                case NavigationFailedResponse { Error: { } error and not (InvalidRouteException or SegmentMissingException) }:
+                    logger.LogError(error, "Failed to open the link {Link}", link.WithoutSecrets());
+                    break;
+                default:
+                    logger.LogWarning("The link {Link} could not be opened", link.WithoutSecrets());
+                    break;
+            }
         }
         catch (Exception ex)
         {

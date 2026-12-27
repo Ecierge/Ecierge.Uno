@@ -23,7 +23,9 @@ public static class DeepLinkExtensions
     /// <param name="historyMode">What the navigation does to the history.</param>
     /// <returns>
     /// The response of the navigation. It is a failure when the link does not name a page of the application, with the
-    /// reason; a link of the application that names no page is a failure too, with the exception.
+    /// reason. A link of the application that names no page is a failure too, with the exception, and so is a page or a
+    /// dialog that cannot be shown, also when its view or its data map throws: whoever opens a link did not write it, so
+    /// nothing of what the link names is thrown.
     /// </returns>
     public static async ValueTask<NavigationResponse> NavigateToLinkAsync(
         this Navigator navigator,
@@ -40,11 +42,21 @@ public static class DeepLinkExtensions
         if (DeepLinkMapper.ToRoutePath(link, options) is not { } path)
             return new NavigationFailedResponse(root.ActualRoute, root) { Errors = [$"'{link.WithoutSecrets()}' is not a link to a page of the application"] };
 
-        if (!root.TryResolveRoute(path, null, out var resolved, out var error))
-            return new NavigationFailedResponse(root.ActualRoute, root) { Error = error, Errors = [error.Message] };
+        NavigationFailedResponse Failed(Exception error) => new(root.ActualRoute, root) { Error = error, Errors = [error.Message] };
+#pragma warning disable CA1031 // Do not catch general exception types
+        try
+        {
+            // Reading the route creates the data maps of its values, which can fail too
+            if (!root.TryResolveRoute(path, null, out var resolved, out var error)) return Failed(error);
 
-        var route = WithShownHandles(resolved.Route, root);
-        return await root.NavigateToAsync(initiator, route, historyMode);
+            var route = WithShownHandles(resolved.Route, root);
+            return await root.NavigateToAsync(initiator, route, historyMode);
+        }
+        catch (Exception ex)
+        {
+            return Failed(ex);
+        }
+#pragma warning restore CA1031 // Do not catch general exception types
     }
 
     /// <summary>

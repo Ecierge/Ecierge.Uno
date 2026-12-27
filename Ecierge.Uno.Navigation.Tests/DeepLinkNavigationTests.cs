@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging.Testing;
 
 /// <summary>
 /// Opening the page that a link names: the common part of what is shown stays, the rules still decide, and a link that
@@ -367,6 +368,53 @@ public class DeepLinkNavigationTests
     }
 
     [TestMethod]
+    public async Task A_link_to_a_dialog_that_has_no_view_must_fail_with_the_exception()
+    {
+        using var host = NavigationTestHost.Create(
+            (_, _, routes) => routes.Register((_, _) => [new DialogSegment("Broken")]),
+            configureOptions: options => options with { DeepLinkScheme = "ecierge-console" });
+
+        var response = await host.Root.NavigateToLinkAsync(this, new Uri("ecierge-console:!Broken"));
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected a failure, as for a page that has no view.");
+        Assert.IsInstanceOfType<InvalidOperationException>(failed.Error, "Expected the mistake in the registration not to be taken for a wrong link.");
+    }
+
+    [TestMethod]
+    public async Task A_link_to_a_page_whose_view_cannot_be_created_must_fail_with_the_exception()
+    {
+        using var host = CreateHost();
+        await host.Root.NavigateRouteAsync(this, "Login");
+        var error = new InvalidOperationException("The view cannot be created");
+        host.Plan.Hold = (_, request) => request.NameSegment.Name == "Menu" ? Task.FromException(error) : null;
+
+        var response = await host.Root.NavigateToLinkAsync(this, new Uri("ecierge-console://Building/b1/Menu"));
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected a failure, so that whoever opens a link needs no handler of exceptions besides it.");
+        Assert.AreSame(error, failed.Error, "Expected the exception of the view.");
+        Assert.AreEqual(error.Message, Assert.ContainsSingle(failed.Errors), "Expected the reason to be told.");
+        Assert.AreEqual("Building/b1", failed.Route.ToPath(), "Expected the route up to the page that failed.");
+        Assert.AreSequenceEqual(new[] { "Login", "Building/b1" }, host.Root.Journal.Entries.Select(e => e.Path), "Expected the history to have the page that is shown, and not the one that failed.");
+    }
+
+    [TestMethod]
+    public async Task A_link_to_a_value_whose_data_map_cannot_be_created_must_fail_with_the_exception()
+    {
+        var error = new InvalidOperationException("The data map cannot be created");
+        using var host = CreateHost(services =>
+        {
+            services.RemoveAll<BuildingMap>();
+            services.AddSingleton<BuildingMap>(_ => throw error);
+        });
+
+        var response = await host.Root.NavigateToLinkAsync(this, new Uri("ecierge-console://Building/b1/Menu"));
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected a failure.");
+        Assert.AreSame(error, failed.Error, "Expected the exception of the data map.");
+        Assert.IsEmpty(host.Root.Requests, "Expected no navigation.");
+    }
+
+    [TestMethod]
     public async Task A_missing_argument_must_be_refused()
     {
         using var host = CreateHost();
@@ -722,6 +770,22 @@ public class DeepLinkNavigationTests
         source.Receive(link);
 
         Assert.AreEqual($"The link {named} could not be opened", Assert.ContainsSingle(log.Messages), "Expected the link to be named without what can hold a secret.");
+    }
+
+    [TestMethod]
+    public void A_link_whose_page_fails_must_be_logged_with_the_exception()
+    {
+        var logs = new FakeLogCollector();
+        var error = new InvalidOperationException("The server is down");
+        using var host = CreateHost(services => services.AddSingleton(new BuildingServer { Answer = _ => Task.FromException<Building>(error) }));
+        var source = new RunningSource();
+        new DeepLinkReceiver(source, new FakeLogger(logs)).Connect(host.Root, 1);
+
+        source.Receive("ecierge-console://Building/b1/Menu");
+
+        var record = Assert.ContainsSingle(logs.GetSnapshot(), "Expected one entry about the link.");
+        Assert.AreEqual(LogLevel.Error, record.Level, "Expected a page that fails to be an error, unlike a link that names no page.");
+        Assert.AreSame(error, record.Exception, "Expected the cause to be in the log.");
     }
 
     private sealed class NoWindow : IDeepLinkTargetSelector
