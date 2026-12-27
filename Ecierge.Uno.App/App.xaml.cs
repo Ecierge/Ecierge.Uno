@@ -148,9 +148,11 @@ public partial class App : Application
                             new NameSegment("Details", isDefault: true) { Title = "Details", Breadcrumb = BreadcrumbVisibility.Hidden },
                             new NameSegment("Notes") { Title = "Notes" }))
                         { Title = "Second page" },
+                    // The content of the dialog is the main page, which has three tabs
                     new DialogSegment("ContentDialog", views[typeof(MainContentDialog)], nested:[
                             new ("Tab1", isDefault: true),
                             new ("Tab2"),
+                            new ("Tab3"),
                         ]),
                     new ("PageContentControl", views[typeof(PageContentControlPage)], new DataSegment("name", data[typeof(Entity)]))
             //    ]

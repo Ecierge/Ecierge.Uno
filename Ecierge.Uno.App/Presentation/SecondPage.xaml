@@ -81,17 +81,19 @@
           </i:EventTriggerBehavior>
         </i:Interaction.Behaviors>
       </Button>
+      <!-- The tabs are the region of this page, so a route that is local to the page starts among them. The main page is
+           in the region around them, which ../ goes to -->
       <Button Content="Go to Main default local">
         <i:Interaction.Behaviors>
           <i:EventTriggerBehavior EventName="Click">
-            <nav:NavigateLocalRouteAction Route="Main" />
+            <nav:NavigateLocalRouteAction Route="../Main" />
           </i:EventTriggerBehavior>
         </i:Interaction.Behaviors>
       </Button>
       <Button Content="Go to Main Tab2 local">
         <i:Interaction.Behaviors>
           <i:EventTriggerBehavior EventName="Click">
-            <nav:NavigateLocalRouteAction Route="Main/Tab2" />
+            <nav:NavigateLocalRouteAction Route="../Main/Tab2" />
           </i:EventTriggerBehavior>
         </i:Interaction.Behaviors>
       </Button>
