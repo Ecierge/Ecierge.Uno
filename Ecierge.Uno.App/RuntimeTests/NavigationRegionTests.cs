@@ -568,6 +568,24 @@ public sealed class NavigationRegionTests
         Assert.AreSame(first, view.SelectedItem, "Expected the item of the page that is shown.");
     }
 
+    [TestMethod]
+    public async Task A_navigation_view_with_a_content_navigator_that_shows_an_item_when_its_region_is_attached_must_report_the_route_of_the_item()
+    {
+        var tree = await CreateTreeAsync();
+        var item = new NavigationViewItem { Content = "Tab2" };
+        global::Ecierge.Uno.Navigation.Route.SetSegmentName(item, "Tab2");
+        var view = new NavigationView { PaneDisplayMode = NavigationViewPaneDisplayMode.Top, MenuItems = { item } };
+        global::Ecierge.Uno.Navigation.NavigationRegion.SetNavigatorType(view, typeof(global::Ecierge.Uno.Navigation.Navigators.NavigationViewContentNavigator));
+        await ShowInHostAsync(tree, view);
+        view.SelectedItem = item;
+        await UIHelper.WaitForIdle();
+
+        view.AttachRegion(MainSegment);
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual("Tab2", tree.RootRegion.Navigator.ActualRoute.ToPath(), "Expected the region of the view to report the item that the view shows.");
+    }
+
     /// <summary>
     /// Shows a navigation view of the page Catalog that has opened the item 42, with a navigation view of the page Details
     /// inside, whose item History is not selected yet.
