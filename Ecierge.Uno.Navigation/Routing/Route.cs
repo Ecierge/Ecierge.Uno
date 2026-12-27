@@ -113,12 +113,12 @@ public record Route
     public INavigationData Data { get; init; }
 
     /// <summary>
-    /// Gets the data that the caller gave when the route was read from a text or built from a segment, without what
-    /// the data segments of the route write. The route that a navigator shows keeps it for the history, and the one
-    /// of a page inside a dialog keeps what the dialog got. A route that is made from another one, as
+    /// Gets the data that the caller gave when the route was read from a text, built from a segment or created with its
+    /// steps, without what the data segments of the route write. The route that a navigator shows keeps it for the
+    /// history, and the one of a page inside a dialog keeps what the dialog got. A route that is made from another one, as
     /// <see cref="Join"/> or <see cref="Take"/> make it, keeps it too, except for a name that a data step which the new
     /// route adds writes (see <see cref="Add(DataSegment, string, Task, INavigationData)"/>), as <see cref="WithGiven"/>
-    /// leaves it out; it is empty for any other route.
+    /// leaves it out.
     /// <see cref="Data"/> also holds what the route took from the pages above it, and a dialog replaces that with what
     /// the pages that it is opened over hold. A dialog gets what the caller gave over both, also when the route holds
     /// another value under its name by then.
@@ -132,9 +132,7 @@ public record Route
     /// <param name="given">The data that the caller gave, or <see langword="null"/> if none was given.</param>
     /// <returns>The route that remembers what was given.</returns>
     internal Route WithGiven(INavigationData? given)
-     => given is null
-        ? this
-        : this with { Given = given.RemoveRange(Segments.OfType<DataSegmentInstance>().Select(step => step.DataSegment.Name)) };
+     => this with { Given = given?.RemoveRange(Segments.OfType<DataSegmentInstance>().Select(step => step.DataSegment.Name)) ?? NavigationData.Empty };
 
     /// <summary>
     /// Gives the route of a page below the pages of another route with what its caller gave for it. Inside a dialog the
@@ -181,6 +179,8 @@ public record Route
             throw new InvalidOperationException("Dialog segment cannot be nested.");
         Segments = segments;
         Data = data ?? NavigationData.Empty;
+        // Whoever makes a route by hand gives all of its data; the library sets it where it adds data of its own
+        Given = Data.RemoveRange(segments.OfType<DataSegmentInstance>().Select(step => step.DataSegment.Name));
     }
 
     /// <summary>

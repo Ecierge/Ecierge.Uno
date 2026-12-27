@@ -89,6 +89,12 @@ internal interface IRouteBoundEntity
     /// </summary>
     /// <param name="task">The task.</param>
     bool IsAttempt(Task task);
+
+    /// <summary>
+    /// Gets the task of the current attempt to load the entity, without starting one; <see langword="null"/> if none has
+    /// been started.
+    /// </summary>
+    Task? CurrentAttempt { get; }
 }
 
 /// <summary>
@@ -113,6 +119,17 @@ public sealed class NavigationEntity<TEntity> : INavigationEntity, IRouteBoundEn
     INavigationData? IRouteBoundEntity.Context => Context;
 
     bool IRouteBoundEntity.IsAttempt(Task task) => attempts.TryGetValue(task, out _);
+
+    Task? IRouteBoundEntity.CurrentAttempt
+    {
+        get
+        {
+            lock (gate)
+            {
+                return task;
+            }
+        }
+    }
 
     /// <summary>
     /// Creates a handle of an entity that is not loaded yet.

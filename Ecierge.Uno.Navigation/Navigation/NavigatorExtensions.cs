@@ -619,7 +619,7 @@ public static class NavigatorExtensions
 
                     case DialogSegmentInstance dialogSegmentInstance:
                         // The dialog and the pages inside it get the values of the dialog and of the pages under it
-                        route = route.OpenedOver(stepIndex, currentNavigator.LeafNavigator.Route, above, dialogData, navigator.ServiceProvider);
+                        route = route.OpenedOver(stepIndex, currentNavigator.LeafUnderDialog.Route, above, dialogData, navigator.ServiceProvider);
                         var parentSegment =
                             i > 0 ?
                             navigatableSegments[i - 1].Segment :
@@ -880,7 +880,7 @@ public static class NavigatorExtensions
                 if (hasNoRegion && !tail[0].IsDialog)
                     return Failed($"The page '{start.Route.ToPath()}' has no region to show '{tail[0].Segment.Name}'");
 
-                var data = changed == 0 ? target.Data : target.Data.SharedWith(chain[changed - 1].Route, tail);
+                var data = changed == 0 ? target.Data : target.Data.SharedWith(chain[changed - 1].Route, tail).WithoutHandlesUnderOthers(tail);
                 // What the caller gave a dialog stays over what the pages that stay hold, as when the dialog was opened,
                 // so the handles that were made with it are kept. Pages that are shown again keep their own values
                 if (tail is [{ IsDialog: true }, ..]) data = data.Union(target.Given);
@@ -1271,7 +1271,7 @@ public static class NavigatorExtensions
         var (data, missing) = NameSegment.AppendDefaultSegments(
             page, parent => parent.Nested.FirstOrDefault(s => s.IsDefault), navigator.ServiceProvider, steps, navigator.Route.Data
         );
-        return missing is not null || steps.Count == 0 ? null : new Routing.Route(steps.ToImmutableArray(), data);
+        return missing is not null || steps.Count == 0 ? null : new Routing.Route(steps.ToImmutableArray(), data) { Given = NavigationData.Empty };
     }
 
     /// <summary>

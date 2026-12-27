@@ -1396,4 +1396,59 @@ public class NavigationDataMapTests
 
         Assert.AreEqual("b2", room.BuildingId, "Expected the building that is given and not the one that is shown.");
     }
+
+    [TestMethod]
+    public async Task The_handle_of_a_dialog_must_not_keep_the_building_of_a_page_that_was_left()
+    {
+        using var host = CreateRoomHost([], inShell: true);
+        await host.Root.NavigateRouteAsync(this, "Shell/Building/b1");
+        var shell = host.Root.ChildNavigator!;
+        await shell.NavigateRouteAsync(this, "Wing/w1");
+
+        await shell.NavigateRouteAsync(this, "!EditRoom/r1");
+        var context = ((IRouteBoundEntity)host.Root.ActualRoute.Data[RoomName]).Context!;
+
+        Assert.IsTrue(context.ContainsKey(WingName), "Expected the page that the dialog is opened over.");
+        Assert.IsFalse(context.ContainsKey(Name), "Expected no building, whose page was left.");
+    }
+
+    [TestMethod]
+    public async Task A_whole_route_below_the_shown_page_must_load_with_the_handle_of_that_page()
+    {
+        using var host = CreateRoomHost([]);
+        await host.Root.NavigateRouteAsync(this, "Building/b1");
+        var shown = host.Root.ActualRoute.Data[Name];
+
+        await host.Root.NavigateToAsync(this, host.Root.ParseRoute("Building/b1/Room/r1"));
+        var room = (IRouteBoundEntity)host.Root.ActualRoute.Data[RoomName];
+
+        Assert.AreSame(shown, room.Context![Name], "Expected the loader of the room to get the building that is shown.");
+    }
+
+    [TestMethod]
+    public async Task A_building_that_a_route_made_by_hand_gives_to_a_dialog_must_win()
+    {
+        using var host = CreateRoomHost([], inShell: true);
+        var shell = await OpenShellWithAnotherBuildingAsync(host);
+        var given = DataWith(host.Root.Route.Data[Name]);
+        var dialog = (DialogSegment)host.Services.GetRequiredService<IRouteRegistry>().RootSegment["EditRoom"];
+        var route = new Routing.Route([new Routing.DialogSegmentInstance(dialog), new Routing.DataSegmentInstance(dialog.DataSegment!, "r1", null)], given);
+
+        await shell.NavigateRouteAsync(this, route);
+        var room = await ((NavigationEntity<Room>)host.Root.ActualRoute.Data[RoomName]).GetAsync();
+
+        Assert.AreEqual("b1", room.BuildingId, "Expected the building that is given and not the one that is shown.");
+    }
+
+    [TestMethod]
+    public async Task A_handle_that_was_made_before_the_tenant_was_known_must_not_be_reused_once_the_route_has_it()
+    {
+        using var host = CreateOfficeHost();
+        var first = host.Root.ParseRoute("Office/o1");
+
+        var second = host.Root.ParseRoute("Office/o1", first.Data.SetItem(TenantName, "t1"));
+        var office = await ((NavigationEntity<Office>)second.Data[OfficeName]).GetAsync();
+
+        Assert.AreEqual("t1", office.TenantId, "Expected the office of the tenant that the route holds.");
+    }
 }

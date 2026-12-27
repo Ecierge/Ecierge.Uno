@@ -512,6 +512,19 @@ public abstract class Navigator
     }
 
     /// <summary>
+    /// Gets the innermost region below this one that is in no dialog, which a dialog is opened over.
+    /// </summary>
+    internal Navigator LeafUnderDialog
+    {
+        get
+        {
+            var region = this;
+            while (region.ChildNavigator is { } child and not IDialogNavigator) region = child;
+            return region;
+        }
+    }
+
+    /// <summary>
     /// Gets this region, or the one that the dialog around it is open over when it is inside a dialog.
     /// </summary>
     internal Navigator OutsideDialog

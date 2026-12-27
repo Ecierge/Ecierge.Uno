@@ -245,7 +245,7 @@ internal static class RouteExtensions
                 && (HandleOf(route.Data, name, map.EntityType, step.Primitive) ?? step.KeptHandle) is { } known)
                 data = data.SetItem(name, known);
             var held = HandleOf(data, name, map.EntityType, step.Primitive);
-            var seen = data.SeenOnceBy(step.DataSegment, serviceProvider, steps, looks);
+            var seen = data.SeenOnceBy(step.DataSegment, serviceProvider, steps, looks).WithoutHandleOfFewerValues(step.DataSegment);
             // A step that was taken from another route keeps the task that loaded its entity there. When the handle that was
             // made with that task or started it is under other parents here, the task goes with it. A task that the caller
             // supplies for the step is another one, and stays
@@ -294,6 +294,29 @@ internal static class RouteExtensions
                     && !string.Equals(other.Primitive, step.Primitive, StringComparison.OrdinalIgnoreCase)
             );
             if (!isTaken && shown.Data.TryGetValue(name, out var value)) data = data.SetItem(name, value);
+        }
+
+        return data;
+    }
+
+    /// <summary>
+    /// Takes out the handles of the steps that would load their entities with other handles of the pages above than the
+    /// data holds now, so that they are made again with those. A route that was read again has handles of its own, and the
+    /// loader would wait for an entity that no page shows. A handle that has loaded its entity, or is loading it, stays: the
+    /// history keeps the pages with the entities that they had.
+    /// </summary>
+    /// <param name="data">The data of the route, with the values of the pages that stay (see <see cref="SharedWith"/>).</param>
+    /// <param name="steps">The steps of the pages that are shown below them.</param>
+    /// <returns>The data, which holds the value of an entity instead of a handle that was taken out.</returns>
+    internal static INavigationData WithoutHandlesUnderOthers(this INavigationData data, ImmutableArray<RouteSegmentInstance> steps)
+    {
+        foreach (var step in steps.OfType<DataSegmentInstance>())
+        {
+            if (data.TryGetValue(step.DataSegment.Name, out var value)
+                && value is INavigationEntity handle and IRouteBoundEntity { Context: { } made } bound
+                && bound.HasNothingLoaded()
+                && made.Any(pair => pair.Value is INavigationEntity && data.TryGetValue(pair.Key, out var held) && held is INavigationEntity && !ReferenceEquals(held, pair.Value)))
+                data = data.SetItem(step.DataSegment.Name, handle.Primitive);
         }
 
         return data;
@@ -404,7 +427,7 @@ internal static class RouteExtensions
     /// </param>
     /// <returns>The data. The entities above the segment are in it as handles, as the loaders expect them.</returns>
     public static INavigationData AsSeenBy(this INavigationData data, DataSegment segment, IServiceProvider serviceProvider, IEnumerable<RouteSegmentInstance>? steps = null)
-     => data.SeenOnceBy(segment, serviceProvider, steps, new Looks());
+     => data.SeenOnceBy(segment, serviceProvider, steps, new Looks()).WithoutHandleOfFewerValues(segment);
 
     /// <summary>
     /// Does what <see cref="AsSeenBy"/> does, and only once for a segment and the same data. The handle of a parent is
@@ -468,6 +491,29 @@ internal static class RouteExtensions
         return place == HandlePlace.Unknown && held.TryGetLoadedEntity(out _) && held.LoadTask is { IsCompletedSuccessfully: true } loaded
             ? data.SetItem(segment.Name, loaded)
             : data.SetItem(segment.Name, held.Primitive);
+    }
+
+    private static bool HasNothingLoaded(this IRouteBoundEntity handle)
+     => handle.CurrentAttempt is null or { IsFaulted: true } or { IsCanceled: true };
+
+    /// <summary>
+    /// Takes the handle of a segment out of the data that the segment may see when the data has a value that no segment is
+    /// named after and that the handle was made without: its loader may need it. A handle that has loaded its entity, or is
+    /// loading it, did without the value and stays.
+    /// </summary>
+    /// <param name="seen">The data that the segment may see (see <see cref="AsSeenBy"/>).</param>
+    /// <param name="segment">The data segment.</param>
+    /// <returns>The data, which holds the value of the entity instead of a handle that was taken out.</returns>
+    private static INavigationData WithoutHandleOfFewerValues(this INavigationData seen, DataSegment segment)
+    {
+        if (!seen.TryGetValue(segment.Name, out var value)
+            || value is not (INavigationEntity handle and IRouteBoundEntity { Context: { } made } bound)
+            || !bound.HasNothingLoaded()
+            || seen.Keys.All(made.ContainsKey))
+            return seen;
+
+        var segmentNames = DataSegmentsBelow(RootOf(segment).Nested).Select(other => other.Name).ToHashSet(nameComparer);
+        return seen.Keys.All(name => segmentNames.Contains(name) || made.ContainsKey(name)) ? seen : seen.SetItem(segment.Name, handle.Primitive);
     }
 
     /// <summary>
