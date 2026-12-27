@@ -229,4 +229,37 @@ public class StaleNavigationTests
         Assert.AreSequenceEqual(new[] { "Login" }, Paths(host), "Expected the next navigation to be recorded.");
         Assert.AreEqual(2, announced, "Expected one announcement for the navigation and one for the next, none for the repeated end.");
     }
+
+    [TestMethod]
+    public async Task A_page_that_was_shown_while_a_navigation_never_ended_must_stay_in_the_history()
+    {
+        var time = new FakeTimeProvider();
+        using var host = CreateHost(time);
+        _ = Start(host);
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        time.Advance(StaleAfter + TimeSpan.FromSeconds(1));
+
+        await host.Root.NavigateRouteAsync(this, "Login");
+
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu", "Login" }, Paths(host), "Expected the page that the user left to be an entry, as it was shown.");
+    }
+
+    [TestMethod]
+    public async Task A_stale_navigation_that_ends_late_must_be_recorded_with_its_page()
+    {
+        var time = new FakeTimeProvider();
+        var rules = new TaskCompletionSource<bool>();
+        var isHeld = false;
+        using var host = CreateHost(time, rules: new GatedAuthorizationService(route => isHeld && route.ToPath().EndsWith("Assets") ? rules.Task : null));
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        isHeld = true;
+        var slow = host.Root.NavigateRouteAsync(this, "Building/b1/Assets").AsTask();
+        time.Advance(StaleAfter + TimeSpan.FromSeconds(1));
+        await Start(host).CompleteAsync(Success(host));
+
+        rules.SetResult(true);
+        await slow.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken);
+
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu", "Building/b1/Assets" }, Paths(host), "Expected the page that was shown late to get an entry.");
+    }
 }
