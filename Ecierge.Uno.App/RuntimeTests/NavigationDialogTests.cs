@@ -8,6 +8,8 @@ using Ecierge.Uno.Navigation;
 using Ecierge.Uno.Navigation.Navigators;
 
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -29,8 +31,16 @@ public sealed class NavigationDialogTests
      => CheckGoingBackAndForwardAsync("!ContentDialog/Tab1");
 
     [TestMethod]
+    public Task Going_back_and_forward_must_close_and_open_a_content_dialog_with_its_third_tab()
+     => CheckGoingBackAndForwardAsync("!ContentDialog/Tab3");
+
+    [TestMethod]
     public Task Going_back_and_forward_must_close_and_open_a_page_in_a_dialog_with_its_tab()
      => CheckGoingBackAndForwardAsync("!Dialog/Tab1");
+
+    [TestMethod]
+    public Task Going_back_and_forward_must_close_and_open_a_page_in_a_dialog_with_its_third_tab()
+     => CheckGoingBackAndForwardAsync("!Dialog/Tab3");
 
     private async Task CheckGoingBackAndForwardAsync(string dialogRoute)
     {
@@ -94,6 +104,25 @@ public sealed class NavigationDialogTests
         {
             await CloseDialogAsync(navigator);
         }
+    }
+
+    [TestMethod]
+    [DataRow("Go to Main default local", "Main/Tab1")]
+    [DataRow("Go to Main Tab2 local", "Main/Tab2")]
+    public async Task The_local_buttons_of_the_second_page_must_open_the_main_page(string text, string expected)
+    {
+        var root = new ContentControl();
+        await UIHelper.Load(root);
+        var navigator = TestRootRegion.Attach(root).Navigator;
+        await navigator.NavigateRouteAsync(this, "Second/sunset-tower/Details");
+        await UIHelper.WaitForIdle();
+        var button = UIHelper.GetChildren<Button>(root).Single(button => Equals(button.Content, text));
+
+        ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
+        // Nobody can await the navigation that the action starts
+        for (var attempt = 0; attempt < 100 && navigator.ActualRoute.ToPath() != expected; attempt++) await Task.Delay(20);
+
+        Assert.AreEqual(expected, navigator.ActualRoute.ToPath(), "Expected the button to open the main page, which is in the region around the tabs of its page.");
     }
 
     private static async Task<Navigator> CreateRootNavigatorAsync()
