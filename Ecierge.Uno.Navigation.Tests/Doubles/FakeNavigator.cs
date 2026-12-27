@@ -212,6 +212,11 @@ internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
     public int CloseCount { get; private set; }
 
     /// <summary>
+    /// Gets how many times the dialog was asked to close, also when it refused.
+    /// </summary>
+    public int AskedToCloseCount { get; private set; }
+
+    /// <summary>
     /// Gets the view model of the view of the dialog, or <see langword="null"/> if the view has none.
     /// </summary>
     public object? ViewModel { get; private set; }
@@ -245,6 +250,7 @@ internal sealed class FakeDialogNavigator : Navigator, IDialogNavigator
     {
         // As a content dialog, which is hidden through its control
         if (!Dispatcher.HasThreadAccess) throw new InvalidOperationException("The dialog is closed off the thread of the user interface.");
+        AskedToCloseCount++;
         if (RefusesToClose) return Task.FromResult(false);
 
         if (IsOpen) CloseCount++;

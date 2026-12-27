@@ -4,6 +4,7 @@ using Ecierge.Uno.Navigation;
 using Ecierge.Uno.Navigation.Tests.Doubles;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 /// <summary>
 /// Dialogs and the history. By default an open dialog is an entry of the history, so going back closes it; with
@@ -405,6 +406,89 @@ public class NavigationDialogTests
         Assert.AreEqual("Login", host.Root.Journal.Current!.Path, "Expected the page that is shown to be current.");
         Assert.IsFalse(host.Root.Journal.CanGoBack, "Expected Back not to open the dialog that is closed.");
         Assert.AreSequenceEqual(new[] { "Login", "Login/!Edit/Name" }, Paths(host), "Expected the page in the place of the first entry of the dialog, and the last one available through Forward.");
+    }
+
+    [TestMethod]
+    [DataRow(false, HistoryMode.Push, DisplayName = "requested over the page")]
+    [DataRow(true, HistoryMode.Push, DisplayName = "requested inside the dialog")]
+    [DataRow(false, HistoryMode.Replace, DisplayName = "in place of the entry of the dialog")]
+    public async Task A_dialog_must_take_the_place_of_the_dialog_that_is_open(bool isInsideDialog, HistoryMode historyMode)
+    {
+        using var host = NavigationTestHost.Create(RegisterPageWithDialogs);
+        await host.Root.NavigateRouteAsync(this, "Login/!Confirm");
+        var confirm = Dialog(host);
+
+        var response = await (isInsideDialog ? host.Root.LeafNavigator : host.Root).NavigateRouteAsync(this, "!Edit", historyMode: historyMode);
+
+        Assert.IsTrue(response.Success, "Expected the dialog to be opened.");
+        Assert.IsFalse(confirm.IsOpen, "Expected the dialog that was open to be closed, because only one is open at a time.");
+        Assert.IsTrue(Dialog(host).IsOpen, "Expected the new dialog to be open.");
+        Assert.AreEqual("Login/!Edit", host.Root.ActualRoute.ToPath(), "Expected the new dialog over the page.");
+        Assert.AreSequenceEqual(new[] { "Login", "Login/!Edit" }, Paths(host), "Expected the new dialog in the place of the one that is closed.");
+        Dialog(host).CloseByUser();
+        Assert.AreEqual("Login", host.Root.Journal.Current!.Path, "Expected the closing of the new dialog to lead to the page.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_must_not_take_the_place_of_a_dialog_that_refuses_to_close()
+    {
+        using var host = NavigationTestHost.Create(RegisterPageWithDialogs);
+        await host.Root.NavigateRouteAsync(this, "Login/!Confirm");
+        var confirm = Dialog(host);
+        confirm.RefusesToClose = true;
+
+        var response = await host.Root.NavigateRouteAsync(this, "!Edit");
+
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected no second dialog.");
+        Assert.AreSequenceEqual(new[] { "The dialog 'Confirm' did not close" }, failed.Errors, "Expected the reason.");
+        Assert.IsTrue(confirm.IsOpen, "Expected the dialog to stay.");
+        Assert.AreEqual("Login/!Confirm", host.Root.ActualRoute.ToPath(), "Expected the route of the dialog that stays.");
+        Assert.AreEqual("Login/!Confirm", host.Root.Journal.Current!.Path, "Expected the history to stay at that dialog.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_the_rules_refuse_must_leave_the_dialog_that_is_open()
+    {
+        using var host = NavigationTestHost.Create(
+            RegisterPageWithDialogs,
+            services => services.RemoveAll<IAuthorizationService>().AddSingleton<IAuthorizationService>(
+                new PredicateAuthorizationService(route => !route.ToPath().EndsWith("!Edit", StringComparison.Ordinal))));
+        await host.Root.NavigateRouteAsync(this, "Login/!Confirm");
+        var confirm = Dialog(host);
+
+        var response = await host.Root.NavigateRouteAsync(this, "!Edit");
+
+        Assert.IsInstanceOfType<NavigationDeniedResponse>(response, "Expected the dialog to be refused.");
+        Assert.IsTrue(confirm.IsOpen, "Expected nothing to close for a dialog that is not allowed.");
+        Assert.AreEqual("Login/!Confirm", host.Root.Journal.Current!.Path, "Expected the history to stay at that dialog.");
+    }
+
+    [TestMethod]
+    [DataRow("Confirm", DisplayName = "another dialog")]
+    [DataRow("Edit", DisplayName = "the same dialog")]
+    public async Task A_dialog_that_was_opened_while_a_route_with_a_dialog_waited_for_the_rules_must_stay(string opened)
+    {
+        var rules = new TaskCompletionSource<bool>();
+        var isHeld = false;
+        using var host = NavigationTestHost.Create(
+            RegisterPageWithDialogs,
+            services => services.RemoveAll<IAuthorizationService>().AddSingleton<IAuthorizationService>(
+                new GatedAuthorizationService(route => isHeld && route.ToPath() == "Login/!Edit" ? rules.Task : null)));
+        await host.Root.NavigateRouteAsync(this, "Login");
+        isHeld = true;
+        var waiting = host.Root.NavigateToAsync(this, host.Root.ParseRoute("Login/!Edit")).AsTask();
+        isHeld = false;
+        await host.Root.NavigateRouteAsync(this, "!" + opened);
+        var dialog = Dialog(host);
+
+        rules.SetResult(true);
+        var response = await waiting;
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the older navigation to be given up.");
+        Assert.IsTrue(dialog.IsOpen, "Expected the dialog that was opened last to stay.");
+        Assert.AreSame(dialog, Dialog(host), "Expected no other dialog in its place.");
+        Assert.AreEqual("Login/!" + opened, host.Root.ActualRoute.ToPath(), "Expected the route of the dialog that is open.");
+        Assert.AreSequenceEqual(new[] { "Login", "Login/!" + opened }, Paths(host), "Expected the dialog once in the history.");
     }
 
     [TestMethod]

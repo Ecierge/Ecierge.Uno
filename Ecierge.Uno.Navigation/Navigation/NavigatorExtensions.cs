@@ -359,6 +359,10 @@ public static class NavigatorExtensions
     /// are recorded, and a retry that succeeds takes the place of their entry. A <see cref="HistoryMode.Reset"/> that
     /// fails adds them to the history instead of clearing it.
     /// </para>
+    /// <para>
+    /// Only one dialog is open at a time. A route that starts with a dialog closes the one that is open, also when the
+    /// navigator is inside it, and the new dialog takes its place over the page and in the history. When the open dialog
+    /// refuses to close, it stays and the navigation fails.
     /// </para>
     /// <para>
     /// Going back or forward before the navigation ends gives it up: it creates no more pages, and the response is a
@@ -382,6 +386,8 @@ public static class NavigatorExtensions
         navigator = navigator ?? throw new ArgumentNullException(nameof(navigator));
         route = route ?? throw new ArgumentNullException(nameof(route));
 
+        // A dialog that is requested from inside another one takes its place, over the same page
+        if (route.Segments is [{ IsDialog: true }, ..]) navigator = navigator.OutsideDialog;
         return await navigator.RunAsNavigationAsync(
             historyMode,
             mode,

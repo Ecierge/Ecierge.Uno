@@ -504,12 +504,69 @@ public abstract class Navigator
         ChildNavigatorChanged?.Invoke(this, new NavigatorChangedEventArgs(current, navigator));
     }
 
-    private ValueTask<NavigationResult> NavigateDialogAsync(DialogSegmentNavigationRequest request)
+    /// <summary>
+    /// Gets this region, or the one that the dialog around it is open over when it is inside a dialog.
+    /// </summary>
+    internal Navigator OutsideDialog
     {
+        get
+        {
+            var outside = this;
+            for (var region = this; region is not null; region = region.Parent)
+            {
+                if (region is IDialogNavigator && region.Parent is { } under) outside = under;
+            }
+
+            return outside;
+        }
+    }
+
+    /// <summary>
+    /// The order of the navigation that opens the dialog of this navigator (see <see cref="NavigationRequest.Order"/>).
+    /// </summary>
+    private long orderOfDialog;
+
+    /// <summary>
+    /// Closes the dialog that is open, because only one is open at a time, and moves the history back from it, as when the
+    /// user closes it before the next one opens. A dialog that a later navigation has opened stays, and the request is given
+    /// up.
+    /// </summary>
+    /// <param name="request">The request for the next dialog.</param>
+    /// <returns>The result when the next dialog cannot be opened, or <see langword="null"/>.</returns>
+    private async ValueTask<NavigationResult?> CloseDialogBeforeNextAsync(DialogSegmentNavigationRequest request)
+    {
+        bool IsLeft() => request.Superseded.IsCancellationRequested || (request.Order > 0 && DialogsBelow().Any(dialog => dialog.orderOfDialog > request.Order));
+
+        var open = DialogsBelow();
+        if (open.Count == 0) return null;
+        if (!IsLeft() && await CloseDialogsAsync(open) is { } reason) return new NavigationResult(reason);
+
+        var closed = open.Where(dialog => !ReferenceEquals(dialog.Parent?.ChildNavigator, dialog)).ToList();
+        if (closed.Count > 0)
+        {
+            // The opening of the dialog may still wait to be recorded, also for the end of this navigation
+            await ServiceProvider.GetRequiredService<IRouteUpdater>().PublishPendingAsync(this, isOpenIncluded: true);
+            closed.ForEach(DialogHistory.UpdateHistory);
+        }
+
+        // Whoever has heard of the closing can have opened another dialog, which is newer than this one
+        return IsLeft() || DialogsBelow().Count > 0 ? SupersededResult() : null;
+    }
+
+    /// <summary>
+    /// Opens a dialog over the innermost region below this one, in place of the dialog that is open.
+    /// </summary>
+    /// <param name="request">The request for the dialog.</param>
+    /// <returns>The result of the navigation.</returns>
+    private async ValueTask<NavigationResult> NavigateDialogAsync(DialogSegmentNavigationRequest request)
+    {
+        if (await Dispatcher.EnqueueAsync(() => CloseDialogBeforeNextAsync(request)) is { } notOpened) return notOpened;
+
         var dialogScope = Scope.CreateDialogScope(request.Segment, this);
         var navigator = dialogScope.Region.Navigator;
+        navigator.orderOfDialog = request.Order;
         request.Handle = true;
-        return navigator.NavigateAsync(request);
+        return await navigator.NavigateAsync(request);
     }
 
     /// <summary>
