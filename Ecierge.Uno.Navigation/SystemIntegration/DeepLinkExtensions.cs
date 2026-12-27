@@ -27,6 +27,9 @@ public static class DeepLinkExtensions
     /// dialog that cannot be shown, also when its view or its data map throws: whoever opens a link did not write it, so
     /// nothing of what the link names is thrown.
     /// </returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="navigator"/> or <paramref name="link"/> is <see langword="null"/>.
+    /// </exception>
     public static async ValueTask<NavigationResponse> NavigateToLinkAsync(
         this Navigator navigator,
         object initiator,

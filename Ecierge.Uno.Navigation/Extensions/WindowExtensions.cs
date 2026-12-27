@@ -14,6 +14,21 @@ using Microsoft.UI.Xaml.Controls;
 
 public static partial class WindowExtensions
 {
+    /// <summary>
+    /// Puts the shell into the window and opens the first page: the page that <paramref name="initialNavigate"/> opens,
+    /// or else the page that a link asked for, or else the default page of the application.
+    /// </summary>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="serviceProvider"/> is <see langword="null"/>, or the default page needs data.
+    /// </exception>
+    /// <exception cref="ArgumentException">A default page below the default page needs data.</exception>
+    /// <exception cref="ViewMapNotFoundException">The shell has no view map.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <see cref="NavigationOptions.JournalCapacity"/> is less than one.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// A required service is not registered, or no navigator is registered for the navigation root.
+    /// </exception>
     public static async Task NavigateAsync<TShell>(
         [NotNull] this Window window,
         IServiceProvider serviceProvider,
@@ -153,6 +168,14 @@ public static partial class WindowExtensions
         await navigator.NavigateDefaultAsync(initiator, rootSegment, historyMode).ConfigureAwait(true);
     }
 
+    /// <summary>
+    /// Gets the navigator of the shell that <see cref="NavigateAsync{TShell}"/> has put into the window.
+    /// </summary>
+    /// <param name="window">The window.</param>
+    /// <returns>The root navigator of the window.</returns>
+    /// <exception cref="RootNavigationRegionMissingException">
+    /// The content of the window is no shell of the navigation.
+    /// </exception>
     public static Navigator GetRootNavigator([NotNull] this Window window)
     {
         return Navigation.GetRootNavigator((FrameworkElement)window.Content!);

@@ -172,6 +172,7 @@ public record Route
     /// </summary>
     /// <param name="segments">The steps of the route.</param>
     /// <param name="data">The data of the route.</param>
+    /// <exception cref="InvalidOperationException">The segments hold more than one dialog.</exception>
     public Route(ImmutableArray<RouteSegmentInstance> segments, INavigationData? data = null)
     {
         segments = segments.IsDefault ? ImmutableArray<RouteSegmentInstance>.Empty : segments;
@@ -258,6 +259,7 @@ public record Route
     /// </summary>
     /// <param name="route">The route to compare with.</param>
     /// <returns>The number of the common leading steps.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="route"/> is <see langword="null"/>.</exception>
     public int CommonPrefixLength(Route route)
     {
         route = route ?? throw new ArgumentNullException(nameof(route));
@@ -277,6 +279,7 @@ public record Route
     /// </summary>
     /// <param name="route">The route to compare with.</param>
     /// <returns><see langword="true"/> if this route is a prefix of the other.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="route"/> is <see langword="null"/>.</exception>
     public bool IsPrefixOf(Route route) => CommonPrefixLength(route) == Segments.Length;
 
     /// <summary>

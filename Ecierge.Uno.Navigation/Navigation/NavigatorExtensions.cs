@@ -276,8 +276,18 @@ public static class NavigatorExtensions
     /// <param name="route">The route text.</param>
     /// <param name="navigationData">The data to add to the route.</param>
     /// <returns>The route, relative to the region that the text starts in.</returns>
-    /// <exception cref="InvalidRouteException">A segment of the text is not a nested segment of the region.</exception>
+    /// <exception cref="InvalidRouteException">
+    /// A segment of the text is not a nested segment of the region, or a page needs data that the route does not have
+    /// (<see cref="MissingRouteDataException"/>).
+    /// </exception>
+    /// <exception cref="NestedSegmentMissingException">No region has a dialog of a name that the text gives.</exception>
     /// <exception cref="FormatException">The text is not a well formed route.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The text only goes back, starts in a region that has no parent or child region to start in, or has more than one
+    /// dialog; or the data holds a value that is not text for a data segment that has no data map and whose value the
+    /// text does not give, whether the page of the segment is named in the text or is a default page.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A data map does not support a value that the data holds.</exception>
     public static Routing.Route ParseRoute([NotNull] this Navigator navigator, string route, INavigationData? navigationData = null)
     {
         if (navigator.TryResolveRoute(route, navigationData, out var resolved, out var error))
@@ -297,6 +307,19 @@ public static class NavigatorExtensions
     /// <param name="navigationData">The data to add to the route.</param>
     /// <param name="historyMode">What the navigation does to the history.</param>
     /// <returns>The response of the navigation.</returns>
+    /// <exception cref="FormatException"><paramref name="route"/> is not a well formed route.</exception>
+    /// <exception cref="InvalidRouteException">
+    /// A segment of the text is not a nested segment of the region, or a page needs data that the route does not have
+    /// (<see cref="MissingRouteDataException"/>).
+    /// </exception>
+    /// <exception cref="NestedSegmentMissingException">No region has a dialog of a name that the text gives.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The text starts in a region that has no parent or child region to start in, or has more than one dialog; the data
+    /// holds a value that is not text for a data segment that has no data map and whose value the text does not give,
+    /// whether the page of the segment is named in the text or is a default page; or a dialog has no view, or no
+    /// navigator is registered for its view.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A data map does not support a value that the data holds.</exception>
     public static async ValueTask<NavigationResponse> NavigateRouteAsync(
         [NotNull] this Navigator navigator,
         object initiator,
@@ -379,6 +402,13 @@ public static class NavigatorExtensions
     /// <param name="historyMode">What the navigation does to the history.</param>
     /// <param name="mode">How the navigation was started.</param>
     /// <returns>The response of the navigation.</returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="navigator"/> or <paramref name="route"/> is <see langword="null"/>.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// A dialog of the route has no view, or no navigator is registered for its view.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A segment of the route is of a kind that is not known.</exception>
     public static async ValueTask<NavigationResponse> NavigateRouteAsync(
         [NotNull] this Navigator navigator,
         object initiator,
@@ -479,6 +509,10 @@ public static class NavigatorExtensions
         }
     }
 
+    /// <summary>
+    /// Navigates the segments of the route one after another, each through the navigator of its own region.
+    /// </summary>
+    /// <exception cref="NotSupportedException">A segment of the route is of a kind that is not known.</exception>
     private static async ValueTask<NavigationResponse> NavigateSegmentsAsync(
         RouteNavigation navigation,
         Navigator navigator,
@@ -724,6 +758,13 @@ public static class NavigatorExtensions
     /// <param name="historyMode">What the navigation does to the history.</param>
     /// <param name="mode">How the navigation was started.</param>
     /// <returns>The response of the navigation.</returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="navigator"/> or <paramref name="target"/> is <see langword="null"/>.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// A dialog of the route has no view, or no navigator is registered for its view.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A segment of the route is of a kind that is not known.</exception>
     public static async ValueTask<NavigationResponse> NavigateToAsync(
         [NotNull] this Navigator navigator,
         object initiator,
@@ -997,7 +1038,12 @@ public static class NavigatorExtensions
     /// <param name="initiator">The object that starts the navigation.</param>
     /// <param name="steps">The number of the entries to go back.</param>
     /// <returns>The response of the navigation; a failure if there is no entry to go back to.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="navigator"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="steps"/> is less than 1.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A dialog of the entry has no view, or no navigator is registered for its view.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A segment of the entry is of a kind that is not known.</exception>
     public static ValueTask<NavigationResponse> GoBackAsync([NotNull] this Navigator navigator, object initiator, int steps = 1)
      => navigator.GoAsync(initiator, -AtLeastOne(steps));
 
@@ -1008,7 +1054,12 @@ public static class NavigatorExtensions
     /// <param name="initiator">The object that starts the navigation.</param>
     /// <param name="steps">The number of the entries to go forward.</param>
     /// <returns>The response of the navigation; a failure if there is no entry to go forward to.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="navigator"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="steps"/> is less than 1.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A dialog of the entry has no view, or no navigator is registered for its view.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A segment of the entry is of a kind that is not known.</exception>
     public static ValueTask<NavigationResponse> GoForwardAsync([NotNull] this Navigator navigator, object initiator, int steps = 1)
      => navigator.GoAsync(initiator, AtLeastOne(steps));
 
@@ -1026,6 +1077,11 @@ public static class NavigatorExtensions
     /// <param name="initiator">The object that starts the navigation.</param>
     /// <param name="delta">The number of the entries to move; negative goes back.</param>
     /// <returns>The response of the navigation; a failure if there is no entry at the new position.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="navigator"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A dialog of the entry has no view, or no navigator is registered for its view.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A segment of the entry is of a kind that is not known.</exception>
     public static async ValueTask<NavigationResponse> GoAsync([NotNull] this Navigator navigator, object initiator, int delta)
     {
         var root = (navigator ?? throw new ArgumentNullException(nameof(navigator))).RootNavigator;
@@ -1209,6 +1265,14 @@ public static class NavigatorExtensions
     /// <param name="initiator">The object that starts the navigation.</param>
     /// <param name="segment">The segment whose default nested segment is navigated.</param>
     /// <returns>The response of the navigation.</returns>
+    /// <exception cref="ArgumentException">
+    /// The default segment, or a default segment below it, needs data. It is an <see cref="ArgumentNullException"/> when
+    /// the default segment itself does.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The segment, or a default segment below it, has more than one default segment, or a dialog has no view, or no
+    /// navigator is registered for its view.
+    /// </exception>
     public static ValueTask<NavigationResponse> NavigateDefaultAsync([NotNull] this Navigator navigator, object initiator, RouteSegment segment)
      => navigator.NavigateDefaultAsync(initiator, segment, HistoryMode.Push);
 
@@ -1242,6 +1306,17 @@ public static class NavigatorExtensions
     /// <param name="segmentName">The name of the segment.</param>
     /// <param name="data">The data of the segment.</param>
     /// <returns>The response of the navigation.</returns>
+    /// <exception cref="NestedSegmentMissingException">The region inside has no nested segment of the name.</exception>
+    /// <exception cref="ArgumentException">
+    /// The segment, or a default segment below it, needs data that <paramref name="data"/> does not give. It is an
+    /// <see cref="ArgumentNullException"/> when the segment itself needs data and <paramref name="data"/> is
+    /// <see langword="null"/>.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A data map does not support the data.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The content of the navigator has no region inside it, a data segment has no data map and its value is not text, or a
+    /// segment has more than one default segment.
+    /// </exception>
     public static ValueTask<NavigationResponse> NavigateNestedSegmentAsync([NotNull] this Navigator navigator, object initiator, string segmentName, object? data = null)
     {
         var childNavigator = navigator.RequireChildNavigator();
@@ -1258,6 +1333,16 @@ public static class NavigatorExtensions
     /// <param name="segmentName">The name of the segment.</param>
     /// <param name="data">The data of the segment.</param>
     /// <returns>The response of the navigation.</returns>
+    /// <exception cref="NestedSegmentMissingException">The region has no nested segment of the name.</exception>
+    /// <exception cref="ArgumentException">
+    /// The segment, or a default segment below it, needs data that <paramref name="data"/> does not give. It is an
+    /// <see cref="ArgumentNullException"/> when the segment itself needs data and <paramref name="data"/> is
+    /// <see langword="null"/>.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A data map does not support the data.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A data segment has no data map and its value is not text, or a segment has more than one default segment.
+    /// </exception>
     public static ValueTask<NavigationResponse> NavigateLocalSegmentAsync([NotNull] this Navigator navigator, object initiator, string segmentName, object? data = null)
     {
         var nestedSegment = navigator.FindNestedSegmentToNavigate(segmentName);
@@ -1272,6 +1357,16 @@ public static class NavigatorExtensions
     /// <param name="segment">The segment.</param>
     /// <param name="data">The data of the segment.</param>
     /// <returns>The response of the navigation.</returns>
+    /// <exception cref="ArgumentException">
+    /// The segment, or a default segment below it, needs data that <paramref name="data"/> does not give. It is an
+    /// <see cref="ArgumentNullException"/> when the segment itself needs data and <paramref name="data"/> is
+    /// <see langword="null"/>.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A data map does not support the data.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A data segment has no data map and its value is not text, a segment has more than one default segment, or the
+    /// segment is a dialog that has no view, or for whose view no navigator is registered.
+    /// </exception>
     public static ValueTask<NavigationResponse> NavigateLocalSegmentAsync([NotNull] this Navigator navigator, object initiator, NameSegment segment, object? data = null)
     {
         var route = segment.BuildDefaultRoute(navigator.ServiceProvider, data);
@@ -1336,6 +1431,17 @@ public static class NavigatorExtensions
     /// <param name="segmentName">The name of the dialog segment.</param>
     /// <param name="data">The data of the dialog.</param>
     /// <returns>The response of the navigation.</returns>
+    /// <exception cref="NestedSegmentMissingException">No region has a dialog of the name.</exception>
+    /// <exception cref="ArgumentException">
+    /// The dialog, or a default segment below it, needs data that <paramref name="data"/> does not give. It is an
+    /// <see cref="ArgumentNullException"/> when the dialog itself needs data and <paramref name="data"/> is
+    /// <see langword="null"/>.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A data map does not support the data.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A data segment has no data map and its value is not text, a segment has more than one default segment, or the
+    /// dialog has no view, or no navigator is registered for its view.
+    /// </exception>
     public static ValueTask<NavigationResponse> NavigateDialogSegmentAsync([NotNull] this Navigator navigator, object initiator, string segmentName, object? data = default)
     {
         var dialogSegment = navigator.FindDialogSegmentToNavigate(segmentName);

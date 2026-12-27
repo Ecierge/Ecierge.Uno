@@ -83,6 +83,8 @@ public interface IViewRegistryBuilder : IRegistryBuilder<ViewMapBase>
 public class ViewRegistryBuilder(IServiceCollection services) : RegistryBuilder<ViewMapBase>(services), IViewRegistryBuilder
 {
 #pragma warning disable CA1725 // Parameter names should match base declaration
+    /// <inheritdoc />
+    /// <exception cref="ArgumentNullException"><paramref name="view"/> is <see langword="null"/>.</exception>
     protected override void AddItem(ViewMapBase view) => Register(view);
 #pragma warning restore CA1725 // Parameter names should match base declaration
 
@@ -106,6 +108,7 @@ public class ViewRegistryBuilder(IServiceCollection services) : RegistryBuilder<
     /// </summary>
     /// <param name="views">A collection of view maps to register.</param>
     /// <returns>This instance for method chaining.</returns>
+    /// <exception cref="ArgumentNullException">One of the view maps is <see langword="null"/>.</exception>
     public ViewRegistryBuilder Register([NotNull] params IEnumerable<ViewMapBase> views)
     {
         foreach (var view in views) Register(view);

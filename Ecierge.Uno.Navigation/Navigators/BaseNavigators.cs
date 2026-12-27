@@ -34,6 +34,8 @@ public abstract class Navigator<TTarget> : Navigator
     /// Creates a navigator.
     /// </summary>
     /// <param name="serviceProvider">The services of the scope of the region.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="serviceProvider"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">A service of the navigation is not registered.</exception>
     protected Navigator(IServiceProvider serviceProvider) : base(serviceProvider) { }
 }
 
@@ -55,6 +57,9 @@ public abstract class FactoryNavigator<TTarget> : Navigator<TTarget>
     /// </summary>
     /// <param name="request">The request to create the view for.</param>
     /// <returns>The result with the view, or the errors if it could not be created.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The view, or a service that the view or its view model needs, is not registered.
+    /// </exception>
     public NavigationResult CreateView(NavigationRequest request)
     {
         var viewMap = request.View;

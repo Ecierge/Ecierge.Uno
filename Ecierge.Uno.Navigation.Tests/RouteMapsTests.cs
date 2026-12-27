@@ -294,6 +294,22 @@ public class RouteMapsTests
     }
 
     [TestMethod]
+    [DataRow("!Edit", "id")]
+    [DataRow("Order", "OrderNumber")]
+    public async Task A_text_that_names_a_page_must_refuse_a_value_without_a_data_map_that_is_not_text(string text, string name)
+    {
+        using var host = CreateHostWithPlainValues();
+        var data = NavigationData.Empty.SetItem(name, 42);
+
+        Assert.ThrowsExactly<InvalidOperationException>(
+            () => host.Root.ParseRoute(text, data),
+            "Expected reading the text to refuse a value that cannot be written in a route.");
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            async () => await host.Root.NavigateRouteAsync(this, text, data),
+            "Expected the navigation to refuse the value as reading the text does.");
+    }
+
+    [TestMethod]
     [DataRow("!Edit", "id", "!Edit/42")]
     [DataRow("Order", "OrderNumber", "Order/42/Lines")]
     public void BuildDefaultRoute_must_accept_text_as_the_value_of_a_segment_without_a_data_map(string segment, string name, string expected)

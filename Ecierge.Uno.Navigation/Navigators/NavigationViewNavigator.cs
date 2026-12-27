@@ -186,6 +186,9 @@ public class NavigationViewNavigator : SelectorNavigator<NavigationView>
     /// Creates a navigator.
     /// </summary>
     /// <param name="serviceProvider">The services of the scope of the region.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The control of the region is not a <see cref="NavigationView"/>, or its item selector is not registered.
+    /// </exception>
     public NavigationViewNavigator(IServiceProvider serviceProvider) : base(serviceProvider)
     {
         Type itemSelectorType = NavigationRegion.GetItemSelectorType(Target) ?? typeof(ByNameNavigationViewItemSelector);
@@ -323,6 +326,9 @@ public class NavigationViewContentNavigator : ContentControlNavigatorBase<Naviga
     /// Creates a navigator.
     /// </summary>
     /// <param name="serviceProvider">The services of the scope of the region.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The control of the region is not a <see cref="NavigationView"/>, or its item selector is not registered.
+    /// </exception>
     public NavigationViewContentNavigator(IServiceProvider serviceProvider) : base(serviceProvider)
     {
         Type itemSelectorType = NavigationRegion.GetItemSelectorType(Target) ?? typeof(ByNameNavigationViewItemSelector);

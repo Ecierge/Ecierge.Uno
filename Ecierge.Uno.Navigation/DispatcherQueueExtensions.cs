@@ -18,6 +18,16 @@ public static class DispatcherQueueExtensions
 {
     private static readonly bool IsHasThreadAccessPropertyAvailable = true;
 
+    /// <summary>
+    /// Runs an action on the thread of the queue, at once when the caller is on that thread.
+    /// </summary>
+    /// <param name="dispatcher">The queue.</param>
+    /// <param name="function">The action.</param>
+    /// <param name="priority">The priority of the action in the queue.</param>
+    /// <returns>A task that ends with the action, and with its exception if it throws.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The queue takes no more work because its thread has ended. The returned task has this exception.
+    /// </exception>
     public static ValueTask EnqueueAsync(this DispatcherQueue dispatcher, Action function, DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
     {
         if (IsHasThreadAccessPropertyAvailable && dispatcher.HasThreadAccess)
@@ -51,6 +61,17 @@ public static class DispatcherQueueExtensions
         }
     }
 
+    /// <summary>
+    /// Runs a function on the thread of the queue, at once when the caller is on that thread.
+    /// </summary>
+    /// <typeparam name="T">The type of the result.</typeparam>
+    /// <param name="dispatcher">The queue.</param>
+    /// <param name="function">The function.</param>
+    /// <param name="priority">The priority of the function in the queue.</param>
+    /// <returns>A task that has the result of the function, or its exception if it throws.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The queue takes no more work because its thread has ended. The returned task has this exception.
+    /// </exception>
     public static ValueTask<T> EnqueueAsync<T>(this DispatcherQueue dispatcher, Func<T> function, DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
     {
         if (IsHasThreadAccessPropertyAvailable && dispatcher.HasThreadAccess)
@@ -82,6 +103,16 @@ public static class DispatcherQueueExtensions
         }
     }
 
+    /// <summary>
+    /// Runs an asynchronous function on the thread of the queue, at once when the caller is on that thread.
+    /// </summary>
+    /// <param name="dispatcher">The queue.</param>
+    /// <param name="function">The function.</param>
+    /// <param name="priority">The priority of the function in the queue.</param>
+    /// <returns>A task that ends with the task of the function, and with its exception if it fails.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The queue takes no more work because its thread has ended. The returned task has this exception.
+    /// </exception>
     public static ValueTask EnqueueAsync(this DispatcherQueue dispatcher, Func<ValueTask> function, DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
     {
         if (IsHasThreadAccessPropertyAvailable && dispatcher.HasThreadAccess)
@@ -114,6 +145,17 @@ public static class DispatcherQueueExtensions
         }
     }
 
+    /// <summary>
+    /// Runs an asynchronous function with a result on the thread of the queue, at once when the caller is on that thread.
+    /// </summary>
+    /// <typeparam name="T">The type of the result.</typeparam>
+    /// <param name="dispatcher">The queue.</param>
+    /// <param name="function">The function.</param>
+    /// <param name="priority">The priority of the function in the queue.</param>
+    /// <returns>A task that has the result of the task of the function, or its exception if it fails.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The queue takes no more work because its thread has ended. The returned task has this exception.
+    /// </exception>
     public static ValueTask<T> EnqueueAsync<T>(this DispatcherQueue dispatcher, Func<ValueTask<T>> function, DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
     {
         if (IsHasThreadAccessPropertyAvailable && dispatcher.HasThreadAccess)
