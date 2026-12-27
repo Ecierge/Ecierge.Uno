@@ -318,4 +318,15 @@ public class RouteMapsTests
             () => Segment(host, "Order").BuildDefaultRoute(host.Services, new Building("b1", "Hall")),
             "Expected a value that cannot be written in a route without a data map to be refused.");
     }
+
+    [TestMethod]
+    public void A_value_of_the_text_must_win_over_an_object_given_under_the_name_of_a_segment_without_a_data_map()
+    {
+        using var host = CreateHostWithPlainValues();
+
+        var route = host.Root.ParseRoute("Order/5", NavigationData.Empty.SetItem("OrderNumber", 7));
+
+        Assert.AreEqual("Order/5/Lines", route.ToPath(), "Expected the value of the text.");
+        Assert.AreEqual("5", route.Data["OrderNumber"], "Expected the pages to find the value of the text.");
+    }
 }

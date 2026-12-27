@@ -210,7 +210,8 @@ public static class NavigatorExtensions
                     }
                     else
                     {
-                        data = data.WithPlainValue(value, primitive);
+                        // The value of the text counts over what the caller gave under the name of the segment
+                        data = data.SetItem(value.Name, primitive);
                     }
 
                     instances.Add(new DataSegmentInstance(value, primitive, null));

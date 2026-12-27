@@ -12,7 +12,9 @@ public class SpikeTests
     {
         var data = NavigationData.Empty.Add("building", "id-1");
 
-        Assert.HasCount(1, data, "Expected the data to hold the added item.");
+        var item = Assert.ContainsSingle(data, "Expected the data to hold the added item only.");
+        Assert.AreEqual("building", item.Key, "Expected the name of the item.");
+        Assert.AreEqual("id-1", item.Value, "Expected the value of the item.");
     }
 
     [TestMethod]
