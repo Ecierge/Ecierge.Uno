@@ -316,6 +316,21 @@ public class NavigationBackForwardTests
 
         await host.Root.GoBackAsync(this);
 
+        Assert.AreSequenceEqual(new[] { "Building/b1" }, Paths(host), "Expected the page that is shown to have an entry.");
+    }
+
+    [TestMethod]
+    [DataRow(-1)]
+    [DataRow(0)]
+    public async Task Going_by_less_than_one_entry_must_be_refused(int steps)
+    {
+        var (host, layout) = await OpenMenuThenAssets();
+        using var _ = host;
+
+        await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(async () => await layout.GoBackAsync(this, steps), "Expected going back not to go forward.");
+        await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(async () => await layout.GoForwardAsync(this, steps), "Expected going forward not to go back.");
+
+        Assert.AreEqual(1, host.Root.Journal.CurrentIndex, "Expected the position to stay.");
     }
 
     [TestMethod]

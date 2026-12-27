@@ -990,8 +990,9 @@ public static class NavigatorExtensions
     /// <param name="initiator">The object that starts the navigation.</param>
     /// <param name="steps">The number of the entries to go back.</param>
     /// <returns>The response of the navigation; a failure if there is no entry to go back to.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="steps"/> is less than 1.</exception>
     public static ValueTask<NavigationResponse> GoBackAsync([NotNull] this Navigator navigator, object initiator, int steps = 1)
-     => navigator.GoAsync(initiator, -steps);
+     => navigator.GoAsync(initiator, -AtLeastOne(steps));
 
     /// <summary>
     /// Goes forward in the history of the window.
@@ -1000,8 +1001,12 @@ public static class NavigatorExtensions
     /// <param name="initiator">The object that starts the navigation.</param>
     /// <param name="steps">The number of the entries to go forward.</param>
     /// <returns>The response of the navigation; a failure if there is no entry to go forward to.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="steps"/> is less than 1.</exception>
     public static ValueTask<NavigationResponse> GoForwardAsync([NotNull] this Navigator navigator, object initiator, int steps = 1)
-     => navigator.GoAsync(initiator, steps);
+     => navigator.GoAsync(initiator, AtLeastOne(steps));
+
+    private static int AtLeastOne(int steps)
+     => steps >= 1 ? steps : throw new ArgumentOutOfRangeException(nameof(steps), steps, "A move goes by at least one entry.");
 
     /// <summary>
     /// Moves in the history of the window and shows the page of the entry that it reaches. The position moves only

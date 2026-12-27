@@ -205,14 +205,16 @@ public record Route
         .SequenceEqual(segments);
 
     /// <summary>
-    /// Tells whether the steps of this route are the first steps of the other route.
+    /// Tells whether the steps of this route are the first steps of the other route, as <see cref="IsPrefixOf"/> does: the
+    /// steps are compared by their segments and, for data segments, by their values rather than by their data.
     /// </summary>
     /// <param name="route">The route to compare with.</param>
     /// <returns><see langword="true"/> if this route is not longer than the other and equal to it as far as it goes.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="route"/> is <see langword="null"/>.</exception>
     public bool IsSubRouteOf(Route route)
     {
-        if (Segments.Length > route.Segments.Length) return false;
-        return Segments.Zip(route.Segments).All(pair => pair.First == pair.Second);
+        route = route ?? throw new ArgumentNullException(nameof(route));
+        return IsPrefixOf(route);
     }
 
     /// <summary>
@@ -332,7 +334,11 @@ public record Route
     /// <param name="segment">The segment, which must be nested in the segment of the last step.</param>
     /// <param name="navigationData">The data that the step adds to the route.</param>
     /// <returns>A new route with the step.</returns>
-    /// <exception cref="InvalidOperationException">The segment is not nested in the last segment of the route.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The segment is not nested in the last segment of the route, or it is a dialog and the route has one already. A
+    /// segment that is declared below a data segment is nested in that one, also when the data is optional, so a route
+    /// without the value does not lead to it.
+    /// </exception>
     public Route Add(NameSegment segment, INavigationData? navigationData = null)
     {
         bool isNested = (segment is DialogSegment) || (Segments.LastOrDefault()?.Segment.Nested.Contains(segment) ?? true);
