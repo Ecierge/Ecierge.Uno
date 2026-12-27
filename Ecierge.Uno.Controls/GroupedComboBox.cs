@@ -782,9 +782,11 @@ public partial class GroupedComboBox : ListViewBase
     #region Focus
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// The base class is not called, here and when the focus is lost: it moves the focus on to the item that had it last, which the box does itself, and WinUI fails with an access violation there when a grouped source was replaced by null or by a plain list meanwhile. The event of a lost focus comes later in WinUI, when the box can have the focus again.
+    /// </remarks>
     protected override void OnGotFocus(RoutedEventArgs e)
     {
-        base.OnGotFocus(e);
         // A property of an item can change its text without a change of the items
         ForgetTexts();
         UpdateFocusState();
@@ -793,7 +795,6 @@ public partial class GroupedComboBox : ListViewBase
     /// <inheritdoc/>
     protected override void OnLostFocus(RoutedEventArgs e)
     {
-        base.OnLostFocus(e);
         CloseDropDownWithoutFocus();
         UpdateFocusState();
     }
