@@ -647,6 +647,22 @@ public class DataGatingTests
         Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the page below the dialog.");
         Assert.IsFalse(host.Plan.Navigated.Any(shown => shown.Request.NameSegment.Name == "Name"), "Expected no page inside the dialog that was closed.");
     }
+
+    private static NavigationTestHost CreateShellHost()
+     => NavigationTestHost.Create(
+            (views, data, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                data.Register<BuildingMap>();
+                routes.Register((v, d) => [
+                    new NameSegment("Shell", v[typeof(PageView)], nested: [
+                        new NameSegment("Building", v[typeof(PageView)], new DataSegment(BuildingInfo, d[typeof(Building)], true, new NameSegment("Menu", v[typeof(PageView)]))),
+                        new NameSegment("Other", v[typeof(PageView)])
+                    ])
+                ]);
+            },
+            services => { services.AddSingleton(new BuildingServer()); services.AddInheritedScopedInstance<Building>(); });
+
     [TestMethod]
     public async Task A_dialog_below_a_data_segment_that_is_requested_through_the_region_of_its_page_must_wait_until_the_entity_is_loaded()
     {
@@ -674,5 +690,32 @@ public class DataGatingTests
         await Task.WhenAll(page, dialog);
 
         Assert.IsTrue(host.Plan.Alive.OfType<FakeDialogNavigator>().Any(d => d.IsOpen), "Expected the dialog that the user opened to stay.");
+    }
+
+    [TestMethod]
+    public async Task A_page_without_an_entity_in_a_shell_must_not_get_the_entity_of_the_page_before_it()
+    {
+        using var host = CreateShellHost();
+        await host.Root.NavigateRouteAsync(this, "Shell/Building/b1/Menu");
+        var shell = host.Root.ChildNavigator!;
+
+        await shell.NavigateRouteAsync(this, "Other");
+
+        Assert.IsNull(shell.ServiceProvider.GetInstance<Building>(), "Expected the page without a building not to get the building of the page before it.");
+    }
+
+    [TestMethod]
+    public async Task A_region_that_is_emptied_must_not_keep_the_entity_of_its_page()
+    {
+        using var host = CreateShellHost();
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Shell");
+        var shell = host.Root.ChildNavigator!;
+        await shell.NavigateLocalSegmentAsync(this, "Building", new Building("b1", "Hall"));
+
+        await host.Root.GoBackAsync(this);
+
+        Assert.AreEqual("Shell", host.Root.ActualRoute.ToPath(), "Expected the region of the shell to be empty.");
+        Assert.IsNull(shell.ServiceProvider.GetInstance<Building>(), "Expected what the route gave to be taken away with the route.");
     }
 }

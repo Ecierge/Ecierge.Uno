@@ -245,31 +245,31 @@ public abstract class Navigator
 
     private void SetRoute(NavigationRequest request)
     {
-        var parentRoute =
-            Parent?.Route
-            ?? new Routing.Route(request.Route.Data);
+        var around = Parent?.Route;
+        var requestData = request.WithoutDataBelow(around);
+        var parentRoute = around ?? new Routing.Route(requestData);
 
         Routing.Route route;
         switch (request)
         {
             case NameSegmentNavigationRequest nameRequest:
-                route = parentRoute.Add(nameRequest.Segment, request.Route.Data);
+                route = parentRoute.Add(nameRequest.Segment, requestData);
                 break;
             case PrimitiveDataSegmentNavigationRequest dataRequest:
                 DataSegment segment = dataRequest.Segment;
                 var primitive = dataRequest.RouteDataPrimitive;
-                route = parentRoute.Add(segment, primitive, null, request.Route.Data);
+                route = parentRoute.Add(segment, primitive, null, requestData);
                 break;
             case TaskDataSegmentNavigationRequest dataRequest:
                 segment = dataRequest.Segment;
                 primitive = dataRequest.RouteDataPrimitive;
                 var data = dataRequest.RouteDataTask;
-                route = parentRoute.Add(segment, primitive, data, request.Route.Data);
+                route = parentRoute.Add(segment, primitive, data, requestData);
                 break;
             case DialogSegmentNavigationRequest dialogRequest:
                 route = dialogRequest.DataStep is { } value
-                    ? parentRoute.Add(value.DataSegment, value.Primitive, value.Data, request.Route.Data)
-                    : parentRoute.Add(dialogRequest.Segment, request.Route.Data);
+                    ? parentRoute.Add(value.DataSegment, value.Primitive, value.Data, requestData)
+                    : parentRoute.Add(dialogRequest.Segment, requestData);
                 break;
             default:
                 throw new NotSupportedException("Unsupported request type");
@@ -595,6 +595,8 @@ public abstract class Navigator
         ChildNavigator = null;
         Route = Parent?.Route ?? Routing.Route.Empty;
         RequestedRoute = Routing.Route.Empty;
+        // The next page does not get the entities of the page that is gone
+        Route.ApplyScopedInstanceServices(ServiceProvider);
         Target?.ClearNestedSegmentName();
         replaced.Removed.Cancel();
         return true;

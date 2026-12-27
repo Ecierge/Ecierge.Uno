@@ -30,6 +30,32 @@ public abstract partial record NavigationRequest(object Sender, Routing.Route Ro
     public abstract RouteSegment RouteSegment { get; }
 
     /// <summary>
+    /// Gets the data of the route without the values of the steps after the one of the request: they are for the pages
+    /// below, and the next page that is shown there must not get them. A name that a page around the region or the page of
+    /// the request uses too stays.
+    /// </summary>
+    /// <param name="around">The route of the page around the region, or <see langword="null"/> for the root region.</param>
+    /// <returns>The data that the page of the request has.</returns>
+    internal INavigationData WithoutDataBelow(Routing.Route? around)
+    {
+        var index = Route.Segments.ToList().FindIndex(step => step.Segment == RouteSegment);
+        if (index < 0) return Route.Data;
+
+        // The value of a dialog is a part of its step
+        if (index + 1 < Route.Segments.Length && RouteSegment is DialogSegment && Route.Segments[index + 1] is Routing.DataSegmentInstance) index++;
+        var used = Route.Segments.Take(index + 1)
+            .Concat(around?.Segments ?? [])
+            .OfType<Routing.DataSegmentInstance>()
+            .Select(step => step.DataSegment.Name);
+        return Route.Data.RemoveRange(
+            Route.Segments.Skip(index + 1)
+                .OfType<Routing.DataSegmentInstance>()
+                .Select(step => step.DataSegment.Name)
+                .Except(used, StringComparer.InvariantCultureIgnoreCase)
+        );
+    }
+
+    /// <summary>
     /// Gets the view map of the segment, or <see langword="null"/> if the segment has no view.
     /// </summary>
     internal abstract ViewMapBase? View { get; }

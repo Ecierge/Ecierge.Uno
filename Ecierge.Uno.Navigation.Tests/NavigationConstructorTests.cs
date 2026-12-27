@@ -73,6 +73,38 @@ public class NavigationConstructorTests
         return (T)constructor.Value.Constructor.Invoke(constructor.Value.Parameters);
     }
 
+    [TestMethod]
+    public async Task The_view_model_of_a_page_must_get_the_handle_that_the_route_of_the_page_has()
+    {
+        using var host = NavigationTestHost.Create(
+            (views, data, routes) =>
+            {
+                views.Register(new ViewMap<PageView>(), new ViewMap<BuildingPageView, HandleModel>());
+                data.Register<BuildingMap>();
+                routes.Register((v, d) => [
+                    new NameSegment(
+                        TestRoutes.Building,
+                        v[typeof(BuildingPageView)],
+                        new DataSegment(TestRoutes.BuildingData, d[typeof(Building)], true, new NameSegment("Menu", v[typeof(PageView)])))
+                ]);
+            },
+            services => services.AddSingleton(server));
+
+        object? viewModel = null;
+        host.Plan.Intercept = (navigator, request) =>
+        {
+            if (request.View?.ViewModel is not null) viewModel = navigator.Region.Scope.CreateViewModel(request, request.Route.Data).Result;
+            return null;
+        };
+
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+
+        var model = Assert.IsInstanceOfType<HandleModel>(viewModel, "Expected the scope of the navigation to create the view model of the page.");
+        Assert.AreSame(host.Root.ActualRoute.Data[TestRoutes.BuildingData], model.Building, "Expected the handle that the pages of the route share.");
+        Assert.AreEqual("b1", (await model.Building.GetAsync()).Id, "Expected the building of the route.");
+        Assert.HasCount(1, server.Requests, "Expected one request for the page and its view model.");
+    }
+
     private NavigationEntity<Building> Handle(string primitive = "b1") => new BuildingMap(server).CreateEntity(primitive);
 
     private static INavigationData DataWith(object value) => NavigationData.Empty.Add("BuildingInfo", value);
