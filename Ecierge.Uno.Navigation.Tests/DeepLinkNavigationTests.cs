@@ -621,6 +621,72 @@ public class DeepLinkNavigationTests
     }
 
     [TestMethod]
+    public async Task A_launch_link_that_opens_must_replace_the_first_entry_and_be_the_only_page()
+    {
+        using var host = CreateLaunchHost();
+        host.Root.Journal.Record(host.Root.ParseRoute("Second"), HistoryMode.Push);
+
+        await StartWithAsync(host, "Building/b1/Menu");
+
+        Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page of the link to be shown and not the default page.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu" }, host.Root.Journal.Entries.Select(e => e.Path), "Expected the page of the link to take the place of the first entry.");
+    }
+
+    [TestMethod]
+    [DataRow("Nope/x", DisplayName = "no such page")]
+    [DataRow("Second", DisplayName = "the rules refuse the page")]
+    public async Task A_launch_link_that_opens_no_page_must_be_logged(string path)
+    {
+        var logs = new FakeLoggerProvider();
+        using var host = CreateLaunchHost(services =>
+        {
+            services.AddSingleton<ILoggerProvider>(logs);
+            services.RemoveAll<IAuthorizationService>();
+            services.AddSingleton<IAuthorizationService>(new PredicateAuthorizationService(route => route.ToPath() != "Second", "Sign in first"));
+        });
+
+        await StartWithAsync(host, path);
+
+        var record = Assert.ContainsSingle(logs.Collector.GetSnapshot().Where(entry => entry.Message.Contains(path, StringComparison.Ordinal)), "Expected the link to be named in the log once.");
+        Assert.AreEqual(LogLevel.Warning, record.Level, "Expected a warning, as for a link that reaches the running application.");
+        Assert.AreEqual("Home", host.Root.ActualRoute.ToPath(), "Expected the default page in the place of the page of the link.");
+    }
+
+    [TestMethod]
+    public async Task A_launch_link_that_names_only_a_dialog_must_not_start_the_application_empty()
+    {
+        using var host = CreateLaunchHost();
+
+        await StartWithAsync(host, "!Wizard/Step");
+
+        Assert.AreEqual("Home", host.Root.Route.ToPath(), "Expected the default page under the dialog.");
+        Assert.AreEqual("Home/!Wizard/Step", host.Root.ActualRoute.ToPath(), "Expected the dialog of the link over the default page.");
+        Assert.AreSequenceEqual(new[] { "Home", "Home/!Wizard/Step" }, host.Root.Journal.Entries.Select(e => e.Path), "Expected going back to close the dialog, as for a link that names the page too.");
+    }
+
+    [TestMethod]
+    public async Task A_launch_link_that_fails_in_a_dialog_over_the_default_page_must_leave_the_default_page()
+    {
+        using var host = CreateLaunchHost();
+        FakeDialogNavigator? dialog = null;
+        host.Plan.Hold = (navigator, request) =>
+        {
+            if (request.NameSegment.Name != "Step") return null;
+
+            dialog = (FakeDialogNavigator?)navigator.Parent;
+            return Task.FromException(new InvalidOperationException("The view cannot be created"));
+        };
+
+        await StartWithAsync(host, "!Wizard/Step");
+
+        Assert.IsNotNull(dialog, "Expected the link to open its dialog before it failed.");
+        Assert.IsFalse(dialog.IsOpen, "Expected the dialog of the link to be closed.");
+        Assert.AreEqual("Home", host.Root.ActualRoute.ToPath(), "Expected the default page to be the only one shown.");
+        Assert.AreSequenceEqual(new[] { "Home" }, host.Root.Journal.Entries.Select(e => e.Path), "Expected the history to have the default page.");
+        Assert.ContainsSingle(host.Root.Requests, "Expected the default page, which is shown already, not to be created again.");
+    }
+
+    [TestMethod]
     public async Task A_launch_link_whose_route_cannot_be_read_must_give_way_to_the_default_page()
     {
         using var host = CreateLaunchHost(services =>
@@ -687,6 +753,32 @@ public class DeepLinkNavigationTests
         Assert.IsNotNull(outer, "Expected the link to open its dialog before it failed.");
         Assert.AreEqual(0, outer.CloseCount, "Expected the dialog around the one that refuses to close to stay.");
         Assert.AreSame(inner, host.Root.LeafNavigator, "Expected the dialog that stays to remain a part of what is shown.");
+    }
+
+    [TestMethod]
+    public async Task A_launch_link_that_fails_in_a_dialog_that_refuses_to_close_must_keep_the_page_under_the_dialog()
+    {
+        var logs = new FakeLoggerProvider();
+        using var host = CreateLaunchHost(services => services.AddSingleton<ILoggerProvider>(logs));
+        FakeDialogNavigator? dialog = null;
+        host.Plan.Hold = (navigator, request) =>
+        {
+            if (request.NameSegment.Name != "Step") return null;
+
+            dialog = (FakeDialogNavigator)navigator.Parent!;
+            dialog.RefusesToClose = true;
+            return Task.FromException(new InvalidOperationException("The view cannot be created"));
+        };
+
+        await StartWithAsync(host, "Second/!Wizard/Step");
+
+        Assert.IsNotNull(dialog, "Expected the link to open its dialog before it failed.");
+        Assert.IsTrue(dialog.IsOpen, "Expected the dialog that refuses to close to stay.");
+        Assert.AreEqual("Second/!Wizard", host.Root.ActualRoute.ToPath(), "Expected the page to stay under its dialog, as for any other navigation that a dialog refuses.");
+        Assert.Contains(
+            "The default page is not opened in the place of Second/!Wizard/Step: The dialog 'Wizard' did not close",
+            logs.Collector.GetSnapshot().Select(entry => entry.Message),
+            "Expected the log to tell why the default page is not shown.");
     }
 
     [TestMethod]
@@ -882,6 +974,6 @@ public class DeepLinkNavigationTests
         var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected the navigation to fail.");
         Assert.IsNotNull(failed.Retry, "Expected the page to be opened again from where it stopped.");
         Assert.AreEqual("Building/b2", host.Root.ActualRoute.ToPath(), "Expected the page of the building that could not be loaded to stay.");
-        Assert.AreSequenceEqual(new[] { "Building/b1/Menu" }, host.Root.Journal.Entries.Select(e => e.Path), "Expected the history not to get a page that was not shown.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu", "Building/b2" }, host.Root.Journal.Entries.Select(e => e.Path), "Expected the history to follow what is on the screen.");
     }
 }

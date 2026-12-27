@@ -1166,13 +1166,24 @@ public static class NavigatorExtensions
     /// <param name="initiator">The object that starts the navigation.</param>
     /// <param name="segment">The segment whose default nested segment is navigated.</param>
     /// <returns>The response of the navigation.</returns>
-    public static async ValueTask<NavigationResponse> NavigateDefaultAsync([NotNull] this Navigator navigator, object initiator, RouteSegment segment)
+    public static ValueTask<NavigationResponse> NavigateDefaultAsync([NotNull] this Navigator navigator, object initiator, RouteSegment segment)
+     => navigator.NavigateDefaultAsync(initiator, segment, HistoryMode.Push);
+
+    /// <summary>
+    /// Navigates to the default nested segment of the segment, and on to the defaults below it.
+    /// </summary>
+    /// <param name="navigator">The navigator that navigates the first segment.</param>
+    /// <param name="initiator">The object that starts the navigation.</param>
+    /// <param name="segment">The segment whose default nested segment is navigated.</param>
+    /// <param name="historyMode">How the route is recorded in the history.</param>
+    /// <returns>The response of the navigation.</returns>
+    internal static async ValueTask<NavigationResponse> NavigateDefaultAsync(this Navigator navigator, object initiator, RouteSegment segment, HistoryMode historyMode)
     {
         var defaultSegment = segment.Nested.SingleOrDefault(x => x.IsDefault);
         if (defaultSegment is not null)
         {
             var route = defaultSegment.BuildDefaultRoute(navigator.ServiceProvider);
-            return await navigator.NavigateRouteAsync(initiator, route);
+            return await navigator.NavigateRouteAsync(initiator, route, historyMode);
         }
         else
         {
