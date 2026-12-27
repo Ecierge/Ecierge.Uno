@@ -16,6 +16,16 @@ using Microsoft.Extensions.Localization;
 internal enum BreadcrumbOutcome
 {
     /// <summary>
+    /// The breadcrumb leads to the page that is shown, and the page loads its data again.
+    /// </summary>
+    Refreshed,
+
+    /// <summary>
+    /// The breadcrumb leads to the page that is shown, but the page cannot load its data again.
+    /// </summary>
+    NotRefreshable,
+
+    /// <summary>
     /// The level of the breadcrumb was opened with its default pages.
     /// </summary>
     Navigated,
@@ -26,8 +36,8 @@ internal enum BreadcrumbOutcome
     NavigationFailed,
 
     /// <summary>
-    /// There is nothing to open: the page of the level is shown already, the level has no page of its own below the
-    /// pages that are shown, or a default page of the level needs a value that the route shown does not have.
+    /// There is nothing to open: the level has no page of its own below the pages that are shown, or a default page of
+    /// the level needs a value that the route shown does not have.
     /// </summary>
     NothingToOpen
 }
@@ -178,7 +188,8 @@ internal sealed record BreadcrumbTrail(ImmutableArray<NavigationBreadcrumb> Item
 
     /// <summary>
     /// Opens the level of the breadcrumb with its default pages: the pages that differ from the ones that are shown are
-    /// opened, and the history gets an entry.
+    /// opened, and the history gets an entry. When the page of the level is the page that is shown, the page loads its
+    /// data again instead.
     /// </summary>
     /// <param name="root">The root navigator of the window.</param>
     /// <param name="breadcrumb">The breadcrumb that was clicked.</param>
@@ -187,13 +198,33 @@ internal sealed record BreadcrumbTrail(ImmutableArray<NavigationBreadcrumb> Item
     public static async ValueTask<BreadcrumbOutcome> OpenAsync(Navigator root, NavigationBreadcrumb breadcrumb, object initiator)
     {
         var shown = PageRouteOf(root);
+        // The last breadcrumb stands for the page that is shown. The default pages of its level would lead away from it:
+        // below the page when it is shown without them, or from the pages below it that are left out of the breadcrumbs
+        if (IsLastBreadcrumb(breadcrumb.Route, shown)) return RefreshPage(root);
+
         if (WithDefaultPages(breadcrumb.Route, shown, root.ServiceProvider) is not { } target)
             return BreadcrumbOutcome.NothingToOpen;
 
-        // The page of the level is shown, or it has no default page that differs from the pages below it
-        if (target.CommonPrefixLength(shown) == target.Segments.Length) return BreadcrumbOutcome.NothingToOpen;
+        if (target.CommonPrefixLength(shown) == target.Segments.Length)
+        {
+            // The level is shown, but it has no default page that differs from the pages below it
+            if (target.Segments.Length < shown.Segments.Length) return BreadcrumbOutcome.NothingToOpen;
+
+            return RefreshPage(root);
+        }
 
         var response = await root.NavigateToAsync(initiator, target).ConfigureAwait(true);
         return response.Success ? BreadcrumbOutcome.Navigated : BreadcrumbOutcome.NavigationFailed;
     }
+
+    private static BreadcrumbOutcome RefreshPage(Navigator root)
+     => root.TryRefreshPage() ? BreadcrumbOutcome.Refreshed : BreadcrumbOutcome.NotRefreshable;
+
+    /// <summary>
+    /// Tells whether a level is the last breadcrumb of the route that is shown: the level of the page that is shown, or
+    /// the level above the segments at the end of the route that are left out of the breadcrumbs.
+    /// </summary>
+    private static bool IsLastBreadcrumb(Routing.Route level, Routing.Route shown)
+     => Build(shown, static _ => string.Empty, static _ => null).Items is [.., var last]
+        && last.Route.IsSameLocationAs(level);
 }

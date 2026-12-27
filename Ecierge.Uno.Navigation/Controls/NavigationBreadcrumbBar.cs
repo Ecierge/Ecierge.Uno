@@ -41,8 +41,9 @@ using Microsoft.UI.Xaml.Media;
 /// the bar shows the other levels.
 /// </description></item>
 /// <item><description>
-/// A click opens the level of the breadcrumb with its default pages and adds an entry to the history. The last
-/// breadcrumb is text and cannot be clicked, as in every <see cref="BreadcrumbBar"/>.
+/// A click opens the level of the breadcrumb with its default pages and adds an entry to the history. A click on the
+/// last breadcrumb, or on a level whose default page is the page that is shown, asks the page to load its data
+/// again (<see cref="IRefreshable"/>).
 /// </description></item>
 /// </list>
 /// <para>
