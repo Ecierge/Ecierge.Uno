@@ -1663,4 +1663,17 @@ public class NavigationDialogTests
 
         Assert.AreSequenceEqual(new[] { "Second", "Second/!Edit/5", "Second", "Second/!Edit" }, Paths(host), "Expected the entry of the page before each of its dialogs.");
     }
+
+    [TestMethod]
+    public async Task Closing_a_dialog_whose_page_waits_for_its_view_must_end_the_navigation_that_opened_it()
+    {
+        using var host = NavigationTestHost.Create(RegisterPageWithDialogs);
+        host.Plan.Loading = segment => segment.Name == "Name" ? new TaskCompletionSource().Task : null;
+        var opening = host.Root.NavigateRouteAsync(this, "Login/!Edit/Name").AsTask();
+
+        Dialog(host).CloseByUser();
+        var response = await opening.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.IsTrue(response.Success, "Expected the page below the dialog.");
+    }
 }

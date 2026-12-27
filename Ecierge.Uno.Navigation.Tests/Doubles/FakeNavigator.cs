@@ -107,6 +107,8 @@ internal class FakeNavigator : Navigator
             _ = entity.LoadTask;
         }
         var result = Plan.Intercept?.Invoke(this, request) ?? new NavigationResult(request);
+        // As a view that navigates away while it is created, which the real navigator does not put into its control
+        if (result.Success && request.IsReplaced) return SupersededResult();
 
         lastResultWasSkipped = result.IsSkipped;
         if (result.Success)
@@ -267,7 +269,7 @@ internal sealed class FakeSelectorNavigator : SelectorNavigator<Microsoft.UI.Xam
         if (Region.Segment.NestedAfterData.FirstOrDefault(s => s.Name == Selected) is { } loaded
             && plan.Loading?.Invoke(loaded) is { } loading)
         {
-            await loading;
+            await loading.WaitAsync(cancellationToken);
         }
 
         if (!regions.ContainsKey(Selected)

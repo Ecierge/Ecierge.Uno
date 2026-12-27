@@ -84,6 +84,16 @@ public abstract class FactoryNavigator<TTarget> : Navigator<TTarget>
             return new NavigationResult($"The segment '{request.NameSegment.Name}' has no view");
 
         var view = (FrameworkElement)ServiceProvider.GetRequiredService(viewMap.View);
+        var created = CreateViewModelOf(view, request, viewMap);
+        if (!created.Success || !request.IsReplaced) return created;
+
+        // The view or its view model went back or on to another page while it was created, and the region shows that by now
+        ReleaseNeverLoadedView(view);
+        return SupersededResult();
+    }
+
+    private NavigationResult CreateViewModelOf(FrameworkElement view, NavigationRequest request, ViewMapBase viewMap)
+    {
         if (viewMap.ViewModel is { } viewModelType)
         {
             var result = Scope.CreateViewModel(request, request.Route.Data);
@@ -322,8 +332,20 @@ public abstract class SelectorNavigator<TTarget> : Navigator<TTarget>
             : null;
 
     /// <inheritdoc/>
-    private protected override Routing.Route? RouteOfKeptValue(NameSegment page)
-     => ShownRouteOf(page) is { Segments: [.., Routing.DataSegmentInstance { DataSegment.IsMandatory: true }] } shown ? shown : null;
+    private protected override Routing.Route? RouteOfKeptValue(NameSegmentNavigationRequest request) => WithMandatoryValue(ShownRouteOf(request.Segment));
+
+    /// <inheritdoc/>
+    private protected override IEnumerable<Navigator> HiddenRegions
+    {
+        get
+        {
+            foreach (var reference in childNavigators.Values)
+            {
+                if (reference.TryGetTarget(out var navigator) && !navigator.Region.IsDetached && !ReferenceEquals(navigator, ChildNavigator))
+                    yield return navigator;
+            }
+        }
+    }
 
     /// <inheritdoc/>
     private protected override Navigator? RegionOfKeptPage(NavigationRequest request) => RegionOfItem(request.NameSegment);

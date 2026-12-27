@@ -346,6 +346,26 @@ public class NavigationOwnershipTests
     }
 
     [TestMethod]
+    public async Task A_page_that_the_user_opens_while_the_view_of_a_longer_route_loads_must_stay()
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        var view = new TaskCompletionSource();
+        host.Plan.Loading = segment => segment.Name == TestRoutes.Building ? view.Task : null;
+        var first = host.Root.NavigateRouteAsync(this, "Building/b1/Assets").AsTask();
+        // The control of the region is there before the whole view has been loaded, as the sidebar of a shell
+        var region = host.Root.AttachRegion();
+
+        var clicked = region.NavigateRouteAsync(this, "Menu").AsTask();
+        host.Plan.ChildNavigatorType = _ => null;
+        view.SetResult();
+        await Task.WhenAll(first, clicked);
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(await first, "Expected the rest of the route to be given up.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page that the user opened last.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu" }, Paths(host), "Expected only the page that the user opened last.");
+    }
+
+    [TestMethod]
     public async Task A_page_that_is_shown_without_its_entity_after_another_page_must_be_recorded()
     {
         var rules = new TaskCompletionSource<bool>();
@@ -746,5 +766,48 @@ public class NavigationOwnershipTests
         var (_, request) = Assert.ContainsSingle(host.Plan.Navigated);
         Assert.IsTrue(request.Route.Data.TryGetValue("id", out var value), "Expected the page to find the value of the dialog.");
         Assert.AreEqual("42", value, "Expected the value of the route.");
+    }
+
+    [TestMethod]
+    public async Task A_page_in_a_region_that_was_attached_under_a_dialog_must_be_given_up_when_the_page_around_is_replaced()
+    {
+        using var host = NavigationTestHost.Create((views, _, routes) =>
+        {
+            views.Register(new ViewMap<PageView>());
+            routes.Register((v, _) => [
+                new NameSegment("Page", v[typeof(PageView)], nested: [new NameSegment("Inner", v[typeof(PageView)]), new DialogSegment("Edit", v[typeof(PageView)])]),
+                new NameSegment("Other", v[typeof(PageView)])
+            ]);
+        });
+        host.Plan.ChildNavigatorType = _ => null;
+        await host.Root.NavigateRouteAsync(this, "Page/!Edit");
+        host.Plan.ChildNavigatorType = segment => segment.Name == "Page" ? typeof(FakeNavigator) : null;
+        var region = host.Root.AttachRegion();
+        host.Plan.Loading = segment => segment.Name == "Inner" ? new TaskCompletionSource().Task : null;
+        var inner = region.NavigateRouteAsync(this, "Inner").AsTask();
+
+        await host.Root.NavigateRouteAsync(this, "Other");
+        var response = await inner.WaitAsync(TimeSpan.FromSeconds(2), TestContext.CancellationToken);
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the navigation whose page is gone to be given up.");
+    }
+
+    [TestMethod]
+    public async Task A_region_to_empty_that_shows_its_page_again_after_the_rules_were_asked_must_keep_it()
+    {
+        var rules = new TaskCompletionSource<bool>();
+        using var host = CreateHostWithRules(new GatedAuthorizationService(route => route.ToPath() == "Building/b1" ? rules.Task : null));
+        host.Plan.CanClear = _ => true;
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var region = (FakeNavigator)host.Root.ChildNavigator!;
+        var pending = host.Root.NavigateToAsync(this, host.Root.ActualRoute.Take(2)).AsTask();
+        await region.NavigateRouteAsync(this, "Menu");
+
+        rules.SetResult(true);
+        var response = await pending;
+
+        Assert.IsInstanceOfType<NavigationSupersededResponse>(response, "Expected the route whose page is gone to be given up.");
+        Assert.AreEqual(0, region.ClearCount, "Expected the region not to be emptied.");
+        Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the newer page to stay as it is.");
     }
 }

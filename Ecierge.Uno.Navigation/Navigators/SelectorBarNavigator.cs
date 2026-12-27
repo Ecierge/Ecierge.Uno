@@ -34,13 +34,15 @@ internal class SelectorBarNavigator : SelectorNavigator<SelectorBar>
     {
         base.RestoreShown(pages);
         // A bar that was loaded again keeps its selection, so the new navigator shows that item without navigating to it
-        if (Target.SelectedItem is not { } selectedItem
-            || FindSegment(selectedItem) is not { } segment
-            || !TryRestoreShown(segment, pages.GetValueOrDefault(segment.Name).Route))
-            return;
+        if (Target.SelectedItem is { } selectedItem && FindSegment(selectedItem) is { } segment)
+            TryRestoreShown(segment, pages.GetValueOrDefault(segment.Name).Route);
+    }
 
+    /// <inheritdoc/>
+    private protected override void OnShownRestored(NameSegment segment)
+    {
         navigatedName = segment.Name;
-        navigatedItem = selectedItem;
+        navigatedItem = Target.SelectedItem;
     }
 
     private async void OnSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)

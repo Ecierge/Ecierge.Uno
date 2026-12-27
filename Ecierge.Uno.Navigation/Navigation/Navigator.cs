@@ -123,6 +123,7 @@ public abstract class Navigator
             {
                 value.Route = value is IDialogNavigator ? NewestRoute : Route;
                 value.pageAroundRemoved = attempts.PageAround.Removed.Token;
+                value.RestoreLate();
             }
 
             child.SetTarget(value);
@@ -137,17 +138,36 @@ public abstract class Navigator
     public event EventHandler<NavigatorChangedEventArgs>? ChildNavigatorChanged;
 
     /// <summary>
-    /// Raised when the navigator has shown a page or has been emptied, after its <see cref="Route"/> was set. The
-    /// navigator of a dialog raises it also when the dialog was closed, after the region under it let go of it.
+    /// Raised when the navigator has shown a page, has put back what it showed before a page that was not created, or has
+    /// been emptied, after its <see cref="Route"/> was set. The navigator of a dialog raises it also when the dialog was
+    /// closed, after the region under it let go of it.
     /// </summary>
     internal event EventHandler? ShownPageChanged;
 
     /// <summary>
     /// Gets a value that tells whether the region shows what it showed when its page was hidden or under a dialog, or what
     /// its control had selected already when the region was attached, and no navigation has shown a page in it since. A
-    /// move to a whole route empties what such a region and the regions inside it show below the route.
+    /// move to a whole route empties what such a region shows below the route.
     /// </summary>
-    internal bool IsRestored { get; set; }
+    internal bool IsRestored { get; private set; }
+
+    /// <summary>
+    /// The number of the page that a whole route ended at, before the page had attached a region.
+    /// </summary>
+    private long? endOfRoute;
+
+    /// <summary>
+    /// Marks that a whole route ends at the page that the region shows, which has attached no region yet. What the control
+    /// of a region that the page attaches later still shows is not a part of the route, so it is taken out (see
+    /// <see cref="TryRestoreShown"/>), until the region shows another page.
+    /// </summary>
+    internal void EndRouteHere() => endOfRoute = ShownPage;
+
+    /// <summary>
+    /// What the control of the region showed when the region was attached, while the page around it had no value yet that the
+    /// segment needs, or <see langword="null"/>.
+    /// </summary>
+    private (NameSegment Segment, Routing.Route? ShownBefore)? unrestored;
 
     /// <summary>
     /// Takes the navigator of a region that was just attached inside the content of this region, or that of a dialog
@@ -166,6 +186,7 @@ public abstract class Navigator
         // The region gets the route of its page now, so that what its control shows already follows that route
         covered.SetTarget(navigator);
         navigator.StartAt(Route);
+        navigator.pageAroundRemoved = attempts.PageAround.Removed.Token;
     }
 
     /// <summary>
@@ -173,7 +194,20 @@ public abstract class Navigator
     /// as becoming one does.
     /// </summary>
     /// <param name="page">The route from the root to the page that the region is in.</param>
-    internal void StartAt(Routing.Route page) => Route = page;
+    internal void StartAt(Routing.Route page)
+    {
+        Route = page;
+        RestoreLate();
+    }
+
+    /// <summary>
+    /// Takes what the control showed when the region was attached as shown, once the page around the region has the value
+    /// that it could not be shown without.
+    /// </summary>
+    private void RestoreLate()
+    {
+        if (unrestored is { } shown && !ShowsPage && Route.CanAdd(shown.Segment)) TryRestoreShown(shown.Segment, shown.ShownBefore);
+    }
 
     /// <summary>
     /// Lets go of the navigator of a dialog that was shown over the content of this region, so that the content, with the
@@ -206,13 +240,18 @@ public abstract class Navigator
 
     /// <summary>
     /// Makes a region of the page that is shown the child again. It still shows what it showed when the page was hidden or
-    /// under a dialog, so that stays in the route. A region that shows no page gets the route of the page, whose value can
-    /// have changed; pages of another value were removed from the region before.
+    /// under a dialog, with the regions inside it, so that stays in the route. A region that shows no page gets the route of
+    /// the page, whose value can have changed; pages of another value were removed from the region before.
     /// </summary>
     /// <param name="navigator">The navigator of the region.</param>
     private protected void TakeBackChildNavigator(Navigator navigator)
     {
         navigator.IsRestored = Route.IsPrefixOf(navigator.Route);
+        for (var region = navigator.IsRestored ? navigator.ChildNavigator : null; region is not null; region = region.ChildNavigator)
+        {
+            region.IsRestored = true;
+        }
+
         if (navigator is { IsRestored: true, ShowsPage: true }) RestoreChildNavigator(navigator);
         else ChildNavigator = navigator;
     }
@@ -275,10 +314,20 @@ public abstract class Navigator
     /// Gets the route of a page that the region keeps with the mandatory value that it was shown for, or
     /// <see langword="null"/> if the region keeps no such page. A request that names the page without a value is for that
     /// value: the page stays as it is, and the region inside it, which shows what it showed for the value, goes on with it.
+    /// The default is the page that is shown, when a navigation to it leaves it as it is.
     /// </summary>
-    /// <param name="page">The segment of the page.</param>
+    /// <param name="request">The request that names the page.</param>
     /// <returns>The route from the root to the page, which ends with its value.</returns>
-    private protected virtual Routing.Route? RouteOfKeptValue(NameSegment page) => null;
+    private protected virtual Routing.Route? RouteOfKeptValue(NameSegmentNavigationRequest request)
+     => Route.LastNamedSegment?.NameSegment == request.Segment && KeepsContent(request) ? WithMandatoryValue(Route) : null;
+
+    /// <summary>
+    /// Gets the route if it ends with a mandatory value.
+    /// </summary>
+    /// <param name="route">The route.</param>
+    /// <returns>The route, or <see langword="null"/>.</returns>
+    private protected static Routing.Route? WithMandatoryValue(Routing.Route? route)
+     => route is { Segments: [.., DataSegmentInstance { DataSegment.IsMandatory: true }] } ? route : null;
 
     /// <summary>
     /// Gets the route from the root to a page of the region, for the region inside that page. The default is the route of
@@ -448,7 +497,7 @@ public abstract class Navigator
             case NameSegmentNavigationRequest nameRequest:
                 route = parentRoute.Add(nameRequest.Segment, requestData);
                 // The page keeps the mandatory value that it has, which a request that only names the page leaves out
-                if (RouteOfKeptValue(nameRequest.Segment) is { } kept) route = route.WithValueOf(kept);
+                if (RouteOfKeptValue(nameRequest) is { } kept) route = route.WithValueOf(kept);
                 break;
             case PrimitiveDataSegmentNavigationRequest dataRequest:
                 DataSegment segment = dataRequest.Segment;
@@ -519,6 +568,24 @@ public abstract class Navigator
         var reasonsToLeave = new List<CancellationToken> { request.Superseded, result.PageRemoved };
         for (var region = this; region is not null; region = region.Parent) reasonsToLeave.Add(region.pageAroundRemoved);
         using var left = CancellationTokenSource.CreateLinkedTokenSource([.. reasonsToLeave]);
+        // A selector can hide a page around the region too, which stays then, and its view does not load while it is
+        // hidden. The user can close the dialog that the page is in as well
+        void LeaveIfGivenUp()
+        {
+            if (!request.IsGivenUp) return;
+
+            try
+            {
+                left.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The wait has ended meanwhile, when the navigation goes on in another thread than that of the change
+            }
+        }
+
+        using var changes = new RegionChanges(this, LeaveIfGivenUp);
+        LeaveIfGivenUp();
         try
         {
             // The view is a control, which is read on the thread of the user interface only
@@ -575,8 +642,8 @@ public abstract class Navigator
         bool IsLeft() => request.IsGivenUp || attempts.IsOvertakenSince(startedBefore);
         if (IsLeft()) return SupersededResult();
 
-        // A dialog that is open must not stay over a page that is replaced
-        if (await CloseDialogsBelowAsync(dialogs => IsLeft() || KeepsDialogs(request, dialogs)) is { } reason)
+        // A dialog that is open must not stay over a page that is replaced, nor over the pages that a selector inside it hides
+        if (await CloseDialogsBelowAsync(dialogs => IsLeft() || KeepsDialogs(request, dialogs), RemovesPage && !KeepsContent(request)) is { } reason)
             return new NavigationResult(reason);
         // A dialog can take a while to close, and the user can go on meanwhile
         if (IsLeft()) return SupersededResult();
@@ -614,7 +681,7 @@ public abstract class Navigator
         attempts.Open(attempt);
         try
         {
-            result = await NavigateCoreAsync(request);
+            result = await NavigateCoreAsync(request with { IsOvertaken = () => attempts.IsOvertaken(attempt) });
         }
         catch
         {
@@ -632,6 +699,7 @@ public abstract class Navigator
             return result;
         }
 
+        NavigationAttempts.Attempt? replaced = null;
         if (result.IsSkipped)
         {
             // A page that is shown already changes nothing, so what was prepared for it is put back
@@ -646,10 +714,11 @@ public abstract class Navigator
         }
         else
         {
-            if (!attempts.Succeed(attempt, isLeft: request.IsGivenUp, RemovesPage)) return result;
+            if (!attempts.Succeed(attempt, isLeft: request.IsGivenUp, out replaced)) return result;
 
             Content = result.Result;
             IsRestored = false;
+            unrestored = null;
         }
 
         Target?.SetNestedSegmentName(result.Request.NameSegment.Name);
@@ -661,8 +730,12 @@ public abstract class Navigator
         if (!result.IsSkipped) FindChildNavigator();
         // The page that stays can have got another value, which its region follows when it shows no page of its own
         else if (ChildNavigator is { ShowsPage: false } region and not IDialogNavigator) region.StartAt(Route);
+        result = result with { ShownPage = attempts.Record(attempt), PageRemoved = attempts.Page.Removed.Token };
         ShownPageChanged?.Invoke(this, EventArgs.Empty);
-        return result with { ShownPage = attempts.Record(attempt), PageRemoved = attempts.Page.Removed.Token };
+        // Nobody waits any more for the view of the page that was taken out. Whoever did goes on now, and can navigate the
+        // region again before this returns, so the region is done with the new page
+        if (RemovesPage) replaced?.Removed.Cancel();
+        return result;
     }
 
     /// <summary>
@@ -694,6 +767,8 @@ public abstract class Navigator
         {
             await TakeBackDuePageAsync();
         }
+
+        ShownPageChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
@@ -730,7 +805,8 @@ public abstract class Navigator
     /// <summary>
     /// Tells whether the dialogs over the region and the regions inside it stay when the region navigates to the request.
     /// They are for the page that the region shows with its value, so they stay only with both, and not when the route
-    /// goes on with something in their place: another dialog, or a page in the region that a dialog is open over.
+    /// goes on with something in their place: another dialog, or a page in the region that a dialog is open over. A move in
+    /// the history keeps the dialog of its entry.
     /// </summary>
     /// <param name="request">The request of the navigation.</param>
     /// <param name="dialogs">The navigators of the dialogs.</param>
@@ -738,9 +814,10 @@ public abstract class Navigator
     private bool KeepsDialogs(NavigationRequest request, IReadOnlyList<Navigator> dialogs)
     {
         if (!KeepsContent(request)) return false;
-        if (request.NextStep is { } next && (next.IsDialog || ChildNavigator is IDialogNavigator)) return false;
 
         var page = RouteOf(request);
+        if (request.NextStep is { } next && (next.IsDialog || ChildNavigator is IDialogNavigator)) return request.IsDialogOfMove(dialogs[^1], page);
+
         return !dialogs.Any(dialog => dialog.Route.IsForOtherValueOf(page));
     }
 
@@ -774,7 +851,8 @@ public abstract class Navigator
         // Emptying the region would drop a dialog from the route while it stays on the screen
         if (isForOtherValue || request.NextStep is { IsDialog: true })
         {
-            if (await region.CloseDialogsBelowAsync(_ => request.IsGivenUp) is { } reason) return new NavigationResult(reason);
+            bool MayStay(IReadOnlyList<Navigator> dialogs) => request.IsGivenUp || (!isForOtherValue && request.IsDialogOfMove(dialogs[^1], page));
+            if (await region.CloseDialogsBelowAsync(MayStay, isForOtherValue) is { } reason) return new NavigationResult(reason);
             if (request.IsGivenUp) return SupersededResult();
         }
 
@@ -784,18 +862,39 @@ public abstract class Navigator
     }
 
     /// <summary>
+    /// Gets the navigators of the regions inside the pages of this region that are not a part of what is shown, and are
+    /// taken out with their pages. The default is the region that the page attached under a dialog; a selector has those of
+    /// the pages that it hides too.
+    /// </summary>
+    private protected virtual IEnumerable<Navigator> HiddenRegions
+     => covered.TryGetTarget(out var navigator) && !navigator.Region.IsDetached ? [navigator] : [];
+
+    /// <summary>
     /// Gets the navigators of the dialogs over the region of the navigator and the regions inside it, the innermost
     /// first.
     /// </summary>
+    /// <param name="areHiddenIncluded">
+    /// Whether the dialogs that hidden pages opened are among them, after those that are over what is shown. They are on the
+    /// screen without their pages, and nothing else closes them when the pages are taken out.
+    /// </param>
     /// <returns>The navigators of the dialogs.</returns>
-    internal IReadOnlyList<Navigator> DialogsBelow()
+    internal IReadOnlyList<Navigator> DialogsBelow(bool areHiddenIncluded = false)
     {
         var dialogs = new List<Navigator>();
-        for (var region = ChildNavigator; region is not null; region = region.ChildNavigator)
+        void AddBelow(Navigator region)
         {
-            if (region is IDialogNavigator) dialogs.Insert(0, region);
+            if (region.ChildNavigator is { } child) Add(child);
+            if (!areHiddenIncluded) return;
+
+            foreach (var hidden in region.HiddenRegions) Add(hidden);
+        }
+        void Add(Navigator region)
+        {
+            AddBelow(region);
+            if (region is IDialogNavigator) dialogs.Add(region);
         }
 
+        AddBelow(this);
         return dialogs;
     }
 
@@ -805,11 +904,12 @@ public abstract class Navigator
     /// again every time.
     /// </summary>
     /// <param name="mayStay">Tells whether the dialogs that are open now may stay, which ends the closing.</param>
+    /// <param name="areHiddenIncluded">Whether the dialogs that hidden pages opened are closed too.</param>
     /// <returns>Why a dialog stays open, or <see langword="null"/> if all of them are closed or may stay.</returns>
-    private async ValueTask<string?> CloseDialogsBelowAsync(Func<IReadOnlyList<Navigator>, bool> mayStay)
+    private async ValueTask<string?> CloseDialogsBelowAsync(Func<IReadOnlyList<Navigator>, bool> mayStay, bool areHiddenIncluded = false)
     {
         HashSet<NameSegment>? closed = null;
-        while (DialogsBelow() is { Count: > 0 } dialogs && !mayStay(dialogs))
+        while (DialogsBelow(areHiddenIncluded) is { Count: > 0 } dialogs && !mayStay(dialogs))
         {
             // Compared by reference: a segment refers to the ones around it and inside it, so its hash code never ends
             closed ??= new(ReferenceEqualityComparer.Instance);
@@ -1104,11 +1204,21 @@ public abstract class Navigator
     /// those around the region now says nothing about the page.
     /// </param>
     /// <returns>
-    /// <see langword="false"/> if the segment cannot follow the route of the region, which then stays as it is.
+    /// <see langword="false"/> if the segment cannot follow the route of the region, which then stays as it is. When only the
+    /// value of the page around is missing, the page is taken as shown as soon as that page has one. It is also
+    /// <see langword="false"/> if a whole route has ended at the page around, and then the page is taken out of the control.
     /// </returns>
     internal bool TryRestoreShown(NameSegment segment, Routing.Route? shownBefore = null)
     {
-        if (!Route.CanAdd(segment)) return false;
+        RestoreAround(shownBefore);
+        if (!Route.CanAdd(segment))
+        {
+            unrestored = (segment, shownBefore);
+            return false;
+        }
+
+        unrestored = null;
+        if (Parent is { } parent && parent.endOfRoute == parent.ShownPage && TryClearContent()) return false;
 
         Target?.SetNestedSegmentName(segment.Name);
         var page = Route.Add(segment);
@@ -1119,7 +1229,31 @@ public abstract class Navigator
             : page;
         OnPageRecorded();
         IsRestored = true;
+        OnShownRestored(segment);
         return true;
+    }
+
+    /// <summary>
+    /// Called when the page that the control shows was taken as the one that the region shows (see
+    /// <see cref="TryRestoreShown"/>), also later than the region was attached.
+    /// </summary>
+    /// <param name="segment">The segment of the page.</param>
+    private protected virtual void OnShownRestored(NameSegment segment) { }
+
+    /// <summary>
+    /// Takes the page that this region is in as the one that the region around shows, when that region was attached again too
+    /// and does not know what its control shows. The page is there, as this region is inside it. A selector knows its item.
+    /// </summary>
+    /// <param name="shownBefore">The route that the last region of the control showed, or <see langword="null"/>.</param>
+    private void RestoreAround(Routing.Route? shownBefore)
+    {
+        if (shownBefore is null || Parent is not { ShowsPage: false, RemovesPage: true } parent || parent is IDialogNavigator) return;
+
+        parent.RestoreAround(shownBefore);
+        var page = Region.Segment;
+        if (!parent.Route.CanAdd(page) || !parent.Route.Add(page).IsPrefixOf(shownBefore)) return;
+
+        if (parent.TryRestoreShown(page, shownBefore)) Route = parent.Route;
     }
 
     /// <summary>
@@ -1208,25 +1342,28 @@ public abstract class Navigator
     /// </returns>
     internal async ValueTask<Navigator?> WaitForChildNavigatorAsync(ReachedPages reached, CancellationToken superseded)
     {
-        if (ChildNavigator is null)
+        // A dialog that is still created may not be shown at all, and then the page goes on without it
+        bool HasChildOrDialog() => ChildNavigator is { } child && !(child is IDialogNavigator && child.ShownPage == 0);
+
+        if (!HasChildOrDialog())
         {
             // Continues later than the events: the region that is announced is not attached to its control yet
             var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             void OnChildNavigatorChanged(object? sender, NavigatorChangedEventArgs e)
             {
-                if (ChildNavigator is not null) ended.TrySetResult();
+                if (HasChildOrDialog()) ended.TrySetResult();
             }
-            void OnShownPageChanged(object? sender, EventArgs e)
+            void OnRegionsChanged()
             {
-                if (!reached.IsShown) ended.TrySetResult();
+                if (HasChildOrDialog() || !reached.IsShown) ended.TrySetResult();
             }
 
             ChildNavigatorChanged += OnChildNavigatorChanged;
-            for (var current = this; current is not null; current = current.Parent) current.ShownPageChanged += OnShownPageChanged;
+            using var changes = new RegionChanges(this, OnRegionsChanged);
             try
             {
                 // A page that was replaced already is not waited for: nothing may announce it again
-                if (ChildNavigator is null && reached.IsShown)
+                if (!HasChildOrDialog() && reached.IsShown)
                 {
                     var timeout = ServiceProvider.GetRequiredService<IOptions<NavigationOptions>>().Value.RegionTimeout;
                     var timeProvider = ServiceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
@@ -1238,7 +1375,6 @@ public abstract class Navigator
             finally
             {
                 ChildNavigatorChanged -= OnChildNavigatorChanged;
-                for (var current = this; current is not null; current = current.Parent) current.ShownPageChanged -= OnShownPageChanged;
             }
         }
 

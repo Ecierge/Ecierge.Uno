@@ -603,4 +603,33 @@ public class NavigationBackForwardTests
         Assert.IsTrue(response.Success, "Expected clearing the history to succeed.");
         Assert.AreSequenceEqual(new[] { "Building/b1/Assets" }, Paths(host), "Expected the page that is shown to be the only entry.");
     }
+
+    [TestMethod]
+    public async Task A_page_that_goes_back_while_it_is_created_must_not_take_the_place_of_the_page_of_the_move()
+    {
+        using var host = NavigationTestHost.Create((views, _, routes) =>
+        {
+            views.Register(new ViewMap<PageView>());
+            routes.Register((v, _) => [
+                new NameSegment("First", v[typeof(PageView)]),
+                new NameSegment("Second", v[typeof(PageView)]),
+                new NameSegment("Third", v[typeof(PageView)])
+            ]);
+        });
+        await host.Root.NavigateRouteAsync(this, "First");
+        await host.Root.NavigateRouteAsync(this, "Second");
+        Task<NavigationResponse>? back = null;
+        // As a view model that goes back from its constructor, before the control gets the view of the page
+        host.Plan.Intercept = (_, request) =>
+        {
+            if (request.NameSegment.Name == "Third") back ??= host.Root.GoBackAsync(this).AsTask();
+            return null;
+        };
+
+        await host.Root.NavigateRouteAsync(this, "Third");
+        await back!;
+
+        Assert.AreEqual("First", host.Root.ActualRoute.ToPath(), "Expected the page of the move.");
+        Assert.AreEqual("First", host.Root.NavigatedName, "Expected the control to show the page of the route.");
+    }
 }

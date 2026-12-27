@@ -13,10 +13,10 @@ public class NavigationAttemptsTests
         var attempts = new NavigationAttempts();
         var older = Begin(attempts);
         var newer = Begin(attempts);
-        attempts.Succeed(older, isLeft: false);
+        attempts.Succeed(older, isLeft: false, out _);
         var recorded = attempts.Record(older);
 
-        attempts.Succeed(newer, isLeft: false);
+        attempts.Succeed(newer, isLeft: false, out _);
 
         Assert.IsTrue(attempts.IsReplaced(recorded), "Expected the page of the older navigation to count as replaced.");
         Assert.IsTrue(attempts.IsPageLost(older), "Expected the older navigation not to have its page any more.");
@@ -27,7 +27,7 @@ public class NavigationAttemptsTests
     public void A_navigation_that_finds_its_page_shown_already_must_record_the_page_that_is_shown()
     {
         var attempts = new NavigationAttempts();
-        attempts.Succeed(Begin(attempts), isLeft: false);
+        attempts.Succeed(Begin(attempts), isLeft: false, out _);
         var skipped = Begin(attempts);
 
         attempts.Abandon(skipped);
@@ -58,10 +58,10 @@ public class NavigationAttemptsTests
         var older = Begin(attempts);
         var started = attempts.Started;
 
-        attempts.Succeed(older, isLeft: false);
+        attempts.Succeed(older, isLeft: false, out _);
         Assert.IsFalse(attempts.IsOvertakenSince(started), "Expected an older navigation not to overtake it.");
 
-        attempts.Succeed(Begin(attempts), isLeft: false);
+        attempts.Succeed(Begin(attempts), isLeft: false, out _);
         Assert.IsTrue(attempts.IsOvertakenSince(started), "Expected the page of a newer navigation to overtake it.");
 
         started = attempts.Started;
@@ -73,7 +73,7 @@ public class NavigationAttemptsTests
     public void A_navigation_that_waits_for_the_thread_must_go_on_after_a_page_that_was_not_loaded_is_taken_back()
     {
         var attempts = new NavigationAttempts();
-        attempts.Succeed(Begin(attempts), isLeft: false);
+        attempts.Succeed(Begin(attempts), isLeft: false, out _);
         var started = attempts.Started;
 
         attempts.Withdraw(attempts.Shown, () => true);
@@ -89,7 +89,7 @@ public class NavigationAttemptsTests
         var putBack = new List<string>();
         void ShowUnloaded(string page)
         {
-            attempts.Succeed(attempts.Begin(Routing.Route.Empty, () => { }, () => putBack.Add(page)), isLeft: false);
+            attempts.Succeed(attempts.Begin(Routing.Route.Empty, () => { }, () => putBack.Add(page)), isLeft: false, out _);
             attempts.Withdraw(attempts.Shown, () => true);
         }
 
