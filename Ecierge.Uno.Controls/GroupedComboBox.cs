@@ -214,9 +214,12 @@ public partial class GroupedComboBox : ListViewBase
         if (!newIsDropDownOpen) ForgetTypedText();
         if (popup is null) return;
 
+        // The popup gives the focus back to the element that had it when it opened, so the box takes the focus before that, for example when it is opened with the mouse.
         // The focus goes back before the popup closes, while it is still known that the drop-down has it
-        if (!newIsDropDownOpen && IsFocusWithin(dropDown)) FocusTarget?.Focus(FocusState.Programmatic);
-        popup.IsOpen = newIsDropDownOpen;
+        if (newIsDropDownOpen ? !IsFocusWithin(this) : IsFocusWithin(dropDown)) FocusTarget?.Focus(FocusState.Programmatic);
+
+        // The change of the focus can have changed the property by now
+        popup.IsOpen = IsDropDownOpen;
         UpdateFocusState();
     }
 
@@ -806,7 +809,9 @@ public partial class GroupedComboBox : ListViewBase
 
     private void CloseDropDownWithoutFocus()
     {
-        if (!IsDropDownOpen || GetFocusedElement() is not UIElement focused || IsFocusWithin(this) || IsFocusWithin(dropDown)) return;
+        // While the popup is not open yet, the focus only passes another element: a drop-down that closes for this one gives it back there
+        if (!IsDropDownOpen || popup is not { IsOpen: true }) return;
+        if (GetFocusedElement() is not UIElement focused || IsFocusWithin(this) || IsFocusWithin(dropDown)) return;
 
         var focusState = focused.FocusState;
         IsDropDownOpen = false;
