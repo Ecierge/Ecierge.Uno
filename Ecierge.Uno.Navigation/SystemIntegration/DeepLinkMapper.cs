@@ -74,7 +74,9 @@ public static class DeepLinkMapper
         // serves a link of the custom scheme
         if (isWeb && segments is [var only] && string.Equals(only, "index.html", StringComparison.OrdinalIgnoreCase)) return null;
 
-        var tokens = segments.Select(ToRouteToken).ToList();
+        // Only an address of the browser drops a segment of dots, so only there a value of dots is written behind a mark
+        Func<string, string> unescape = isWeb ? UnescapeSegment : Uri.UnescapeDataString;
+        var tokens = segments.Select(segment => ToRouteToken(segment, unescape)).ToList();
         // Blanks name no page, however many segments they are written in, and the route that waits for the first page of a
         // window must have a text
         if (tokens.TrueForAll(string.IsNullOrWhiteSpace)) return null;
@@ -86,14 +88,37 @@ public static class DeepLinkMapper
     }
 
     /// <summary>
+    /// An address of the web drops a segment of dots, also an escaped one, so a value of dots is written behind a mark
+    /// there. A value that starts with the mark itself has it escaped, so the two are told apart. A link of the custom
+    /// scheme is read as it is written.
+    /// </summary>
+    private const char DotsMark = '*';
+
+    /// <summary>
+    /// Writes a name or a value as a segment of an address.
+    /// </summary>
+    /// <param name="value">The name or the value, as it is without escapes.</param>
+    /// <returns>The segment, which a link reads back as the same text.</returns>
+    internal static string EscapeSegment(string value)
+     => value is "." or ".." ? DotsMark + value : Uri.EscapeDataString(value);
+
+    /// <summary>
+    /// Reads what <see cref="EscapeSegment"/> writes.
+    /// </summary>
+    private static string UnescapeSegment(string segment)
+     => segment.Length > 1 && segment[0] == DotsMark && segment[1..] is "." or ".."
+        ? segment[1..]
+        : Uri.UnescapeDataString(segment);
+
+    /// <summary>
     /// A segment whose text in the link starts with the dialog qualifier is a dialog, as in the text of a route. A
     /// decoded value may hold the characters of the route syntax, so every other segment is written as a route writes a
     /// value, which leaves the names of the segments as they are and escapes a leading qualifier that the link escaped.
     /// </summary>
-    private static string ToRouteToken(string segment)
+    private static string ToRouteToken(string segment, Func<string, string> unescape)
      => segment.Length > Qualifiers.Dialog.Length && segment.StartsWith(Qualifiers.Dialog, StringComparison.Ordinal)
         ? Qualifiers.Dialog + RoutePath.EscapeValue(Uri.UnescapeDataString(segment[Qualifiers.Dialog.Length..]))
-        : RoutePath.EscapeValue(Uri.UnescapeDataString(segment));
+        : RoutePath.EscapeValue(unescape(segment));
 
     private static string? RemoveBasePath(string absolutePath, string basePath)
     {

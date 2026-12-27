@@ -1044,22 +1044,61 @@ public static class NavigatorExtensions
     /// <summary>
     /// Shows the page of the entry and moves the position of the history to it.
     /// </summary>
-    private static async ValueTask<NavigationResponse> GoToEntryAsync(this Navigator root, object initiator, JournalEntry entry, NavigationMode mode)
+    /// <param name="root">The root navigator of the window.</param>
+    /// <param name="initiator">The object that starts the navigation.</param>
+    /// <param name="entry">The entry.</param>
+    /// <param name="mode">Whether the entry is before or after the current one.</param>
+    /// <param name="announce">
+    /// Announces the move of the position after it was made, instead of the history itself. The argument is
+    /// <see langword="null"/> if there is nothing to announce: the position was at the entry already, or the history
+    /// dropped the entry while its page was shown.
+    /// </param>
+    /// <param name="onSuperseded">
+    /// Runs when a later move in the history gives this one up before the position has moved. It runs once, as soon as
+    /// the later move starts, while the page of this one may still load.
+    /// </param>
+    /// <returns>The response of the navigation.</returns>
+    internal static async ValueTask<NavigationResponse> GoToEntryAsync(
+        this Navigator root,
+        object initiator,
+        JournalEntry entry,
+        NavigationMode mode,
+        Action<JournalChangedEventArgs?>? announce = null,
+        Action? onSuperseded = null
+    )
     {
         // The move of the position is part of the navigation, so the change of the route is announced once and after
         // the move: whoever listens sees the entry of the page that is shown
         var before = root.ActualRoute;
         return await root.RunAsNavigationAsync(HistoryMode.Skip, mode, async navigation =>
         {
+            // Either the position moves or a later move gives this one up, whichever comes first
+            var isSettled = 0;
+            void GiveUp()
+            {
+                if (Interlocked.Exchange(ref isSettled, 1) == 0) onSuperseded?.Invoke();
+            }
+
             // Moves the position to the entry, unless a later move has given this one up
             bool TryMovePosition()
             {
                 // Checked and moved in one step, so that a later move cannot start between them
                 JournalChangedEventArgs? moved = null;
                 var isFound = false;
-                if (!navigation.TryCommit(() => isFound = root.Journal.TryMoveQuietlyTo(entry.Id, out moved))) return false;
+                var isCommitted = navigation.TryCommit(() =>
+                {
+                    isSettled = 1;
+                    isFound = root.Journal.TryMoveQuietlyTo(entry.Id, out moved);
+                });
+                if (!isCommitted)
+                {
+                    // The later move has started, and the token may not have said so yet
+                    GiveUp();
+                    return false;
+                }
 
-                navigation.AnnounceMove(moved);
+                if (announce is null) navigation.AnnounceMove(moved);
+                else announce(moved);
                 // While the page of the entry was shown, the user can have closed its dialog, and the history can have
                 // dropped the entry; the page is recorded as a new one then
                 if (isFound) DialogHistory.LeaveClosedDialog(root, entry);
@@ -1068,13 +1107,17 @@ public static class NavigatorExtensions
             }
 
             // Whether the move failed after the first pages of the entry were shown. The position moves to the entry then,
-            // as in a browser, because the page from before the move is not on the screen any more
+            // as in a browser, because the page from before the move is not on the screen any more. The history of a
+            // browser shows that page again instead
             bool IsOpenedPartly()
             {
+                if (announce is not null) return false;
+
                 navigation.SetShownPart(before, root.ActualRoute);
                 return navigation.ShownPart is not null;
             }
 
+            using var registration = navigation.Superseded.Register(GiveUp);
             NavigationResponse response;
             try
             {
