@@ -367,7 +367,10 @@ public sealed class NavigationScope : IServiceScope, IAsyncDisposable
     /// <param name="request">The request that is navigated.</param>
     /// <param name="navigationData">The data that the route of the request carries.</param>
     /// <returns>The result with the view model, or the errors if it could not be created.</returns>
-    /// <exception cref="InvalidOperationException">The segment of the request has no view model.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The segment of the request has no view model, or the data map of its data segment is not registered.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A data map does not support the value that the data holds.</exception>
     public NavigationResult CreateViewModel(NavigationRequest request, INavigationData? navigationData)
     {
         var navData = navigationData ?? NavigationData.Empty;

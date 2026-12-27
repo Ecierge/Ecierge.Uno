@@ -28,7 +28,10 @@ public static class ServiceCollectionExtensions
     /// <param name="routeBuilder">Optional action to configure the view and route registries.</param>
     /// <param name="createViewRegistryBuilder">Optional factory to create a custom <see cref="IViewRegistryBuilder"/>.</param>
     /// <param name="createRouteRegistryBuilder">Optional factory to create a custom <see cref="IRouteRegistryBuilder"/>.</param>
-    /// <returns></returns>
+    /// <returns>The service collection.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// A segment has data but no view map, or the segments of the same name cannot be merged. The routes are built at once.
+    /// </exception>
     public static IServiceCollection AddNavigation(
           this IServiceCollection services
         , Func<NavigationOptions, NavigationOptions>? configure = null

@@ -279,6 +279,7 @@ public record Route
     /// </summary>
     /// <param name="route">The route to compare with.</param>
     /// <returns><see langword="true"/> if this route is a prefix of the other.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="route"/> is <see langword="null"/>.</exception>
     public bool IsPrefixOf(Route route) => CommonPrefixLength(route) == Segments.Length;
 
     /// <summary>
@@ -386,7 +387,11 @@ public record Route
     /// <param name="segment">The segment, which must be nested in the segment of the last step.</param>
     /// <param name="navigationData">The data that the step adds to the route.</param>
     /// <returns>A new route with the step.</returns>
-    /// <exception cref="InvalidOperationException">The segment is not nested in the last segment of the route.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The segment is not nested in the last segment of the route, or it is a dialog and the route has one already. A
+    /// segment that is declared below a data segment is nested in that one, also when the data is optional, so a route
+    /// without the value does not lead to it.
+    /// </exception>
     public Route Add(NameSegment segment, INavigationData? navigationData = null)
     {
         // A second dialog is refused where the route is made

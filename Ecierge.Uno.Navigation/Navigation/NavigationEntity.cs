@@ -151,6 +151,9 @@ public sealed class NavigationEntity<TEntity> : INavigationEntity, IRouteBoundEn
     /// <param name="primitive">The value of the entity as it is written in a route.</param>
     /// <param name="entity">The entity.</param>
     /// <param name="loader">Loads the entity from its value when it is reloaded.</param>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="primitive"/> or <paramref name="loader"/> is <see langword="null"/>.
+    /// </exception>
     public NavigationEntity(string primitive, TEntity entity, Func<string, Task<TEntity>> loader)
         : this(primitive, loader)
     {

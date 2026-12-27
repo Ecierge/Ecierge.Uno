@@ -33,6 +33,15 @@ public interface IRouteRegistryBuilder
 {
     IEnumerable<Func<IViewRegistry, INavigationDataRegistry, NameSegment[]>> Factories { get; }
     IRouteRegistryBuilder Register(Func<IViewRegistry, INavigationDataRegistry, NameSegment[]> createSegments);
+    /// <summary>
+    /// Builds the registry from the segments that the factories give.
+    /// </summary>
+    /// <param name="viewRegistry">The view maps, which the factories read.</param>
+    /// <param name="navigationDataRegistry">The data maps, which the factories read.</param>
+    /// <returns>The registry of the segments.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// A segment has data but no view map, or the segments of the same name cannot be merged.
+    /// </exception>
     public IRouteRegistry Build(IViewRegistry viewRegistry, INavigationDataRegistry navigationDataRegistry);
 }
 

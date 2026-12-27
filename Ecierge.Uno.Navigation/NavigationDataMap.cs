@@ -183,6 +183,12 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
     Type INavigationDataMap.EntityType => EntityType;
 
 #pragma warning disable CRR0030 // Redundant 'await'
+    /// <inheritdoc />
+    /// <exception cref="ArgumentNullException"><paramref name="data"/> is <see langword="null"/>.</exception>
+    /// <exception cref="KeyNotFoundException">The data has no value under <paramref name="name"/>.</exception>
+    /// <exception cref="NotSupportedException">
+    /// The value under <paramref name="name"/> is not an entity, a handle or a text.
+    /// </exception>
     Task INavigationDataMap.LoadEntityAsync(INavigationData data, string name) => LoadEntityAsync(GetStringValue(data, name), data);
     Task INavigationDataMap.LoadEntityAsync(string primitive) => LoadEntityAsync(primitive);
 #pragma warning restore CRR0030 // Redundant 'await'
@@ -250,6 +256,8 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
         throw new KeyNotFoundException($"No value found for {name} in navigation data.");
     }
 
+    /// <inheritdoc />
+    /// <exception cref="ArgumentNullException"><paramref name="data"/> is <see langword="null"/>.</exception>
     bool INavigationDataMap.TryGetEntity(INavigationData data, string name, out object? value)
     {
         data = data ?? throw new ArgumentNullException(nameof(data));
@@ -436,6 +444,7 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
     /// </summary>
     /// <param name="primitive">The value of the entity as it is written in a route.</param>
     /// <returns>The handle.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="primitive"/> is <see langword="null"/>.</exception>
     public NavigationEntity<TEntity> CreateEntity(string primitive) => new(primitive, LoadEntityAsync);
 
     /// <summary>
@@ -460,6 +469,9 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
     /// <param name="task">The task that loads the entity.</param>
     /// <param name="primitive">The value of the entity as it is written in a route.</param>
     /// <returns>The handle, which loads the entity again from its value if the task failed.</returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="task"/> or <paramref name="primitive"/> is <see langword="null"/>.
+    /// </exception>
     public NavigationEntity<TEntity> CreateEntity(Task<TEntity> task, string primitive) => new(primitive, task, LoadEntityAsync);
 
     /// <summary>
@@ -469,6 +481,7 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
     /// <param name="primitive">The value of the entity as it is written in a route.</param>
     /// <param name="data">The data of the route that the entity is part of.</param>
     /// <returns>The handle.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="primitive"/> is <see langword="null"/>.</exception>
     public NavigationEntity<TEntity> CreateEntity(string primitive, INavigationData data)
      => new(primitive, value => LoadEntityAsync(value, data)) { Context = data };
 
@@ -498,6 +511,9 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
     /// <param name="primitive">The value of the entity as it is written in a route.</param>
     /// <param name="data">The data of the route that the entity is part of.</param>
     /// <returns>The handle.</returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="task"/> or <paramref name="primitive"/> is <see langword="null"/>.
+    /// </exception>
     public NavigationEntity<TEntity> CreateEntity(Task<TEntity> task, string primitive, INavigationData data)
      => new(primitive, task, value => LoadEntityAsync(value, data)) { Context = data };
 
@@ -560,6 +576,10 @@ public abstract class NavigationDataMap<TEntity> : INavigationDataMap
         return CreateEntity(primitive, data.Remove(name));
     }
 
+    /// <inheritdoc />
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="data"/> or <paramref name="primitive"/> is <see langword="null"/>.
+    /// </exception>
     INavigationEntity INavigationDataMap.GetOrCreateEntity(INavigationData data, string name, string primitive)
      => GetOrCreateEntity(data, name, primitive);
 

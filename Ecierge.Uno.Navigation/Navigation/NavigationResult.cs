@@ -83,6 +83,7 @@ public readonly record struct NavigationResult
     /// </summary>
     /// <param name="reasons">The reasons that the rules gave.</param>
     /// <returns>The failed result.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="reasons"/> is <see langword="null"/>.</exception>
     public static NavigationResult Denied(IReadOnlyList<string> reasons)
      => new(reasons) { IsDenied = true };
 }

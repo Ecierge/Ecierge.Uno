@@ -326,6 +326,13 @@ namespace Ecierge.Uno.Navigation
 
     public record DialogSegment : NameSegment
     {
+        /// <summary>
+        /// Creates the segment of a dialog that has data.
+        /// </summary>
+        /// <param name="name">The name of the segment in a route.</param>
+        /// <param name="view">The view of the dialog.</param>
+        /// <param name="data">The data segment of the dialog.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="data"/> is <see langword="null"/>.</exception>
         public DialogSegment(string name, ViewMapBase view, DataSegment data) : base(name, view, data) { }
         public DialogSegment(string name, ViewMapBase? view = null, ImmutableArray<NameSegment> nested = default) : base(name, view, false, default, nested) { }
     }
