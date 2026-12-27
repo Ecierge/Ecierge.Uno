@@ -8,6 +8,7 @@ using Ecierge.Uno.Controls;
 
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
@@ -212,6 +213,76 @@ public sealed class GroupedComboBoxFocusTests
         {
             pointer.CleanupPointers();
         }
+    }
+
+    /// <summary>
+    /// A click outside the drop-down closes the popup first, which tells the box about it.
+    /// </summary>
+    [TestMethod]
+    [DataRow(true, true)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(false, false)]
+    public async Task Closing_must_focus_the_box_also_when_another_control_had_the_focus_before_the_opening(bool isEditable, bool isPopupFirst)
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable);
+        page.Before.Focus(FocusState.Keyboard);
+        await UIHelper.WaitForIdle();
+        await page.SetDropDownOpenAsync(true);
+        Assert.AreEqual(page.Floors[0], page.FocusedItem, "The open drop-down does not have the focus.");
+
+        if (isPopupFirst) page.Popup.IsOpen = false;
+        await page.SetDropDownOpenAsync(false);
+
+        Assert.AreSame(page.FocusTarget, page.Focused);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Choosing_an_item_with_the_pointer_only_must_move_the_focus_from_another_control_to_the_box(bool isEditable)
+    {
+        var pointer = TestInput.RequirePointer();
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable);
+        page.Before.Focus(FocusState.Keyboard);
+        await UIHelper.WaitForIdle();
+        try
+        {
+            pointer.Tap(isEditable ? page.DropDownButton : page.Field);
+            await UIHelper.WaitForIdle();
+            Assert.IsTrue(page.Box.IsDropDownOpen, "The click did not open the drop-down.");
+            pointer.CleanupPointers();
+
+            pointer.Tap(page.ContainerOf(page.Floors[1]));
+            await UIHelper.WaitForIdle();
+
+            Assert.AreEqual(page.Floors[1], page.Box.SelectedItem);
+            Assert.AreSame(page.FocusTarget, page.Focused);
+        }
+        finally
+        {
+            pointer.CleanupPointers();
+        }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Opening_a_box_from_code_while_another_one_is_open_must_close_that_one_and_stay_open(bool isEditable)
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable);
+        var second = new GroupedComboBox { Width = 340, IsEditable = isEditable, ItemsSource = new[] { "One", "Two" } };
+        page.Panel.Children.Add(second);
+        await UIHelper.WaitForLoaded(second);
+        await page.FocusBoxAsync();
+        await page.SetDropDownOpenAsync(true);
+
+        second.IsDropDownOpen = true;
+        await UIHelper.WaitForIdle();
+
+        Assert.IsFalse(page.Box.IsDropDownOpen, "Both drop-downs are open.");
+        Assert.IsTrue(second.IsDropDownOpen, "The second drop-down closed again.");
+        Assert.AreEqual("One", page.Focused is SelectorItem container ? second.ItemFromContainer(container) : null, "The second drop-down does not have the focus.");
     }
 
     [TestMethod]

@@ -433,6 +433,34 @@ public sealed class GroupedComboBoxTests
         Assert.IsTrue(page.IsPlaceholderShown(), "The placeholder did not return after removing the selection.");
     }
 
+    /// <summary>
+    /// The base class of WinUI moves the focus of the box on to the group that had it and does not expect that the source has no groups any more.
+    /// </summary>
+    [TestMethod]
+    [DataRow(true, true)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(false, false)]
+    public async Task Open_box_whose_groups_are_gone_must_close_and_show_the_items_of_the_next_source(bool isEditable, bool isSourceNull)
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable, configure: box => box.SelectedIndex = 1);
+        await page.FocusBoxAsync();
+        await page.SetDropDownOpenAsync(true);
+        Assert.AreEqual(page.Floors[1], page.FocusedItem, "The open drop-down does not have the focus.");
+        string[] next = ["One", "Two"];
+
+        page.Box.ItemsSource = isSourceNull ? null : next;
+        await UIHelper.WaitForIdle();
+        Assert.IsNull(page.Box.SelectedItem, "The item of the former source is still selected.");
+        await page.SetDropDownOpenAsync(false);
+        Assert.IsFalse(page.Popup.IsOpen, "The drop-down did not close.");
+        Assert.AreSame(page.FocusTarget, page.Focused);
+
+        page.Box.ItemsSource = next;
+        await page.SetDropDownOpenAsync(true);
+        Assert.AreEqual("One", page.FocusedItem);
+    }
+
     [TestMethod]
     public async Task Clicking_the_field_of_a_box_that_is_not_editable_must_open_the_drop_down()
     {
@@ -873,6 +901,44 @@ public sealed class GroupedComboBoxTests
         await UIHelper.WaitForIdle();
         Assert.AreEqual(700, page.Box.ActualWidth, 1);
         Assert.AreEqual(700, page.DropDown.ActualWidth, 1);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Open_drop_down_must_leave_a_gap_below_the_field(bool isEditable)
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable);
+        await page.FocusBoxAsync();
+
+        await page.SetDropDownOpenAsync(true);
+
+        var field = UIHelper.GetChild<Grid>("MainGrid", page.Box);
+        var fieldBottom = field.TransformToVisual(null).TransformPoint(new Point(0, field.ActualHeight)).Y;
+        var dropDownTop = page.DropDown.TransformToVisual(null).TransformPoint(new Point(0, 0)).Y;
+        Assert.AreEqual(2, dropDownTop - fieldBottom, 0.6, "The gap between the field and the drop-down is wrong.");
+    }
+
+    [TestMethod]
+    [DataRow(200, 5)]
+    [DataRow(200, 30)]
+    [DataRow(700, 30)]
+    public async Task Focus_rectangle_of_every_item_must_fit_into_the_drop_down(double width, int itemsPerGroup)
+    {
+        FloorGroup CreateGroup(string key) => new(key, [.. Enumerable.Range(1, itemsPerGroup).Select(number => $"{key}{number}")]);
+        var page = await GroupedComboBoxPage.LoadAsync(configure: box => box.Width = width, groups: [CreateGroup("A"), CreateGroup("B"), CreateGroup("C")]);
+        await page.SetDropDownOpenAsync(true);
+
+        var scroller = UIHelper.GetChild<ScrollViewer>("ScrollViewer", page.DropDown);
+        Assert.HasCount(3, page.Columns());
+        foreach (var floor in page.Floors)
+        {
+            var container = page.ContainerOf(floor);
+            var bounds = container.TransformToVisual(scroller).TransformBounds(new Rect(0, 0, container.ActualWidth, container.ActualHeight));
+            Assert.IsGreaterThanOrEqualTo(0, bounds.Left + container.FocusVisualMargin.Left, $"The focus rectangle of {floor} is cut off at the left.");
+            Assert.IsLessThanOrEqualTo(scroller.ActualWidth, bounds.Right - container.FocusVisualMargin.Right, $"The focus rectangle of {floor} is cut off at the right.");
+            Assert.IsLessThanOrEqualTo(scroller.ActualWidth - (double)Application.Current.Resources["ScrollBarSize"], bounds.Right, $"{floor} lies under the scroll bar.");
+        }
     }
 
     [TestMethod]

@@ -36,6 +36,23 @@ public sealed class GroupedComboBoxLookupTests
     }
 
     [TestMethod]
+    public async Task TextMemberPath_must_give_the_text_of_an_editable_box_with_an_ItemTemplate()
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable: true, configure: box =>
+        {
+            box.ItemTemplate = GroupedComboBoxPage.TextTemplate(nameof(Floor.Name));
+            box.TextMemberPath = nameof(Floor.Building);
+        });
+
+        page.Box.SelectedItem = page.Floors[5];
+        await UIHelper.WaitForIdle();
+        Assert.AreEqual("East", page.TextBox.Text);
+
+        await EnterAsync(page, "South");
+        Assert.AreEqual(page.Floors[6], page.Box.SelectedItem);
+    }
+
+    [TestMethod]
     public async Task Typed_text_must_select_the_item_whose_display_member_is_equal_ignoring_case()
     {
         var page = await LoadByBuildingAsync();

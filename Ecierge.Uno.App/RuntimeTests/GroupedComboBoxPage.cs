@@ -210,6 +210,16 @@ internal sealed class GroupedComboBoxPage
     }
 
     /// <summary>
+    /// Disables the containers of the floors with the names as soon as they are made, which is when the drop-down opens for the first time.
+    /// </summary>
+    public static void DisableFromTheStart(GroupedComboBox box, params string[] names)
+    {
+        // The style of the box gives every container one style, which wins over the selector
+        box.ItemContainerStyle = null;
+        box.ItemContainerStyleSelector = new DisabledFloors(names);
+    }
+
+    /// <summary>
     /// Disables the containers of the items with the names. The drop-down opens once to create them, and a container that the box prepares again for such an item is disabled again.
     /// </summary>
     /// <remarks>
@@ -230,6 +240,21 @@ internal sealed class GroupedComboBoxPage
     /// </summary>
     public static DataTemplate TextTemplate(string path) =>
         (DataTemplate)XamlReader.Load($$"""<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><TextBlock Text="{Binding {{path}}}" /></DataTemplate>""");
+}
+
+/// <summary>
+/// The style of the containers of the floors with the names, which disables them.
+/// </summary>
+internal sealed partial class DisabledFloors(params string[] names) : StyleSelector
+{
+    protected override Style? SelectStyleCore(object item, DependencyObject container)
+    {
+        if (item is not Floor floor || !names.Contains(floor.Name)) return null;
+
+        var style = new Style(typeof(GroupedComboBoxItem));
+        style.Setters.Add(new Setter(Control.IsEnabledProperty, false));
+        return style;
+    }
 }
 
 /// <summary>
