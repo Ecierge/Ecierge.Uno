@@ -12,10 +12,20 @@ public abstract class ContentControlNavigatorBase<TContentControl>(IServiceProvi
     /// <inheritdoc/>
     protected override bool TryClearContent()
     {
-        var view = Target.Content as FrameworkElement;
-        Target.Content = null;
-        ReleaseNeverLoadedView(view);
+        ReplaceView(null);
         return true;
+    }
+
+    /// <summary>
+    /// Shows a view in place of the one that the control shows, and releases that one if it was never loaded, as when
+    /// another page is navigated to before the layout has shown it.
+    /// </summary>
+    /// <param name="view">The view to show, or <see langword="null"/> to show none.</param>
+    private protected void ReplaceView(FrameworkElement? view)
+    {
+        var replaced = Target.Content as FrameworkElement;
+        Target.Content = view;
+        ReleaseNeverLoadedView(replaced);
     }
 }
 
@@ -31,8 +41,7 @@ public class ContentControlNavigator : ContentControlNavigatorBase<ContentContro
         if (!result.Success) return result;
 
         var view = (FrameworkElement)result.Result!;
-        var contentControl = Target;
-        contentControl.Content = view;
+        ReplaceView(view);
         return new NavigationResult(result.Request!);
     }
 #pragma warning restore CS1998 // Async method lacks 'await' operators and will run synchronously

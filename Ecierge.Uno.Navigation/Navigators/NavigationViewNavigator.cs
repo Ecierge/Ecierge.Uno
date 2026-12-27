@@ -379,7 +379,7 @@ public class NavigationViewContentNavigator : ContentControlNavigatorBase<Naviga
         navigatedName = request.NameSegment.Name;
         navigatedItem = Target.SelectedItem;
         var view = result.Result;
-        Target.Content = view;
+        ReplaceView((FrameworkElement?)view);
 
         var navigationStatus = NavigationStatus;
         void NavigationFinished(object? sender, NavigationResponse e)

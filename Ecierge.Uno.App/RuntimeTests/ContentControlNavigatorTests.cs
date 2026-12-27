@@ -105,6 +105,25 @@ public sealed class ContentControlNavigatorTests
     }
 
     [TestMethod]
+    [DataRow(true, DisplayName = "The control is in the window")]
+    [DataRow(false, DisplayName = "The control is not in the window")]
+    public async Task A_view_that_another_one_replaces_before_it_is_loaded_must_dispose_its_view_model(bool isInWindow)
+    {
+        var models = new List<DisposableModel>();
+        using var services = CreatePageServices(models);
+        var control = new ContentControl();
+        if (isInWindow) await UIHelper.Load(control);
+        var navigator = CreateRoot(services, control, typeof(QuickContentControlNavigator));
+
+        var replaced = navigator.NavigateRouteAsync(this, "Page").AsTask();
+        Assert.IsInstanceOfType<Grid>(control.Content, "Expected the first page to be in the control, not loaded yet.");
+        await navigator.NavigateRouteAsync(this, "Other");
+        await replaced;
+
+        Assert.IsTrue(Assert.ContainsSingle(models).IsDisposed, "Expected the view model of the view that was replaced to be disposed: a view that was never loaded raises no Unloaded.");
+    }
+
+    [TestMethod]
     public async Task A_navigation_view_must_not_select_the_item_of_a_page_whose_view_was_not_loaded()
     {
         using var services = CreatePageServices([]);
@@ -189,7 +208,8 @@ public sealed class ContentControlNavigatorTests
     }
 
     /// <summary>
-    /// Creates the services of an application with the page Page, whose view model tells whether it was disposed.
+    /// Creates the services of an application with the page Page, whose view model tells whether it was disposed, and the
+    /// page Other, which has none.
     /// </summary>
     private static ServiceProvider CreatePageServices(List<DisposableModel> models)
     {
@@ -202,8 +222,8 @@ public sealed class ContentControlNavigatorTests
         services.AddScoped<NeverLoadedNavigationViewContentNavigator>();
         services.AddNavigation(routeBuilder: (views, _, routes) =>
         {
-            views.Register(new ViewMap<Grid, DisposableModel>());
-            routes.Register((v, _) => [new NameSegment("Page", v[typeof(Grid)])]);
+            views.Register(new ViewMap<Grid, DisposableModel>(), new ViewMap<Border>());
+            routes.Register((v, _) => [new NameSegment("Page", v[typeof(Grid)]), new NameSegment("Other", v[typeof(Border)])]);
         });
         return services.BuildServiceProvider();
     }
