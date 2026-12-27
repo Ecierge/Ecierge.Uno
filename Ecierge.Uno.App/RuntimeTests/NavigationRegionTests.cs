@@ -157,6 +157,31 @@ public sealed class NavigationRegionTests
         Assert.AreSame(tree.RootRegion, RegionOf(part)?.Parent, $"Parent of the template part: {part.Parent?.GetType().Name ?? "null"}");
     }
 
+    [TestMethod]
+    public async Task An_item_whose_navigation_fails_must_not_stay_selected()
+    {
+        var tree = await CreateTreeAsync();
+        var first = new NavigationViewItem { Content = "Tab1" };
+        var second = new NavigationViewItem { Content = "Tab2" };
+        global::Ecierge.Uno.Navigation.Route.SetSegmentName(first, "Tab1");
+        global::Ecierge.Uno.Navigation.Route.SetSegmentName(second, "Tab2");
+        var view = new NavigationView { PaneDisplayMode = NavigationViewPaneDisplayMode.Top, MenuItems = { first, second } };
+        await ShowInHostAsync(tree, view);
+        view.AttachRegion(MainSegment);
+        await UIHelper.WaitForIdle();
+        var navigator = RegionOf(view)!.Navigator;
+        await navigator.NavigateRouteAsync(view, "Tab1");
+        navigator.NavigationStatus.NavigationStarted += (_, route) =>
+        {
+            if (route.Segments[^1].Segment.Name == "Tab2") throw new InvalidOperationException("The page is not available");
+        };
+
+        view.SelectedItem = second;
+        await UIHelper.WaitForIdle();
+
+        Assert.AreEqual("Tab1", tree.RootRegion.Navigator.ActualRoute.ToPath(), "Expected the page that is shown to stay.");
+        Assert.AreSame(first, view.SelectedItem, "Expected the item of the page that is shown.");
+    }
     private sealed record TestTree(ContentControl Root, Region RootRegion, StackPanel Panel, ContentControl Host);
 
     private static async Task<TestTree> CreateTreeAsync()

@@ -1247,12 +1247,16 @@ public static class NavigatorExtensions
     /// </summary>
     private static Routing.Route? DefaultPagesBelow(NameSegment segment, Navigator navigator)
     {
-        // The pages below a value are not shown without it, and an item is selected without one
-        if (segment.HasData) return null;
+        // The pages below a value are not shown without it. An item is selected without one, and is shown for the value
+        // that its page had last
+        RouteSegment page = navigator.Route.Segments is [.., DataSegmentInstance value] && ReferenceEquals(value.DataSegment, segment.DataSegment)
+            ? value.DataSegment
+            : segment;
+        if (page is NameSegment { HasData: true }) return null;
 
         var steps = new List<RouteSegmentInstance>();
         var (data, missing) = NameSegment.AppendDefaultSegments(
-            segment, parent => parent.Nested.FirstOrDefault(s => s.IsDefault), navigator.ServiceProvider, steps, navigator.Route.Data
+            page, parent => parent.Nested.FirstOrDefault(s => s.IsDefault), navigator.ServiceProvider, steps, navigator.Route.Data
         );
         return missing is not null || steps.Count == 0 ? null : new Routing.Route(steps.ToImmutableArray(), data);
     }

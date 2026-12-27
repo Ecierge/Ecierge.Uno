@@ -26,7 +26,9 @@ internal class SelectorBarNavigator : SelectorNavigator<SelectorBar>
     }
 
     /// <summary>
-    /// Navigates to the segment of the item that the user selected.
+    /// Navigates to the segment of the item that the user selected. When its page is not shown, for example because the
+    /// rules deny it, the item of the page that is shown is selected again, so that the user can select the other one once
+    /// more.
     /// </summary>
     private async Task OpenSelectedItemAsync(SelectorBar sender)
     {
@@ -46,9 +48,21 @@ internal class SelectorBarNavigator : SelectorNavigator<SelectorBar>
             }
         }
 
-        // The selection is announced and recorded like any other navigation
-        await this.NavigateSelectedAsync(sender, segment);
+        try
+        {
+            // The selection is announced and recorded like any other navigation
+            await this.NavigateSelectedAsync(sender, segment);
+        }
+        finally
+        {
+            // What the user or another navigation has selected meanwhile stays
+            if (navigatedItem != selectedItem && Target.SelectedItem == selectedItem) Target.SelectedItem = navigatedItem;
+        }
     }
+
+    /// <inheritdoc/>
+    internal override bool KeepsContent(NavigationRequest request)
+     => base.KeepsContent(request) && Target.SelectedItem == navigatedItem;
 
     protected override NavigationResult SelectItem(NavigationRequest request)
     {
