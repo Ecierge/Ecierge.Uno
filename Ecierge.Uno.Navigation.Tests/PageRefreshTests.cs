@@ -132,4 +132,23 @@ public class PageRefreshTests
         Assert.IsFalse(refreshed, "Expected a region inside a dialog to find no page.");
         Assert.AreEqual(0, inside.Command.Executions, "Expected the page of the dialog to be left alone.");
     }
+
+    [TestMethod]
+    public async Task The_innermost_of_two_pages_that_can_load_again_must_answer()
+    {
+        var outer = new RefreshablePage();
+        var inner = new RefreshablePage();
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        host.Plan.Intercept = (_, request) => request.NameSegment.Name switch
+        {
+            "Details" => new NavigationResult(request, outer),
+            "Floors" => new NavigationResult(request, inner),
+            _ => null
+        };
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Details/Floors");
+
+        Assert.IsTrue(host.Root.TryRefreshPage(), "Expected a page to answer.");
+        Assert.AreEqual(1, inner.Command.Executions, "Expected the innermost page to load again.");
+        Assert.AreEqual(0, outer.Command.Executions, "Expected the page around it to be left alone.");
+    }
 }
