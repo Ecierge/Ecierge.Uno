@@ -175,6 +175,12 @@ public abstract class Navigator
     public Routing.Route RequestedRoute { get; private set; } = Routing.Route.Empty;
 
     /// <summary>
+    /// Gets the order in which the navigation that has shown the page of the region was started in the window, or 0 if the
+    /// region shows none that a navigation of a route has shown.
+    /// </summary>
+    internal long OrderOfShownPage => attempts.Page.Order;
+
+    /// <summary>
     /// Gets the route of the innermost navigator, which is the route that is shown.
     /// </summary>
     public Routing.Route ActualRoute => LeafNavigator.Route;

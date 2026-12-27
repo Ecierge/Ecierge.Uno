@@ -647,4 +647,32 @@ public class DataGatingTests
         Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the page below the dialog.");
         Assert.IsFalse(host.Plan.Navigated.Any(shown => shown.Request.NameSegment.Name == "Name"), "Expected no page inside the dialog that was closed.");
     }
+    [TestMethod]
+    public async Task A_dialog_below_a_data_segment_that_is_requested_through_the_region_of_its_page_must_wait_until_the_entity_is_loaded()
+    {
+        var answer = new TaskCompletionSource<Building>();
+        using var host = TestRoutes.CreateHost(new BuildingServer { Answer = _ => answer.Task });
+        var page = host.Root.NavigateRouteAsync(this, "Building/b1/Menu").AsTask();
+
+        var dialog = host.Root.NavigateRouteAsync(this, "!AddAsset").AsTask();
+        var isOpen = host.Plan.Alive.OfType<FakeDialogNavigator>().Any(d => d.IsOpen);
+        answer.SetResult(new Building("b1", "Hall"));
+        await Task.WhenAll(page, dialog);
+
+        Assert.IsFalse(isOpen, "Expected the dialog of the building to wait for the building.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_is_opened_while_the_entity_of_its_page_loads_must_stay_open_when_the_page_below_is_shown()
+    {
+        var answer = new TaskCompletionSource<Building>();
+        using var host = TestRoutes.CreateHost(new BuildingServer { Answer = _ => answer.Task });
+        var page = host.Root.NavigateRouteAsync(this, "Building/b1/Menu").AsTask();
+        var dialog = host.Root.NavigateRouteAsync(this, "!AddAsset").AsTask();
+
+        answer.SetResult(new Building("b1", "Hall"));
+        await Task.WhenAll(page, dialog);
+
+        Assert.IsTrue(host.Plan.Alive.OfType<FakeDialogNavigator>().Any(d => d.IsOpen), "Expected the dialog that the user opened to stay.");
+    }
 }

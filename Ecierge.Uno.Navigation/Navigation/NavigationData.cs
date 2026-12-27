@@ -332,6 +332,22 @@ internal static class RouteExtensions
         return segments == route.Segments ? route : route with { Segments = segments };
     }
 
+    /// <summary>
+    /// Tells whether a segment is declared below a data segment, so that its page or dialog is for the entity of that one.
+    /// </summary>
+    /// <param name="above">The data segment.</param>
+    /// <param name="segment">The segment that can be below it.</param>
+    /// <returns><see langword="true"/> if it is.</returns>
+    internal static bool IsAbove(this DataSegment above, RouteSegment segment)
+    {
+        for (var parent = segment.ParentSegment; parent is not null; parent = parent.ParentSegment)
+        {
+            if (ReferenceEquals(parent, above)) return true;
+        }
+
+        return false;
+    }
+
     private static INavigationEntity? HandleOf(INavigationData data, string name, string primitive)
      => data.TryGetValue(name, out var value)
         && value is INavigationEntity entity

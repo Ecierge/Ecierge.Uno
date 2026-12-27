@@ -89,6 +89,7 @@ internal class FakeNavigator : Navigator
             _ = entity.LoadTask;
         }
         var result = Plan.Intercept?.Invoke(this, request) ?? new NavigationResult(request);
+
         lastResultWasSkipped = result.IsSkipped;
         if (result.Success)
         {

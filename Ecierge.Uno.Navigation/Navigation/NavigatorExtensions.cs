@@ -521,6 +521,13 @@ public static class NavigatorExtensions
             return dialog is not null && !ReferenceEquals(dialog.Parent?.ChildNavigator, dialog) ? DialogClosed() : null;
         }
 
+        // The steps of the page under a dialog whose entities the dialog is declared below: it is for these entities, so it
+        // waits for them as a page there does, also when it is requested through a region above the page
+        ImmutableArray<RouteSegmentInstance> StepsAroundDialog(RouteSegmentInstance step, Routing.Route page)
+         => step is DialogSegmentInstance dialogStep
+            ? [.. page.WithoutDialog().Segments.OfType<DataSegmentInstance>().Where(own => own.DataSegment.IsAbove(dialogStep.DialogSegment))]
+            : [];
+
         var segmentsAbove = navigator.Parent?.Route.Segments ?? ImmutableArray<RouteSegmentInstance>.Empty;
         var navigatableSegments = route.GetNavigatableSegments();
         var currentNavigator = navigator;
@@ -533,22 +540,38 @@ public static class NavigatorExtensions
             // A page below a data segment needs its entity: it is created after the entity has loaded, and the
             // navigation fails if the entity cannot be loaded. An entity that failed before is loaded again.
             var stepsBefore = route.Segments.Take(Math.Max(stepIndex, 0));
-            foreach (var entity in EntitiesOf(segmentsAbove.Concat(stepsBefore), route.Data).ToList())
+            var pageBelow = currentNavigator.LeafNavigator.Route;
+            var stepsAroundDialog = StepsAroundDialog(segment, pageBelow);
+            // Another page can take the place of the one that the dialog waits for
+            NavigationResponse? LeftStep()
+             => Left() ?? (stepsAroundDialog.All(step => currentNavigator.LeafNavigator.Route.Segments.Any(step.IsSameSegmentAs)) ? null : Superseded());
+            var entities = EntitiesOf(segmentsAbove.Concat(stepsBefore), route.Data).Union(EntitiesOf(stepsAroundDialog, pageBelow.Data));
+            foreach (var entity in entities.ToList())
             {
                 if (entity.IsLoaded) continue;
                 try
                 {
                     // An attempt that failed before is loaded again here, and only here
                     var loading = entity.LoadAsync();
-                    while (true)
+                    await navigator.RaiseEntityLoading(entity, loading);
+                    while (LeftStep() is null && !entity.IsLoaded)
                     {
-                        await navigator.RaiseEntityLoading(entity, loading);
-                        await WaitForAttemptAsync(entity, loading, currentNavigator, () => Left() is not null, navigation.Superseded);
+                        await WaitForAttemptAsync(entity, loading, currentNavigator, () => LeftStep() is not null, navigation.Superseded);
+                        if (LeftStep() is not null || entity.IsLoaded) break;
 
                         // A reload that started meanwhile replaced the attempt, and the pages read the new one, also
-                        // when it has failed already. LoadTask gives it without starting another
-                        if (Left() is not null || entity.IsLoaded || ReferenceEquals(entity.LoadTask, loading)) break;
-                        loading = entity.LoadTask;
+                        // when it has failed already. LoadTask gives it without starting another. A change that woke this up
+                        // and is over by now does not end the wait: no page below is created without the entity
+                        var current = entity.LoadTask;
+                        if (!ReferenceEquals(current, loading))
+                        {
+                            loading = current;
+                            await navigator.RaiseEntityLoading(entity, loading);
+                        }
+                        else if (loading.IsCompleted)
+                        {
+                            break;
+                        }
                     }
 
                     // An attempt that a reload replaced may never end, and then nobody waits for it
@@ -559,12 +582,17 @@ public static class NavigatorExtensions
 #pragma warning restore CA1031 // Do not catch general exception types
                 {
                     // The load of a page that the user left is not reported
-                    return Left() ?? Failed(FromRoot(route.Take(Math.Max(stepIndex, 0))), error: ex);
+                    return LeftStep() ?? Failed(FromRoot(route.Take(Math.Max(stepIndex, 0))), error: ex);
                 }
             }
 
-            // The user went back or forward or closed the dialog meanwhile, so no more pages are created
-            if (Left() is { } leftBefore) return leftBefore;
+            // The user went back or forward, closed the dialog or went on to another page meanwhile, so no more pages
+            // are created and no dialog is opened
+            if (LeftStep() is { } leftBefore) return leftBefore;
+
+            // The user can have opened another page in the region meanwhile, through a control that was there before the
+            // whole page was shown, and that page is the one that was asked for last
+            if (i > 0 && segment is not DialogSegmentInstance && currentNavigator.OrderOfShownPage > navigation.Order) return Superseded();
 
             try
             {
@@ -583,6 +611,7 @@ public static class NavigatorExtensions
                         if (result.Success)
                             route = route with { Data = result.Request.Route.Data };
                         break;
+
                     case DialogSegmentInstance dialogSegmentInstance:
                         // The dialog and the pages inside it get the values of the dialog
                         route = route with { Data = route.Data.Union(dialogData) };

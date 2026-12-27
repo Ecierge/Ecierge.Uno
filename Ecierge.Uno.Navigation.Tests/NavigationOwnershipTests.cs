@@ -308,7 +308,22 @@ public class NavigationOwnershipTests
     }
 
     [TestMethod]
-    public async Task A_page_whose_entity_fails_after_another_page_was_shown_must_not_be_recorded_in_its_place()
+    public async Task A_page_that_the_user_opens_while_a_longer_route_waits_for_the_entity_must_stay()
+    {
+        var answer = new TaskCompletionSource<Building>();
+        using var host = TestRoutes.CreateHost(new BuildingServer { Answer = _ => answer.Task });
+        var first = host.Root.NavigateRouteAsync(this, "Building/b1/Assets").AsTask();
+
+        var clicked = host.Root.ChildNavigator!.NavigateRouteAsync(this, "Menu").AsTask();
+        answer.SetResult(new Building("b1", "Hall"));
+        await Task.WhenAll(first, clicked);
+
+        Assert.AreEqual("Building/b1/Menu", host.Root.ActualRoute.ToPath(), "Expected the page that the user opened last.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu" }, Paths(host), "Expected only the page that the user opened last.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_is_shown_without_its_entity_after_another_page_must_be_recorded()
     {
         var rules = new TaskCompletionSource<bool>();
         var server = new BuildingServer { Answer = _ => Task.FromException<Building>(new HttpRequestException("The server is down")) };
