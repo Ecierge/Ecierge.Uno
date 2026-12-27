@@ -928,16 +928,23 @@ public partial class GroupedComboBox : ListViewBase
             }
         }
 
-        if (typedIndex >= 0 && CanFocusItem(typedIndex))
+        var isTyped = typedIndex >= 0 && CanFocusItem(typedIndex);
+        var start = isTyped ? typedIndex : FindStartItem();
+        if (start < 0)
         {
-            FocusItem(typedIndex, FocusState.Keyboard);
+            FocusTarget?.Focus(FocusState.Programmatic);
             return;
         }
 
-        var start = FindStartItem();
-        if (start >= 0) FocusItem(start, FocusState.Programmatic);
-        else FocusTarget?.Focus(FocusState.Programmatic);
+        FocusItem(start, isTyped ? FocusState.Keyboard : FocusState.Programmatic);
+        ScrollToItem(start);
     }
+
+    /// <summary>
+    /// Scrolls the drop-down so that the item is in the middle of it, as far as its other items allow that, like a <see cref="ComboBox"/> does when it opens.
+    /// </summary>
+    private void ScrollToItem(int index) =>
+        (ContainerFromIndex(index) as UIElement)?.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0.5 });
 
     private void OnPopupClosed(object? sender, object e)
     {

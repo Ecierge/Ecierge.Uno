@@ -309,6 +309,24 @@ public sealed class GroupedComboBoxKeyboardTests
         AssertInView(page, scroller, page.Floors[0]);
     }
 
+    /// <summary>
+    /// The groups of the second case are many, so that several of their keys lie above the selected item.
+    /// </summary>
+    [TestMethod]
+    [DataRow(1, 60, 50)]
+    [DataRow(12, 10, 105)]
+    public async Task Drop_down_must_open_with_the_selected_item_in_view(int groups, int itemsPerGroup, int selected)
+    {
+        FloorGroup CreateGroup(int group) => new($"Group {group}", [.. Enumerable.Range(1, itemsPerGroup).Select(number => $"{group}-{number}")]);
+        var page = await GroupedComboBoxPage.LoadAsync(configure: box => box.SelectedIndex = selected, groups: [.. Enumerable.Range(1, groups).Select(CreateGroup)]);
+
+        await page.SetDropDownOpenAsync(true);
+
+        var scroller = UIHelper.GetChild<ScrollViewer>("ScrollViewer", page.DropDown);
+        Assert.IsGreaterThan(0, scroller.ScrollableHeight, "The drop-down shows every item without scrolling, so this test checks nothing.");
+        AssertInView(page, scroller, page.Floors[selected]);
+    }
+
     [TestMethod]
     [DataRow(true, VirtualKey.Enter)]
     [DataRow(false, VirtualKey.Enter)]
