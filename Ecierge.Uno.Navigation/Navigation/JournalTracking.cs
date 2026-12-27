@@ -28,6 +28,29 @@ internal sealed class JournalTracking : IDisposable
     }
 
     /// <summary>
+    /// Runs an action for a target now and after every change of a history, while the target lives. The history holds
+    /// the target only weakly, and the first change after the target is collected stops following the history.
+    /// </summary>
+    /// <typeparam name="TTarget">The type of the target.</typeparam>
+    /// <param name="journal">The history.</param>
+    /// <param name="target">The target, which the history must not keep alive.</param>
+    /// <param name="update">The action, which is given the target and must not hold it itself.</param>
+    /// <returns>What stops following the history when it is disposed.</returns>
+    public static JournalTracking WhileAlive<TTarget>(NavigationJournal journal, TTarget target, Action<TTarget> update)
+        where TTarget : class
+    {
+        var reference = new WeakReference<TTarget>(target);
+        JournalTracking? tracking = null;
+        tracking = new JournalTracking(journal, () =>
+        {
+            if (reference.TryGetTarget(out var current)) update(current);
+            // Nothing is left to update, and the history would keep the tracking as long as the window
+            else tracking?.Dispose();
+        });
+        return tracking;
+    }
+
+    /// <summary>
     /// Stops following the history.
     /// </summary>
     public void Dispose() => journal.Changed -= OnJournalChanged;
