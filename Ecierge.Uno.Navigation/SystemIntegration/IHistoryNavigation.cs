@@ -27,8 +27,11 @@ internal interface IHistoryNavigation
     /// Runs once when a later move in the history gives this one up before the journal has moved, and before that move
     /// does anything.
     /// </param>
-    /// <returns><see langword="true"/> if the page is shown.</returns>
-    ValueTask<bool> ShowEntryAsync(
+    /// <returns>
+    /// Whether the page is shown, could not be shown, or was given up for a later navigation. A navigation that is no move
+    /// in the history gives the page up without <paramref name="onSuperseded"/>.
+    /// </returns>
+    ValueTask<ShowOutcome> ShowEntryAsync(
         JournalEntry entry,
         NavigationMode mode,
         Action<JournalChangedEventArgs?> onMoved,
@@ -45,8 +48,11 @@ internal interface IHistoryNavigation
     /// Runs when a later move in the history gives this one up before its page is shown, and before that move does
     /// anything.
     /// </param>
-    /// <returns><see langword="true"/> if the page is shown.</returns>
-    ValueTask<bool> ShowPathAsync(string routePath, Action onSuperseded);
+    /// <returns>
+    /// Whether the page is shown, could not be shown, or was given up for a later navigation. A navigation that is no move
+    /// in the history gives the page up without <paramref name="onSuperseded"/>.
+    /// </returns>
+    ValueTask<ShowOutcome> ShowPathAsync(string routePath, Action onSuperseded);
 
     /// <summary>
     /// Gets the route of what is shown, as the journal records it.
@@ -54,24 +60,31 @@ internal interface IHistoryNavigation
     Routing.Route ShownRoute { get; }
 
     /// <summary>
+    /// Gets the route of what is shown, with an open dialog also when the journal records none.
+    /// </summary>
+    Routing.Route ActualRoute { get; }
+
+    /// <summary>
     /// Shows a page of the journal again after a move that failed and may have replaced a part of it. The journal is
     /// not changed.
     /// </summary>
     /// <param name="route">The route of the page.</param>
     /// <returns>Whether the page is shown, could not be shown, or was given up for a later navigation.</returns>
-    ValueTask<RestoreOutcome> RestoreAsync(Routing.Route route);
+    ValueTask<ShowOutcome> RestoreAsync(Routing.Route route);
 
     /// <summary>
-    /// Gives up the navigations that are under way, because the user moved to an address that shows no page.
+    /// Gives up the navigations that are under way, because the user moved to an address that names no page, and announces
+    /// that as a change that failed.
     /// </summary>
+    /// <param name="address">The address.</param>
     /// <returns>A task that completes when they are given up.</returns>
-    ValueTask GiveUpAsync();
+    ValueTask GiveUpAsync(Uri address);
 }
 
 /// <summary>
-/// What became of a page that the history showed again.
+/// What became of a page that the history of a browser asked for.
 /// </summary>
-internal enum RestoreOutcome
+internal enum ShowOutcome
 {
     /// <summary>
     /// The page is shown.
@@ -94,23 +107,31 @@ internal enum RestoreOutcome
 /// </summary>
 internal sealed class RootHistoryNavigation(Navigator root) : IHistoryNavigation
 {
+    private static ShowOutcome OutcomeOf(NavigationResponse response)
+     => response switch
+        {
+            { Success: true } => ShowOutcome.Shown,
+            NavigationSupersededResponse => ShowOutcome.Superseded,
+            _ => ShowOutcome.Failed
+        };
+
     /// <inheritdoc />
-    public async ValueTask<bool> ShowEntryAsync(
+    public async ValueTask<ShowOutcome> ShowEntryAsync(
         JournalEntry entry,
         NavigationMode mode,
         Action<JournalChangedEventArgs?> onMoved,
         Action onSuperseded
     )
-     => (await root.GoToEntryAsync(this, entry, mode, onMoved, onSuperseded)).Success;
+     => OutcomeOf(await root.GoToEntryAsync(this, entry, mode, onMoved, onSuperseded));
 
     /// <inheritdoc />
-    public async ValueTask<bool> ShowPathAsync(string routePath, Action onSuperseded)
+    public async ValueTask<ShowOutcome> ShowPathAsync(string routePath, Action onSuperseded)
     {
         // The entries of the journal stand for the entries of the browser at known distances, which the entry of an
         // unknown address breaks, so the journal starts again with the page of the address. The reset is a navigation of
         // its own, because the address may name the page that is shown already, which starts no navigation. The address
         // is read inside it, so that the navigations under way are given up also when it cannot be read
-        return (await root.RunAsNavigationAsync(
+        return OutcomeOf(await root.RunAsNavigationAsync(
             HistoryMode.Reset,
             NavigationMode.New,
             async navigation =>
@@ -125,7 +146,7 @@ internal sealed class RootHistoryNavigation(Navigator root) : IHistoryNavigation
                 return navigation.IsSuperseded ? new NavigationSupersededResponse(route, root) : response;
             },
             supersedes: true
-        )).Success;
+        ));
     }
 
     /// <inheritdoc />
@@ -135,20 +156,21 @@ internal sealed class RootHistoryNavigation(Navigator root) : IHistoryNavigation
         : root.ActualRoute.WithoutDialog();
 
     /// <inheritdoc />
-    public async ValueTask<RestoreOutcome> RestoreAsync(Routing.Route route)
-     => await root.NavigateToAsync(this, route, HistoryMode.Skip, NavigationMode.Refresh) switch
-        {
-            { Success: true } => RestoreOutcome.Shown,
-            NavigationSupersededResponse => RestoreOutcome.Superseded,
-            _ => RestoreOutcome.Failed
-        };
+    public Routing.Route ActualRoute => root.ActualRoute;
 
     /// <inheritdoc />
-    public async ValueTask GiveUpAsync()
+    public async ValueTask<ShowOutcome> RestoreAsync(Routing.Route route)
+     => OutcomeOf(await root.NavigateToAsync(this, route, HistoryMode.Skip, NavigationMode.Refresh));
+
+    /// <inheritdoc />
+    public async ValueTask GiveUpAsync(Uri address)
      => await root.RunAsNavigationAsync(
             HistoryMode.Skip,
             NavigationMode.New,
-            _ => new(new NavigationSuccessfulResponse(root.ActualRoute, root)),
+            _ => new(new NavigationFailedResponse(root.ActualRoute, root)
+            {
+                Errors = [$"'{address.WithoutSecrets()}' is not an address of a page of the application"]
+            }),
             supersedes: true
         );
 }

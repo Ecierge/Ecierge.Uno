@@ -138,7 +138,7 @@ internal sealed class BrowserHistorySync : IDisposable
     private string TokenOf(JournalEntry entry)
      => journal.SessionId + ":" + entry.Id.ToString(CultureInfo.InvariantCulture);
 
-    private string PathOf(JournalEntry entry) => BrowserHistoryUrl.Create(entry.Path, options.BasePath);
+    private string PathOf(JournalEntry entry) => BrowserHistoryUrl.Create(entry.RequestedPath ?? entry.Path, options.BasePath);
 
     private void OnJournalChanged(object? sender, JournalChangedEventArgs e)
     {
@@ -197,7 +197,8 @@ internal sealed class BrowserHistorySync : IDisposable
     }
 
     /// <summary>
-    /// Asks the browser to move. What is written meanwhile waits for its answer.
+    /// Asks the browser to move. What is written meanwhile waits for its answer. A browser that refuses to move gives no
+    /// answer and stays where it is, so the journal starts anew there at once, as after a move that is not answered.
     /// </summary>
     private void Go(int delta, string token)
     {
@@ -210,9 +211,11 @@ internal sealed class BrowserHistorySync : IDisposable
         }
         catch (Exception ex)
         {
-            // A move that the browser refuses is not answered either, so the timeout ends the wait for it. The caller
-            // goes on, as the page that it shows does not depend on the browser
+            // The caller goes on, as the page that it shows does not depend on the browser
             logger.LogError(ex, "The browser refused to move by {Delta} entries in its history", delta);
+            awaitedToken = null;
+            RestoreAddress();
+            return;
         }
 #pragma warning restore CA1031 // Do not catch general exception types
         GiveUpAfterTimeout(move);
@@ -303,6 +306,7 @@ internal sealed class BrowserHistorySync : IDisposable
 
         var move = ++userMoves;
         bool IsLatest() => move == userMoves && !isDisposed;
+        var shownBefore = navigation.ActualRoute;
         // Set when a move of the application gives up the move that is followed here
         var isGivenUp = false;
         if (isKnown)
@@ -311,7 +315,7 @@ internal sealed class BrowserHistorySync : IDisposable
             // after the journal moved
             var mode = delta < 0 ? NavigationMode.Back : NavigationMode.Forward;
             followed = new(journal.Current!, delta);
-            var shown = await ShowAsync(
+            var outcome = await ShowAsync(
                 () => navigation.ShowEntryAsync(
                     entry,
                     mode,
@@ -328,12 +332,21 @@ internal sealed class BrowserHistorySync : IDisposable
                 ),
                 entry.Path
             ).ConfigureAwait(true);
-            if (!shown && !isGivenUp && IsLatest())
+            if (isGivenUp || !IsLatest()) return;
+
+            switch (outcome)
             {
-                // The page could not be shown, so the browser returns to the entry that the journal still has
-                logger.LogWarning("The page {Path} could not be shown, so the browser returns to the current page", entry.Path);
-                Return();
-                if (journal.Current is { } current) await RestorePageAsync(current.Route, IsLatest).ConfigureAwait(true);
+                case ShowOutcome.Failed:
+                    // The page could not be shown, so the browser returns to the entry that the journal still has
+                    logger.LogWarning("The page {Path} could not be shown, so the browser returns to the current page", entry.Path);
+                    Return();
+                    if (journal.Current is { } current) await RestorePageAsync(current.Route, shownBefore, IsLatest).ConfigureAwait(true);
+                    break;
+                case ShowOutcome.Superseded:
+                    // The application went on to another page meanwhile, which stays. It comes after the entry that the
+                    // journal still has, so the browser returns there before that page is written
+                    Return();
+                    break;
             }
 
             return;
@@ -344,8 +357,8 @@ internal sealed class BrowserHistorySync : IDisposable
         if (DeepLinkMapper.ToRoutePath(e.Uri, options) is not { } routePath)
         {
             logger.LogDebug("The address {Uri} is not a page of the application", e.Uri.WithoutSecrets());
-            await navigation.GiveUpAsync().ConfigureAwait(true);
-            if (IsLatest()) await RestoreAsync(IsLatest).ConfigureAwait(true);
+            await navigation.GiveUpAsync(e.Uri).ConfigureAwait(true);
+            if (IsLatest()) await RestoreAsync(shownBefore, IsLatest).ConfigureAwait(true);
             return;
         }
 
@@ -364,15 +377,21 @@ internal sealed class BrowserHistorySync : IDisposable
         ).ConfigureAwait(true);
         if (isGivenUp || !IsLatest()) return;
 
-        if (!opened)
+        switch (opened)
         {
-            logger.LogWarning("The page {Path} of the address could not be opened", routePath);
-            await RestoreAsync(IsLatest).ConfigureAwait(true);
-        }
-        else if (followed is not null)
-        {
-            // The journal has not recorded what was opened: a dialog over no page, when the history keeps no dialogs
-            RestoreAddress();
+            case ShowOutcome.Failed:
+                logger.LogWarning("The page {Path} of the address could not be opened", routePath);
+                await RestoreAsync(shownBefore, IsLatest).ConfigureAwait(true);
+                break;
+            case ShowOutcome.Superseded:
+                // The application went on to another page meanwhile, which stays. It comes after the current page, which
+                // takes the place of the unknown entry
+                RestoreAddress();
+                break;
+            case ShowOutcome.Shown when followed is not null:
+                // The journal has not recorded what was opened: a dialog over no page, when the history keeps no dialogs
+                RestoreAddress();
+                break;
         }
     }
 
@@ -390,12 +409,12 @@ internal sealed class BrowserHistorySync : IDisposable
         else WriteDelayed();
     }
 
-    private async Task RestoreAsync(Func<bool> isLatest)
+    private async Task RestoreAsync(Routing.Route shownBefore, Func<bool> isLatest)
     {
         if (journal.Current is not { } current) return;
 
         RestoreAddress();
-        await RestorePageAsync(current.Route, isLatest).ConfigureAwait(true);
+        await RestorePageAsync(current.Route, shownBefore, isLatest).ConfigureAwait(true);
     }
 
     /// <summary>
@@ -403,15 +422,18 @@ internal sealed class BrowserHistorySync : IDisposable
     /// that fails too, the history records what is shown instead, so that the address names it, unless a later
     /// navigation gave the page up.
     /// </summary>
-    private async Task RestorePageAsync(Routing.Route route, Func<bool> isLatest)
+    /// <param name="route">The route of the page of the journal.</param>
+    /// <param name="shownBefore">What was shown before the move that failed.</param>
+    /// <param name="isLatest">Tells whether the browser has not moved again since.</param>
+    private async Task RestorePageAsync(Routing.Route route, Routing.Route shownBefore, Func<bool> isLatest)
     {
-        var outcome = RestoreOutcome.Failed;
-        var isRestored = await ShowAsync(
-            async () => (outcome = await navigation.RestoreAsync(route).ConfigureAwait(true)) == RestoreOutcome.Shown,
-            route.ToPath()
-        ).ConfigureAwait(true);
+        // The move was refused before it changed anything. Showing the page again would close a dialog that is open over
+        // it and that the history does not keep, with what the user has typed into it
+        if (navigation.ShownRoute.IsSameLocationAs(route) && navigation.ActualRoute.IsSameLocationAs(shownBefore)) return;
+
+        var outcome = await ShowAsync(() => navigation.RestoreAsync(route), route.ToPath()).ConfigureAwait(true);
         // A later navigation that gave the page up records what it shows itself
-        if (isRestored || outcome == RestoreOutcome.Superseded || !isLatest()) return;
+        if (outcome != ShowOutcome.Failed || !isLatest()) return;
 
         var shown = navigation.ShownRoute;
         if (!shown.Segments.IsEmpty) journal.RecordShown(shown, HistoryMode.Replace);
@@ -421,7 +443,7 @@ internal sealed class BrowserHistorySync : IDisposable
     /// A page that throws while it is created is as good as a page that cannot be shown: the browser must not stay at
     /// its address, so the failure is answered like a refusal.
     /// </summary>
-    private async Task<bool> ShowAsync(Func<ValueTask<bool>> show, string path)
+    private async Task<ShowOutcome> ShowAsync(Func<ValueTask<ShowOutcome>> show, string path)
     {
         pagesUnderWay++;
 #pragma warning disable CA1031 // Do not catch general exception types
@@ -432,7 +454,7 @@ internal sealed class BrowserHistorySync : IDisposable
         catch (Exception ex)
         {
             logger.LogError(ex, "The page {Path} failed while it was shown", path);
-            return false;
+            return ShowOutcome.Failed;
         }
         finally
         {
@@ -455,7 +477,7 @@ internal sealed class BrowserHistorySync : IDisposable
 #pragma warning disable CA1031 // Do not catch general exception types
         try
         {
-            journal.RecordShown(current.Route, HistoryMode.Reset);
+            journal.RecordShown(current.Route, HistoryMode.Reset, requestedPath: current.RequestedPath);
         }
         catch (Exception ex)
         {

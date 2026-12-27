@@ -178,10 +178,13 @@ internal sealed class FakeHistoryNavigation(NavigationJournal journal) : IHistor
     public List<string> Restored { get; } = new();
 
     /// <summary>Gets or sets what becomes of a page that is shown again.</summary>
-    public RestoreOutcome Restoring { get; set; } = RestoreOutcome.Shown;
+    public ShowOutcome Restoring { get; set; } = ShowOutcome.Shown;
 
     /// <inheritdoc />
     public Routing.Route ShownRoute { get; set; } = Routing.Route.Empty;
+
+    /// <inheritdoc />
+    public Routing.Route ActualRoute => ShownRoute;
 
     // Cancelled when a newer page is asked for, as the navigators give up the one under way
     private CancellationTokenSource underWay = new();
@@ -196,7 +199,7 @@ internal sealed class FakeHistoryNavigation(NavigationJournal journal) : IHistor
     }
 
     /// <inheritdoc />
-    public async ValueTask<bool> ShowEntryAsync(
+    public async ValueTask<ShowOutcome> ShowEntryAsync(
         JournalEntry entry,
         NavigationMode mode,
         Action<JournalChangedEventArgs?> onMoved,
@@ -207,29 +210,31 @@ internal sealed class FakeHistoryNavigation(NavigationJournal journal) : IHistor
         var superseded = Supersede();
         using var registration = superseded.Register(onSuperseded);
         if (Delay is { } delay) await delay();
-        if (superseded.IsCancellationRequested || !CanShowEntry(entry)) return false;
+        if (superseded.IsCancellationRequested) return ShowOutcome.Superseded;
+        if (!CanShowEntry(entry)) return ShowOutcome.Failed;
 
         var isFound = journal.TryMoveQuietlyTo(entry.Id, out var moved);
         onMoved(moved);
         if (!isFound) journal.Record(entry.Route, HistoryMode.Push);
-        return true;
+        return ShowOutcome.Shown;
     }
 
     /// <inheritdoc />
-    public async ValueTask<bool> ShowPathAsync(string routePath, Action onSuperseded)
+    public async ValueTask<ShowOutcome> ShowPathAsync(string routePath, Action onSuperseded)
     {
         Shown.Add("path " + routePath);
         var superseded = Supersede();
         using var registration = superseded.Register(onSuperseded);
         if (Delay is { } delay) await delay();
-        if (superseded.IsCancellationRequested || !CanShowPath(routePath)) return false;
+        if (superseded.IsCancellationRequested) return ShowOutcome.Superseded;
+        if (!CanShowPath(routePath)) return ShowOutcome.Failed;
 
         journal.Record(Routing.Route.Empty.Add(new NameSegment(routePath)), HistoryMode.Reset);
-        return true;
+        return ShowOutcome.Shown;
     }
 
     /// <inheritdoc />
-    public ValueTask<RestoreOutcome> RestoreAsync(Routing.Route route)
+    public ValueTask<ShowOutcome> RestoreAsync(Routing.Route route)
     {
         Restored.Add(route.ToPath());
         return ValueTask.FromResult(Restoring);
@@ -239,7 +244,7 @@ internal sealed class FakeHistoryNavigation(NavigationJournal journal) : IHistor
     public Action? GivingUp { get; set; }
 
     /// <inheritdoc />
-    public ValueTask GiveUpAsync()
+    public ValueTask GiveUpAsync(Uri address)
     {
         GivingUp?.Invoke();
         Supersede();

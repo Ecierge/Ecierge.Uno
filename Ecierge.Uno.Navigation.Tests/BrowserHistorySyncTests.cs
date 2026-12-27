@@ -179,13 +179,10 @@ public class BrowserHistorySyncTests
         Assert.AreEqual("/A", browser.Paths[browser.Index], "Expected the browser to stay where the user moved it.");
     }
 
-    // The browser leaves the move unanswered, or throws when it is asked to make it
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task A_move_that_the_browser_does_not_answer_must_not_hold_the_page_back_for_ever(bool isRefused)
+    public async Task A_move_that_the_browser_does_not_answer_must_not_hold_the_page_back_for_ever()
     {
-        var browser = new FakeBrowserHistory { IgnoresMoves = !isRefused, RefusesMoves = isRefused };
+        var browser = new FakeBrowserHistory { IgnoresMoves = true };
         using var sync = new BrowserHistorySync(journal, browser, new NavigationOptions(), navigation, NullLogger.Instance)
         {
             MoveTimeout = TimeSpan.FromMilliseconds(20)
@@ -201,6 +198,42 @@ public class BrowserHistorySyncTests
         Assert.AreEqual("replace /C", browser.Log[^1], "Expected nothing to be written after the page.");
         Assert.AreSequenceEqual(new[] { "/A", "/C" }, browser.Paths, "Expected Back of the browser to lead where the journal does not.");
         Assert.AreEqual("C", Assert.ContainsSingle(journal.Entries, "Expected the journal to start anew where the browser is.").Path, "Expected the page that is shown.");
+    }
+
+    [TestMethod]
+    public void A_page_after_a_move_that_the_browser_refuses_must_be_written_at_once()
+    {
+        var browser = new FakeBrowserHistory { RefusesMoves = true };
+        using var sync = Start(browser);
+        Visit("A", "B");
+
+        journal.Move(-1);
+        var addressAfterMove = browser.Paths[browser.Index];
+        Visit("C");
+
+        Assert.AreEqual("/A", addressAfterMove, "Expected the address of the page that is shown in the entry where the browser stayed.");
+        Assert.AreEqual("/C", browser.Paths[browser.Index], "Expected the next page not to wait for an answer that never comes.");
+        Assert.AreSequenceEqual(new[] { "/A", "/A", "/C" }, browser.Paths, "Expected the page to come after the one that it was opened from.");
+        Assert.AreSequenceEqual(new[] { "A", "C" }, journal.Entries.Select(entry => entry.Path), "Expected the journal to start anew where the browser stayed.");
+    }
+
+    [TestMethod]
+    public async Task A_browser_that_refuses_to_return_must_get_the_page_that_was_recorded_meanwhile()
+    {
+        var browser = new FakeBrowserHistory { RefusesMoves = true };
+        using var sync = Start(browser);
+        Visit("A", "B");
+        var release = HoldFirstPage();
+        navigation.CanShowEntry = _ => false;
+        browser.UserGoes(-1);
+        var move = sync.HandlePopAsync(browser.TakeNextPop());
+
+        Visit("C");
+        release.SetResult();
+        await move;
+
+        Assert.AreEqual("/C", browser.Paths[browser.Index], "Expected the page that waited for the browser to get the entry where it stayed.");
+        Assert.AreEqual("C", Assert.ContainsSingle(journal.Entries, "Expected the journal to start anew where the browser is.").Path, "Expected the page that was recorded last.");
     }
 
     // A listener of the application that fails when the history starts anew, as it does when the address is restored
@@ -621,7 +654,7 @@ public class BrowserHistorySyncTests
         using var sync = Start(browser);
         Visit("A", "B");
         navigation.CanShowEntry = _ => false;
-        navigation.Restoring = RestoreOutcome.Failed;
+        navigation.Restoring = ShowOutcome.Failed;
         navigation.ShownRoute = RouteOf("Shell");
 
         browser.UserGoes(-1);
@@ -639,7 +672,7 @@ public class BrowserHistorySyncTests
         using var sync = Start(browser);
         Visit("A", "B", "C");
         navigation.CanShowEntry = _ => false;
-        navigation.Restoring = RestoreOutcome.Superseded;
+        navigation.Restoring = ShowOutcome.Superseded;
         navigation.ShownRoute = RouteOf("Shell");
 
         browser.UserGoes(-1);

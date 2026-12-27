@@ -4,6 +4,7 @@ using Ecierge.Uno.Navigation;
 using Ecierge.Uno.Navigation.Tests.Doubles;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 
 /// <summary>
@@ -13,8 +14,13 @@ using Microsoft.Extensions.Logging.Abstractions;
 [TestClass, UnitTestCategory, NavigationTestCategory]
 public class BrowserHistoryNavigationTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     private static BrowserHistorySync Start(NavigationTestHost host, FakeBrowserHistory browser)
      => new(host.Root.Journal, browser, new NavigationOptions(), new RootHistoryNavigation(host.Root), NullLogger.Instance);
+
+    private static NavigationTestHost CreateHostWithoutDialogsInHistory(Action<IServiceCollection>? configureServices = null)
+     => TestRoutes.CreateHost(new BuildingServer(), configureServices, options => options with { DialogsInHistory = false });
 
     private async Task<(NavigationTestHost Host, FakeNavigator Layout, FakeBrowserHistory Browser, BrowserHistorySync Sync)> OpenMenuThenAssets(FakeBrowserHistory? browser = null)
     {
@@ -329,11 +335,11 @@ public class BrowserHistoryNavigationTests
         using var _h = host;
         var browser = new FakeBrowserHistory();
         using var sync = Start(host, browser);
+        await host.Root.NavigateRouteAsync(this, "Login");
         // An entry whose building is not loaded yet, so that going back to it takes time
         host.Root.Journal.Record(host.Root.ParseRoute("Building/b2/Menu"), HistoryMode.Push);
-        await host.Root.NavigateRouteAsync(this, "Login");
         await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
-        browser.UserGoes(-2);
+        browser.UserGoes(-1);
         var move = sync.HandlePopAsync(browser.TakeNextPop());
 
         var back = await host.Root.GoBackAsync(this);
@@ -342,9 +348,9 @@ public class BrowserHistoryNavigationTests
         await move;
 
         Assert.IsTrue(back.Success, "Expected the move of the application to show its page.");
-        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the page before the one the journal was at.");
-        Assert.AreEqual(1, host.Root.Journal.CurrentIndex, "Expected the journal at the page that is shown.");
-        Assert.AreEqual(1, browser.Index, "Expected the browser to return and then follow the move of the application.");
+        Assert.AreEqual("Login", host.Root.ActualRoute.ToPath(), "Expected the page before the one that the browser went to.");
+        Assert.AreEqual(0, host.Root.Journal.CurrentIndex, "Expected the journal at the page that is shown.");
+        Assert.AreEqual(0, browser.Index, "Expected the browser to return and then follow the move of the application.");
     }
 
     [TestMethod]
@@ -420,5 +426,173 @@ public class BrowserHistoryNavigationTests
         Assert.AreSequenceEqual(new[] { "/Building/b1/Assets", "/Building/b1/Assets/!AddAsset" }, browser.Paths, "Expected the history to start anew with the page and the dialog over it.");
         Assert.AreSequenceEqual(new[] { "Building/b1/Assets", "Building/b1/Assets/!AddAsset" }, host.Root.Journal.Entries.Select(entry => entry.Path), "Expected the journal to have the same entries.");
         Assert.AreEqual("Building/b1/Assets/!AddAsset", host.Root.ActualRoute.ToPath(), "Expected the dialog to stay open.");
+    }
+
+    [TestMethod]
+    public async Task The_address_of_a_page_that_could_not_be_opened_must_stay_so_that_a_reload_opens_it_again()
+    {
+        var server = new BuildingServer { IsDown = true };
+        using var host = TestRoutes.CreateHost(server);
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(host, browser);
+        await host.Root.NavigateRouteAsync(this, "Login");
+        host.Root.Journal.Clear();
+
+        var response = await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        var addressAfterFailure = browser.Paths[browser.Index];
+        var shownAfterFailure = host.Root.Journal.Current!.Path;
+        server.IsDown = false;
+        var retried = await ((NavigationFailedResponse)response).Retry!();
+
+        Assert.AreEqual("Building/b1", shownAfterFailure, "Expected the entry of the page that is shown.");
+        Assert.AreEqual("/Building/b1/Menu", addressAfterFailure, "Expected the address of the page that was asked for.");
+        Assert.IsTrue(retried.Success, "Expected the page once the server is back.");
+        Assert.AreSequenceEqual(new[] { "/Building/b1/Menu" }, browser.Paths, "Expected the page in the only entry of the browser.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu" }, host.Root.Journal.Entries.Select(entry => entry.Path), "Expected the page in the only entry of the application.");
+    }
+
+    [TestMethod]
+    public async Task A_page_that_is_opened_after_a_failed_one_must_leave_the_address_of_that_one_in_its_entry()
+    {
+        var server = new BuildingServer();
+        using var host = TestRoutes.CreateHost(server);
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(host, browser);
+        await host.Root.NavigateRouteAsync(this, "Login");
+        server.IsDown = true;
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+
+        await host.Root.NavigateRouteAsync(this, "Login");
+        browser.UserGoes(-1);
+        await sync.HandlePopAsync(browser.TakeNextPop());
+
+        Assert.AreSequenceEqual(new[] { "/Login", "/Building/b1/Menu", "/Login" }, browser.Paths, "Expected the address of the page that was asked for between the others.");
+        Assert.AreEqual("Building/b1", host.Root.ActualRoute.ToPath(), "Expected Back to show what the entry had.");
+        Assert.AreEqual(1, host.Root.Journal.CurrentIndex, "Expected the history of the application to follow the browser.");
+    }
+
+    [TestMethod]
+    [DataRow("/Nowhere")]
+    [DataRow("/")]
+    public async Task An_address_that_names_no_page_must_keep_a_dialog_that_the_history_does_not_have(string address)
+    {
+        using var host = CreateHostWithoutDialogsInHistory();
+        var browser = new FakeBrowserHistory((address, null));
+        using var sync = Start(host, browser);
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        await host.Root.ChildNavigator!.NavigateRouteAsync(this, "!AddAsset");
+        var dialog = (FakeDialogNavigator)host.Root.LeafNavigator;
+
+        browser.UserGoes(-1);
+        await sync.HandlePopAsync(browser.TakeNextPop());
+
+        Assert.IsTrue(dialog.IsOpen, "Expected the dialog to stay with what the user has typed into it, because nothing changed.");
+        Assert.AreEqual("Building/b1/Menu/!AddAsset", host.Root.ActualRoute.ToPath(), "Expected the dialog to remain a part of what is shown.");
+        Assert.AreEqual("/Building/b1/Menu", browser.Paths[browser.Index], "Expected the address of the page under the dialog.");
+    }
+
+    [TestMethod]
+    [DataRow(false, DisplayName = "the rules refuse the page")]
+    [DataRow(true, DisplayName = "the dialog refuses to close")]
+    public async Task A_page_of_the_browser_that_changes_nothing_must_keep_a_dialog_that_the_history_does_not_have(bool isHeldByDialog)
+    {
+        var isSignedIn = false;
+        using var host = CreateHostWithoutDialogsInHistory(services =>
+        {
+            services.RemoveAll<IAuthorizationService>();
+            services.AddSingleton<IAuthorizationService>(new PredicateAuthorizationService(route => isHeldByDialog || !isSignedIn || route.ToPath() != "Login"));
+        });
+        var browser = new FakeBrowserHistory();
+        using var sync = Start(host, browser);
+        await host.Root.NavigateRouteAsync(this, "Login");
+        await host.Root.NavigateRouteAsync(this, "Building/b1/Menu");
+        await host.Root.ChildNavigator!.NavigateRouteAsync(this, "!AddAsset");
+        var dialog = (FakeDialogNavigator)host.Root.LeafNavigator;
+        dialog.RefusesToClose = isHeldByDialog;
+        isSignedIn = true;
+
+        browser.UserGoes(-1);
+        await sync.HandlePopAsync(browser.TakeNextPop());
+        browser.DeliverPops();
+
+        Assert.IsTrue(dialog.IsOpen, "Expected the dialog to stay, as when the application goes back.");
+        Assert.AreEqual(isHeldByDialog ? 1 : 0, dialog.AskedToCloseCount, "Expected the dialog not to be asked to close again for the page that it is over.");
+        Assert.AreEqual("Building/b1/Menu/!AddAsset", host.Root.ActualRoute.ToPath(), "Expected the dialog to remain a part of what is shown.");
+        Assert.AreEqual(1, browser.Index, "Expected the browser to return to the page under the dialog.");
+        Assert.AreEqual(1, host.Root.Journal.CurrentIndex, "Expected the history to stay at that page.");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_that_an_address_opens_before_it_fails_must_not_stay_over_the_page()
+    {
+        using var host = NavigationTestHost.Create(
+            (views, _, routes) =>
+            {
+                views.Register(new ViewMap<PageView>());
+                routes.Register((v, _) => [
+                    new NameSegment("Home", v[typeof(PageView)]),
+                    new DialogSegment("Wizard", v[typeof(PageView)], nested: [new NameSegment("Step", v[typeof(PageView)])])
+                ]);
+            },
+            configureOptions: options => options with { DialogsInHistory = false });
+        FakeDialogNavigator? dialog = null;
+        host.Plan.Intercept = (navigator, request) =>
+        {
+            if (request.NameSegment.Name != "Step") return null;
+
+            dialog = (FakeDialogNavigator?)navigator.Parent;
+            return new NavigationResult("No step");
+        };
+        var browser = new FakeBrowserHistory(("/Home/!Wizard/Step", null));
+        using var sync = Start(host, browser);
+        await host.Root.NavigateRouteAsync(this, "Home");
+
+        browser.UserGoes(-1);
+        await sync.HandlePopAsync(browser.TakeNextPop());
+
+        Assert.IsNotNull(dialog, "Expected the address to open its dialog before it failed.");
+        Assert.IsFalse(dialog.IsOpen, "Expected a dialog that the address opened to be closed again.");
+        Assert.AreEqual("Home", host.Root.ActualRoute.ToPath(), "Expected only the page that the history has.");
+    }
+
+    [TestMethod]
+    [DataRow("/Nowhere", DisplayName = "no such page")]
+    [DataRow("/", DisplayName = "the root of the site")]
+    [DataRow("/Login//Menu", DisplayName = "a missing value")]
+    public async Task An_address_that_names_no_page_must_be_announced_as_a_failed_change(string address)
+    {
+        using var host = TestRoutes.CreateHost(new BuildingServer());
+        var browser = new FakeBrowserHistory((address + "?code=secret", null));
+        using var sync = Start(host, browser);
+        await host.Root.NavigateRouteAsync(this, "Login");
+        var responses = new List<NavigationResponse?>();
+        host.Services.GetRequiredService<IRouteNotifier>().RouteChanged += (_, e) => responses.Add(e.Response);
+
+        browser.UserGoes(-1);
+        await sync.HandlePopAsync(browser.TakeNextPop());
+
+        var response = Assert.ContainsSingle(responses, "Expected one announcement.");
+        var failed = Assert.IsInstanceOfType<NavigationFailedResponse>(response, "Expected a listener to learn that the address was not opened.");
+        Assert.DoesNotContain("secret", Assert.ContainsSingle(failed.Errors, "Expected the reason."), "Expected the reason to name the address without what can hold a secret.");
+        Assert.AreEqual("Login", failed.Route.ToPath(), "Expected the route of the page that stays.");
+    }
+
+    [TestMethod]
+    public async Task The_back_button_of_the_application_must_show_the_page_when_the_browser_refuses_to_move()
+    {
+        var (host, layout, browser, sync) = await OpenMenuThenAssets();
+        using var _h = host;
+        using var _s = sync;
+        browser.RefusesMoves = true;
+        var announced = new List<string>();
+        host.Services.GetRequiredService<IRouteNotifier>().RouteChanged += (_, _) => announced.Add(host.Root.Journal.Current!.Path);
+
+        var back = await layout.GoBackAsync(this);
+        await layout.NavigateRouteAsync(this, "Assets");
+
+        Assert.IsTrue(back.Success, "Expected the page to be shown whatever the browser does.");
+        Assert.AreSequenceEqual(new[] { "Building/b1/Menu", "Building/b1/Assets" }, announced, "Expected each page to be announced once, with the history at it.");
+        Assert.AreSequenceEqual(new[] { "/Building/b1/Menu", "/Building/b1/Menu", "/Building/b1/Assets" }, browser.Paths, "Expected both pages to get their addresses at once.");
+        Assert.AreEqual(2, browser.Index, "Expected the browser at the page that is shown.");
     }
 }
