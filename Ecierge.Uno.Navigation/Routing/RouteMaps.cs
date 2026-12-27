@@ -52,6 +52,27 @@ namespace Ecierge.Uno.Navigation
         public override ImmutableArray<NameSegment> NestedAfterData => DataSegment is not null ? DataSegment.Nested : Nested;
 
         /// <summary>
+        /// Gets the text that the user sees for the segment, for example in a breadcrumb, or the key of a localized
+        /// resource with that text. Without a title the user sees the name of the segment.
+        /// </summary>
+        /// <remarks>
+        /// When the application registers an <see cref="Microsoft.Extensions.Localization.IStringLocalizer"/>, the
+        /// title is looked up in it first: a resource found under the title is shown instead of it.
+        /// </remarks>
+        /// <example>
+        /// <code>
+        /// new NameSegment("Staff", views[typeof(StaffPage)]) { Title = "Account users" }
+        /// </code>
+        /// </example>
+        public string? Title { get; init; }
+
+        /// <summary>
+        /// Gets a value that tells whether the segment is a breadcrumb, is left out of the breadcrumbs or hides all of
+        /// them. A segment is a breadcrumb by default.
+        /// </summary>
+        public BreadcrumbVisibility Breadcrumb { get; init; }
+
+        /// <summary>
         /// Creates a segment that carries data.
         /// </summary>
         /// <exception cref="ArgumentNullException">
@@ -345,69 +366,80 @@ namespace Ecierge.Uno.Navigation.Helpers
         private static Type DialogSegmentType = typeof(DialogSegment);
 
         /// <summary>
-        /// Merges the segments that have the same name.
+        /// Merges the segments that have the same name, and orders the segments by their names.
         /// </summary>
         /// <exception cref="InvalidOperationException">Two segments of the same name cannot be merged.</exception>
         public static ImmutableArray<NameSegment> Merge(IEnumerable<NameSegment> segments)
-        {
-            var orderedSegments = segments.OrderBy(s => s.Name).ToList();
-            for (var i = 0; i < orderedSegments.Count - 1; i++)
-            {
-                var currentSegment = orderedSegments[i];
-                var nextSegment = orderedSegments[i + 1];
-                if (currentSegment.Name == nextSegment.Name)
-                {
-                    var segment = Merge(currentSegment, nextSegment);
-                    orderedSegments[i] = segment;
-                    orderedSegments.RemoveAt(i + 1);
-                    i--;
-                }
-            }
-            return orderedSegments.ToImmutableArray();
-        }
+         => [.. MergeByName(segments).OrderBy(segment => segment.Name)];
 
         /// <summary>
-        /// Merges two segments of the same name into one that has the nested segments of both.
+        /// Merges the segments that have the same name. A merged segment takes the place of the first one of its name.
+        /// </summary>
+        private static IEnumerable<NameSegment> MergeByName(IEnumerable<NameSegment> segments)
+         => segments.GroupBy(segment => segment.Name).Select(sameName => sameName.Aggregate(Merge));
+
+        /// <summary>
+        /// Merges two segments of the same name into one that has the nested segments of both. The merged segment has
+        /// the title that one of them or both have, the greater <see cref="BreadcrumbVisibility"/> of the two and the
+        /// permissions of both, and it is the default segment when one of them is. Nested segments of the same name are
+        /// merged by the same rules, on every level.
         /// </summary>
         /// <exception cref="InvalidOperationException">
-        /// One of the segments is a dialog, the names differ, only one of the segments has data, both have view maps
-        /// that differ, or both have data and their data maps differ.
+        /// One of the segments is a dialog, the names differ, only one of the segments has data, both have view maps or
+        /// titles that differ, both have data and their data segments cannot be merged, or two nested segments of the same
+        /// name cannot be merged.
         /// </exception>
         public static NameSegment Merge(NameSegment a, NameSegment b)
         {
             if (a.GetType() == DialogSegmentType || b.GetType() == DialogSegmentType)
-                throw new InvalidOperationException("Dialog segments cannot be merged.");
+                throw new InvalidOperationException($"Dialog segments cannot be merged: the segment '{a.Name}' is registered more than once.");
             if (a.Name != b.Name)
-                throw new InvalidOperationException("Segments must have the same name to be merged.");
+                throw new InvalidOperationException($"Segments must have the same name to be merged: '{a.Name}' and '{b.Name}' differ.");
             if (a.HasData != b.HasData)
-                throw new InvalidOperationException("Segments must both have data or nested to be merged.");
+                throw new InvalidOperationException($"Segments must both have data or nested to be merged: the segment '{a.Name}' is registered with data and without it.");
             if (a.ViewMap is not null && b.ViewMap is not null && a.ViewMap != b.ViewMap)
-                throw new InvalidOperationException("Segments must have the same view map to be merged.");
+                throw new InvalidOperationException($"Segments must have the same view map to be merged: the segment '{a.Name}' is registered with '{a.ViewMap.View.Name}' and with '{b.ViewMap.View.Name}'.");
+            if (a.Title is not null && b.Title is not null && !string.Equals(a.Title, b.Title, StringComparison.Ordinal))
+                throw new InvalidOperationException($"Segments must have the same title to be merged: the segment '{a.Name}' is registered as '{a.Title}' and as '{b.Title}'.");
 
             var viewMap = a.ViewMap ?? b.ViewMap;
+            // The constructors do not take these, so the merged segment would lose them
+            var title = a.Title ?? b.Title;
+            // A registration that says nothing is Visible, so the one that hides something wins
+            var breadcrumb = a.Breadcrumb > b.Breadcrumb ? a.Breadcrumb : b.Breadcrumb;
+            // As with the breadcrumb, a registration that says nothing is no default segment
+            var isDefault = a.IsDefault || b.IsDefault;
+            var permissions = a.Permissions.Union(b.Permissions).ToImmutableArray();
             if (a.HasData)
             {
                 var dataSegment = Merge(a.DataSegment!, b.DataSegment!);
-                return new NameSegment(a.Name, viewMap!, dataSegment);
+                return new NameSegment(a.Name, viewMap, dataSegment, permissions) { IsDefault = isDefault, Title = title, Breadcrumb = breadcrumb };
             }
             else
             {
-                var nested = a.Nested.Concat(b.Nested).ToImmutableArray();
-                return new NameSegment(a.Name, viewMap, a.IsDefault, default, nested);
+                var nested = MergeByName(a.Nested.Concat(b.Nested)).ToImmutableArray();
+                return new NameSegment(a.Name, viewMap, isDefault, permissions, nested) { Title = title, Breadcrumb = breadcrumb };
             }
-
         }
 
         /// <summary>
-        /// Merges two data segments of the same data map into one that has the nested segments of both.
+        /// Merges two data segments of the same name and data map into one that has the nested segments of both, merging
+        /// those of the same name.
         /// </summary>
-        /// <exception cref="InvalidOperationException">The data maps of the segments differ.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// The names or the data maps of the segments differ, only one of them is mandatory, or two nested segments of the
+        /// same name cannot be merged.
+        /// </exception>
         public static DataSegment Merge(DataSegment a, DataSegment b)
         {
+            if (a.Name != b.Name)
+                throw new InvalidOperationException($"Data segments must have the same name to be merged: '{a.Name}' and '{b.Name}' differ.");
+            if (a.IsMandatory != b.IsMandatory)
+                throw new InvalidOperationException($"Data segments must both be mandatory or optional to be merged: the value '{a.Name}' is registered as mandatory and as optional.");
             if (a.DataMap != b.DataMap)
-                throw new InvalidOperationException("Segments must have the same data map to be merged.");
+                throw new InvalidOperationException($"Segments must have the same data map to be merged: the data maps of the value '{a.Name}' differ.");
 
-            var nested = a.Nested.Concat(b.Nested).ToArray();
+            var nested = MergeByName(a.Nested.Concat(b.Nested)).ToArray();
             return new DataSegment(a.Name, a.DataMap, a.IsMandatory, nested);
         }
     }
