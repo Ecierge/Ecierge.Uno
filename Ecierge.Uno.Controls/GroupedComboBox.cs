@@ -917,6 +917,17 @@ public partial class GroupedComboBox : ListViewBase
     {
         // The containers appear with the first layout of the drop-down
         dropDown?.UpdateLayout();
+        if (typedIndex >= 0 && !CanSelectItem(typedIndex))
+        {
+            // Without a container it was not known that the item is disabled
+            typedIndex = FindTypedItem(SelectedIndex);
+            if (typedIndex < 0)
+            {
+                IsDropDownOpen = false;
+                return;
+            }
+        }
+
         if (typedIndex >= 0 && CanFocusItem(typedIndex))
         {
             FocusItem(typedIndex, FocusState.Keyboard);
@@ -1256,7 +1267,7 @@ public partial class GroupedComboBox : ListViewBase
         typedText = IsTyping ? typedText + character : character.ToString();
         typedAt = Environment.TickCount64;
 
-        var index = FindTypedItem();
+        var index = FindTypedItem(IsDropDownOpen ? GetFocusedIndex() : SelectedIndex);
         if (index < 0) return;
 
         typedIndex = index;
@@ -1267,10 +1278,9 @@ public partial class GroupedComboBox : ListViewBase
     /// <summary>
     /// The index of the item whose text is the typed one, or else of one that starts with it, or -1. A new text is searched for after the current item and around, so that the same letter leads to one item after another, and a longer text can stay on the current item.
     /// </summary>
-    private int FindTypedItem()
+    private int FindTypedItem(int currentIndex)
     {
-        var focusedIndex = IsDropDownOpen ? GetFocusedIndex() : SelectedIndex;
-        var start = Math.Max(typedText.Length > 1 ? focusedIndex : focusedIndex + 1, 0);
+        var start = Math.Max(typedText.Length > 1 ? currentIndex : currentIndex + 1, 0);
 
         var startsWithText = -1;
         for (var offset = 0; offset < Items.Count; offset++)

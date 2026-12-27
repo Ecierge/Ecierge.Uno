@@ -149,6 +149,31 @@ public sealed class GroupedComboBoxTextSearchTests
     }
 
     [TestMethod]
+    public async Task Disabled_item_must_not_be_found_in_a_box_that_was_never_open()
+    {
+        var page = await LoadAsync(box => GroupedComboBoxPage.DisableFromTheStart(box, "31"));
+        await page.FocusBoxAsync();
+
+        await page.TypeAsync("3");
+
+        Assert.IsFalse(page.ContainerOf(page.Floors.Find(floor => floor.Name == "31")!).IsEnabled, "The item is not disabled.");
+        Assert.AreEqual("34", NameOf(page.FocusedItem));
+    }
+
+    [TestMethod]
+    public async Task Text_of_a_disabled_item_only_must_leave_a_box_that_was_never_open_as_it_is()
+    {
+        var page = await LoadAsync(box => GroupedComboBoxPage.DisableFromTheStart(box, "th-3"));
+        await page.FocusBoxAsync();
+
+        await page.TypeAsync("t");
+
+        Assert.IsFalse(page.Box.IsDropDownOpen, "The text of a disabled item opened the drop-down.");
+        Assert.AreSame(page.Box, page.Focused);
+        Assert.IsNull(page.Box.SelectedItem);
+    }
+
+    [TestMethod]
     public async Task Escape_after_typing_must_keep_the_selection()
     {
         var page = await LoadAsync();
@@ -193,8 +218,8 @@ public sealed class GroupedComboBoxTextSearchTests
         Assert.AreEqual("S1", page.DisplayedText(), "The field does not show the template of the item.");
     }
 
-    private static Task<GroupedComboBoxPage> LoadAsync() =>
-        GroupedComboBoxPage.LoadAsync(groups: [new FloorGroup("Common", "1", "16", "2"), new FloorGroup("Garage", "Garage 1", "Garage 10"), new FloorGroup("Residential", "31", "34", "35"), new FloorGroup("Townhouse", "th-3")]);
+    private static Task<GroupedComboBoxPage> LoadAsync(Action<GroupedComboBox>? configure = null) =>
+        GroupedComboBoxPage.LoadAsync(configure: configure, groups: [new FloorGroup("Common", "1", "16", "2"), new FloorGroup("Garage", "Garage 1", "Garage 10"), new FloorGroup("Residential", "31", "34", "35"), new FloorGroup("Townhouse", "th-3")]);
 
     private static string? NameOf(object? item) => (item as Floor)?.Name;
 }
