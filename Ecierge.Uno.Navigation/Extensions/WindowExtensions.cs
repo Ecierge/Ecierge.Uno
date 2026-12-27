@@ -9,6 +9,7 @@ using Ecierge.Uno.Navigation.UI;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml.Controls;
 
 public static partial class WindowExtensions
@@ -27,11 +28,8 @@ public static partial class WindowExtensions
 
         bool requiresDelayedActivation = false;
         // TODO: Implement schema activation check
-#if WINDOWS10_0_17763_0_OR_GREATER
-        requiresDelayedActivation = Activation.IsAppInstanceActivationSupported() && Activation.GetProtocolActivationUriWithWindowsRuntime() is Uri;
-#elif DESKTOP
-        requiresDelayedActivation = Activation.GetProtocolActivationUriFromCommandLineArguments(Environment.GetCommandLineArgs()) is Uri;
-#else
+#if WINDOWS10_0_17763_0_OR_GREATER || DESKTOP
+        requiresDelayedActivation = Activation.GetProtocolActivationUri() is Uri;
 #endif
         var hostLifetime = serviceProvider.GetRequiredService<IHostApplicationLifetime>();
         if (!requiresDelayedActivation) window.Activate();
@@ -66,13 +64,93 @@ public static partial class WindowExtensions
         }
         else
         {
-            await navigator.NavigateDefaultAsync(Application.Current, rootSegment);
+            await OpenFirstPageAsync(navigator, rootSegment, Application.Current).ConfigureAwait(true);
         }
 
         if (navRoot is LoadingView loadingView)
         {
             loadingView.Source = new LoadingTask(hostLifetime.ApplicationStarted, navRoot);
         }
+    }
+
+    /// <summary>
+    /// Opens the page that a link asked for, or the default page of the application when there is no link, the link
+    /// names no page or its page cannot be shown, so that the application never starts empty because of a link. A link
+    /// that names only a dialog opens it over the default page. A link that going back or forward gave up has not failed,
+    /// and what the user went to stays. When a dialog of a link that failed refuses to close, the page under it stays too,
+    /// as for any other navigation. A link that fails is logged, and the pages that it opened before it failed do not stay
+    /// in the history.
+    /// </summary>
+    /// <param name="navigator">The root navigator of the window.</param>
+    /// <param name="rootSegment">The segment whose default nested segment is the default page.</param>
+    /// <param name="initiator">The object that starts the navigation.</param>
+    /// <returns>The task that ends when a page is shown.</returns>
+    internal static async Task OpenFirstPageAsync(Navigator navigator, RouteSegment rootSegment, object initiator)
+    {
+        var historyMode = HistoryMode.Push;
+        var pending = navigator.ServiceProvider.GetRequiredService<IPendingNavigation>();
+        if (pending.Consume() is { } path)
+        {
+            var logger = navigator.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(WindowExtensions));
+            // What became of the default page that the dialog of the link is opened over
+            NavigationResponse? below = null;
+#pragma warning disable CA1031 // Do not catch general exception types
+            try
+            {
+                // Reading the route creates the data maps of its values, which can fail too
+                if (!navigator.TryResolveRoute(path, null, out var resolved, out var error))
+                {
+                    logger.LogWarning(error, "The application was started with {Path}, which is no page of it", path);
+                }
+                else
+                {
+                    var route = resolved.Route;
+                    if (route.Segments is [{ IsDialog: true }, ..])
+                    {
+                        below = await navigator.NavigateDefaultAsync(initiator, rootSegment).ConfigureAwait(true);
+                        if (below is NavigationSupersededResponse) return;
+                    }
+
+                    // The dialog comes after the default page in the history, and a page takes the place of the first entry
+                    var linkMode = below is { Success: true } ? HistoryMode.Push : HistoryMode.Replace;
+                    var response = await navigator.NavigateRouteAsync(initiator, route, linkMode).ConfigureAwait(true);
+                    if (response is { Success: true } or NavigationSupersededResponse) return;
+
+                    var failed = response as NavigationFailedResponse;
+                    logger.LogWarning(
+                        failed?.Error,
+                        "The page {Path} that the application was started with could not be opened: {Reasons}",
+                        path,
+                        string.Join("; ", failed?.Errors ?? [])
+                    );
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Failed to open the page {Path} that the application was started with", path);
+            }
+#pragma warning restore CA1031 // Do not catch general exception types
+
+            // The route can fail after it opened its dialog, which must not stay over the default page. A dialog that
+            // refuses to close keeps the dialogs around it, which it would leave the tree of the navigators with, and the
+            // page under it, so the default page does not ask it again
+            if (await Navigator.CloseDialogsAsync(navigator.DialogsBelow()).ConfigureAwait(true) is { } reason)
+            {
+                logger.LogWarning("The default page is not opened in the place of {Path}: {Reason}", path, reason);
+                return;
+            }
+
+            // The history has what the link opened before it failed, and nothing may lead back to that
+            historyMode = HistoryMode.Reset;
+            if (below is not null)
+            {
+                // The default page was opened already, or could not be
+                if (below.Success) navigator.Journal.Record(navigator.ActualRoute, historyMode);
+                return;
+            }
+        }
+
+        await navigator.NavigateDefaultAsync(initiator, rootSegment, historyMode).ConfigureAwait(true);
     }
 
     public static Navigator GetRootNavigator([NotNull] this Window window)

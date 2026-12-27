@@ -48,7 +48,8 @@ public record NavigationOptions
     public string? DeepLinkScheme { get; init; }
 
     /// <summary>
-    /// The path under which the application is hosted on the web, without which a link is a route. The default is
+    /// The path under which the application is hosted on the web, without which a link is a route. It can be written as
+    /// it is or as an address escapes it: <c>/my app/</c> and <c>/my%20app/</c> are the same path. The default is
     /// <c>/</c>.
     /// </summary>
     public string BasePath { get; init; } = "/";
