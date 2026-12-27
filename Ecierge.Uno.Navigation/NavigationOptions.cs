@@ -49,6 +49,14 @@ public record NavigationOptions
     public string? DialogCloseButtonText { get; init; } = "Close";
 
     /// <summary>
+    /// The button that Enter presses in a dialog that is built around a view. Such a dialog has only the close button of
+    /// <see cref="DialogCloseButtonText"/>. The default is <see cref="ContentDialogButton.None"/>, so Enter in a field of
+    /// the view does not close the dialog and lose what the user has entered; <see cref="ContentDialogButton.Close"/>
+    /// makes Enter close it, for views that only show something.
+    /// </summary>
+    public ContentDialogButton DialogDefaultButton { get; init; } = ContentDialogButton.None;
+
+    /// <summary>
     /// The thickness of the outline of a dialog that the library builds around a view that is not a content dialog. A
     /// theme may draw a content dialog with a shadow and no outline, so that its edge cannot be seen on a light page.
     /// The outline has the color of the outline of the theme: <c>OutlineBrush</c> of Material or

@@ -271,7 +271,7 @@ public class ContentDialogNavigator : DialogNavigator<ContentDialog, ContentDial
         if (!string.IsNullOrEmpty(options?.DialogCloseButtonText))
         {
             dialog.CloseButtonText = options.DialogCloseButtonText;
-            dialog.DefaultButton = ContentDialogButton.Close;
+            dialog.DefaultButton = options.DialogDefaultButton;
         }
         if (options is { DialogBorderThickness: > 0 } && FindOutlineBrush() is { } outline)
         {

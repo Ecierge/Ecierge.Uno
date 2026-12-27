@@ -1,13 +1,17 @@
 namespace Ecierge.Uno.App.RuntimeTests;
 
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 
 using Ecierge.Uno.Navigation;
 using Ecierge.Uno.Navigation.Navigators;
 
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using Windows.System;
 
 using global::Uno.UI.RuntimeTests;
 
@@ -67,6 +71,31 @@ public sealed class NavigationDialogTests
         Assert.IsTrue(navigator.Journal.CanGoForward, "Expected the dialog to be available through Forward.");
     }
 
+    [TestMethod]
+    public async Task Enter_in_a_text_box_must_not_close_the_dialog_around_a_page()
+    {
+        const string route = $"{PageRoute}/!Dialog/Tab1";
+        var navigator = await CreateRootNavigatorAsync();
+        await navigator.NavigateRouteAsync(this, route);
+
+        try
+        {
+            var dialog = FindDialogNavigator(navigator)?.Target;
+            Assert.IsNotNull(dialog, "Expected the dialog to be open.");
+            var box = UIHelper.GetChildren<TextBox>(dialog).Single(box => box.PlaceholderText == "Enter your name:");
+            box.Focus(FocusState.Keyboard);
+            await UIHelper.WaitForIdle();
+
+            await TestInput.PressAsync(box.XamlRoot!, VirtualKey.Enter);
+
+            Assert.AreEqual(route, navigator.ActualRoute.ToPath(), "Expected Enter in a text box to leave the dialog open.");
+        }
+        finally
+        {
+            await CloseDialogAsync(navigator);
+        }
+    }
+
     private static async Task<Navigator> CreateRootNavigatorAsync()
     {
         var root = new ContentControl();
@@ -75,13 +104,21 @@ public sealed class NavigationDialogTests
     }
 
     /// <summary>
+    /// Finds the navigator of the dialog that is open, if there is one.
+    /// </summary>
+    private static Navigator? FindDialogNavigator(Navigator navigator)
+    {
+        Navigator? current = navigator;
+        while (current is not null and not IDialogNavigator) current = current.ChildNavigator;
+        return current;
+    }
+
+    /// <summary>
     /// Hides the dialog that is open, if there is one, which is what its buttons do.
     /// </summary>
     private static async Task CloseDialogAsync(Navigator navigator)
     {
-        Navigator? current = navigator;
-        while (current is not null and not IDialogNavigator) current = current.ChildNavigator;
-        if (current?.Target is not ContentDialog dialog) return;
+        if (FindDialogNavigator(navigator)?.Target is not ContentDialog dialog) return;
 
         var closed = new TaskCompletionSource();
         dialog.Closed += (_, _) => closed.TrySetResult();
