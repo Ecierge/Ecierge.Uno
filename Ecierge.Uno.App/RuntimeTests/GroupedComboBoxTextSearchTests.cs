@@ -73,16 +73,18 @@ public sealed class GroupedComboBoxTextSearchTests
     }
 
     [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public async Task Space_must_be_a_part_of_the_text_that_is_being_typed(bool isOpen)
+    [DataRow(true, VirtualKeyModifiers.None)]
+    [DataRow(false, VirtualKeyModifiers.None)]
+    [DataRow(true, VirtualKeyModifiers.Shift)]
+    [DataRow(false, VirtualKeyModifiers.Shift)]
+    public async Task Space_must_be_a_part_of_the_text_that_is_being_typed(bool isOpen, VirtualKeyModifiers modifiers)
     {
         var page = await LoadAsync();
         if (isOpen) await page.OpenWithKeyboardAsync();
         else await page.FocusBoxAsync();
 
         await page.TypeAsync("Garage");
-        await TestInput.PressAsync(page.Root, VirtualKey.Space, character: ' ');
+        await TestInput.PressAsync(page.Root, VirtualKey.Space, modifiers, ' ');
         await page.TypeAsync("10");
 
         Assert.IsTrue(page.Box.IsDropDownOpen, "The space accepted an item.");

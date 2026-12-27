@@ -1161,15 +1161,16 @@ public partial class GroupedComboBox : ListViewBase
             return true;
         }
 
-        // The other keys with a modifier belong to the text box or to the app, except for Shift+Tab, which leaves the box like Tab
-        var isModified = isAltDown || isControlDown || (isShiftDown && key is not VirtualKey.Tab);
-        if (isModified) return false;
-
-        if (key is VirtualKey.Space && !IsEditable && IsTyping)
+        // A space in the text that is being typed belongs to it, with Shift too, which can still be down after a capital letter
+        if (key is VirtualKey.Space && !IsEditable && IsTyping && !isAltDown && !isControlDown)
         {
             SearchFor(' ');
             return true;
         }
+
+        // The other keys with a modifier belong to the text box or to the app, except for Shift+Tab, which leaves the box like Tab
+        var isModified = isAltDown || isControlDown || (isShiftDown && key is not VirtualKey.Tab);
+        if (isModified) return false;
 
         return IsDropDownOpen ? HandleDropDownKey(key) : HandleFieldKey(key);
     }
