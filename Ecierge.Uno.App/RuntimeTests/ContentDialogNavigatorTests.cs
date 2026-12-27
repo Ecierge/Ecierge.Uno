@@ -12,6 +12,8 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
+using Windows.System;
+
 using global::Uno.UI.RuntimeTests;
 
 using NavigationProperties = global::Ecierge.Uno.Navigation.Navigation;
@@ -114,6 +116,37 @@ public sealed class ContentDialogNavigatorTests
         Assert.IsEmpty(errors, $"Errors: {string.Join(" | ", errors)}");
     }
 
+    [TestMethod]
+    public async Task Enter_in_a_dialog_around_a_view_must_press_the_button_that_the_options_make_the_default_one()
+    {
+        var (navigator, services) = await CreateRootAsync(options => options with { DialogDefaultButton = ContentDialogButton.Close });
+        using var _ = services;
+        await navigator.NavigateRouteAsync(this, "Page/!Plain");
+        var dialog = navigator.LeafNavigator.Target as ContentDialog;
+        Assert.IsNotNull(dialog, "Expected a dialog around the view.");
+        var closed = new TaskCompletionSource();
+        dialog.Closed += (_, _) => closed.TrySetResult();
+
+        try
+        {
+            var box = (TextBox)dialog.Content;
+            box.Focus(FocusState.Keyboard);
+            await UIHelper.WaitForIdle();
+
+            await TestInput.PressAsync(box.XamlRoot!, VirtualKey.Enter);
+            await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await UIHelper.WaitForIdle();
+
+            Assert.AreEqual("Page", navigator.ActualRoute.ToPath(), "Expected Enter to close the dialog as its close button does.");
+        }
+        finally
+        {
+            dialog.Hide();
+            await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await UIHelper.WaitForIdle();
+        }
+    }
+
     private async Task<GuardedDialog> OpenDialogAsync(Navigator navigator)
     {
         var opened = await navigator.NavigateRouteAsync(this, "Page/!Guarded");
@@ -166,9 +199,11 @@ public sealed class ContentDialogNavigatorTests
     }
 
     /// <summary>
-    /// Creates a root region with a page and the dialog Guarded, with services of its own.
+    /// Creates a root region with a page, the dialog Guarded and the dialog Plain around a view, with services of its own.
     /// </summary>
-    private static async Task<(Navigator Navigator, ServiceProvider Services)> CreateRootAsync()
+    private static async Task<(Navigator Navigator, ServiceProvider Services)> CreateRootAsync(
+        Func<NavigationOptions, NavigationOptions>? configure = null
+    )
     {
         var root = new ContentControl();
         await UIHelper.Load(root);
@@ -178,12 +213,13 @@ public sealed class ContentDialogNavigatorTests
         collection.AddLogging();
         // Without a rule that allows them, all routes are refused
         collection.AddSingleton<IAuthorizationService, DemoAuthorizationService>();
-        collection.AddNavigation(routeBuilder: (views, _, routes) =>
+        collection.AddNavigation(configure, routeBuilder: (views, _, routes) =>
         {
-            views.Register(new ViewMap<Page>(), new ViewMap<GuardedDialog>());
+            views.Register(new ViewMap<Page>(), new ViewMap<GuardedDialog>(), new ViewMap<TextBox>());
             routes.Register((v, _) => [
                 new NameSegment("Page", v[typeof(Page)], isDefault: true),
-                new DialogSegment("Guarded", v[typeof(GuardedDialog)])
+                new DialogSegment("Guarded", v[typeof(GuardedDialog)]),
+                new DialogSegment("Plain", v[typeof(TextBox)])
             ]);
         });
         // A content dialog is shown in a XamlRoot, which the navigator does not give it on every platform

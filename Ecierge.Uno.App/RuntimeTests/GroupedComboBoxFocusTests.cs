@@ -230,6 +230,29 @@ public sealed class GroupedComboBoxFocusTests
         Assert.AreSame(page.After, page.Focused);
     }
 
+    // WinUI raises Loaded for an element that is moved at once before its late Unloaded; Uno raises Unloaded first
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Box_that_is_put_back_at_once_must_still_close_its_drop_down_when_the_focus_moves(bool isEditable)
+    {
+        var page = await GroupedComboBoxPage.LoadAsync(isEditable);
+        var index = page.Panel.Children.IndexOf(page.Box);
+        page.Panel.Children.Remove(page.Box);
+        page.Panel.Children.Insert(index, page.Box);
+        await Task.Delay(200);
+        await UIHelper.WaitForIdle();
+        await page.FocusBoxAsync();
+        await page.SetDropDownOpenAsync(true);
+
+        page.After.Focus(FocusState.Programmatic);
+        await UIHelper.WaitForIdle();
+
+        Assert.IsTrue(page.Box.IsLoaded, "The box is not in the tree.");
+        Assert.IsFalse(page.Box.IsDropDownOpen);
+        Assert.AreSame(page.After, page.Focused);
+    }
+
     [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
