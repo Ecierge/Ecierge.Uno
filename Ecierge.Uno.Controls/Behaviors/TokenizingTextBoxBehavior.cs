@@ -102,12 +102,21 @@ public class TokenizingTextBoxBehavior : Behavior<TokenizingTextBox>
     private static void OnTextChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         TokenizingTextBoxBehavior target = (TokenizingTextBoxBehavior)d;
-        string newText = (string)e.NewValue;
-        TokenizingTextBox tokenizingTextBox = target.AssociatedObject;
+        target.ApplyText((string?)e.NewValue);
+    }
+
+    /// <summary>
+    /// Passes the text to the TokenizingTextBox. Does nothing while the behavior is not attached: <see cref="OnAttached"/> passes the text then.
+    /// </summary>
+    private void ApplyText(string? text)
+    {
+        if (AssociatedObject is null) return;
+
+        text ??= string.Empty;
         // Guard against the control-to-binding-to-control loop: assigning the same text back
         // would raise TextChanged again.
-        if (tokenizingTextBox.Text != newText)
-            tokenizingTextBox.Text = newText;
+        if (AssociatedObject.Text != text)
+            AssociatedObject.Text = text;
     }
 
     #endregion Text
@@ -162,6 +171,10 @@ public class TokenizingTextBoxBehavior : Behavior<TokenizingTextBox>
         this.AssociatedObject.QuerySubmitted += AssociatedObject_QuerySubmitted;
         this.AssociatedObject.SuggestionChosen += AssociatedObject_SuggestionChosen;
         this.AssociatedObject.Loaded += AssociatedObject_Loaded;
+
+        // A behavior without text must not clear the text that the control has already.
+        if (Text is not null)
+            ApplyText(Text);
     }
 
     private void AssociatedObject_Loaded(object sender, RoutedEventArgs e)
